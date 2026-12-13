@@ -54,6 +54,25 @@ App no login, so keep on localhost. Reach from phone on same network: start with
 
 `task` list everything else: `build`, `test`, `test:js`, `check`, `e2e`, `trust`, `untrust`, `clean`. Run tasks take `ADDR` and `DATA` variables, e.g. `task run ADDR=0.0.0.0:8443`. Without go-task installed, use `go` commands shown here.
 
+## Docker
+
+```sh
+docker build -t niemandsland .
+docker run --rm -p 8443:8443 -v "$PWD/data:/data" niemandsland
+```
+
+Image build static binary, serve on `0.0.0.0:8443` and keep rides, routes, settings and certificate in `/data`. Mount that directory, or loses everything with the container.
+
+App still serve HTTPS only: from another machine browser warn about the self-signed certificate. Web Bluetooth need secure context, so accept the warning (or pass own certificate with `-cert` and `-key`, or put reverse proxy in front):
+
+```sh
+docker run --rm -p 8443:8443 -v "$PWD/data:/data" \
+  -v "$PWD/tls:/tls:ro" niemandsland \
+  -cert /tls/cert.pem -key /tls/key.pem
+```
+
+GitHub Actions build the image on every pull request to `main` and start it once, but not push it to a registry.
+
 ## Use
 
 1. **Connect** trainer, and heart rate strap if have one. Trainer not show up? Use *Scan all* next to it.
