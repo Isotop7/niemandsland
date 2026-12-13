@@ -78,57 +78,6 @@ func TestParseFormProblems(t *testing.T) {
 	}
 }
 
-func TestMapSettings(t *testing.T) {
-	d := Defaults()
-	if err := d.Validate(); err != nil {
-		t.Fatalf("defaults invalid: %v", err)
-	}
-
-	ok := d
-	ok.MapTileURL = "https://api.maptiler.com/maps/darkmatter/256/{z}/{x}/{y}.png?key={key}"
-	ok.MapAPIKey = "abc 123"
-	ok.MapCredit = "© MapTiler, © OpenStreetMap contributors"
-	if err := ok.Validate(); err != nil {
-		t.Fatalf("keyed tile URL rejected: %v", err)
-	}
-
-	bad := map[string]struct {
-		mutate func(*Settings)
-		want   string
-	}{
-		"plain HTTP": {func(s *Settings) { s.MapTileURL = "http://tiles.example/{z}/{x}/{y}.png" }, "https://"},
-		"no host":    {func(s *Settings) { s.MapTileURL = "https:///{z}/{x}/{y}.png" }, "needs a host"},
-		"no zoom":    {func(s *Settings) { s.MapTileURL = "https://tiles.example/{x}/{y}.png" }, "{z}"},
-		"no x":       {func(s *Settings) { s.MapTileURL = "https://tiles.example/{z}/{y}.png" }, "{x}"},
-		"no y":       {func(s *Settings) { s.MapTileURL = "https://tiles.example/{z}/{x}.png" }, "{y}"},
-		"space":      {func(s *Settings) { s.MapTileURL = "https://tiles.example/{z}/{x}/{y}.png ?a=b" }, "spaces"},
-		"too long": {func(s *Settings) {
-			s.MapTileURL = "https://tiles.example/" + strings.Repeat("x", 300) + "/{z}/{x}/{y}.png"
-		}, "too long"},
-		"key too long":     {func(s *Settings) { s.MapAPIKey = strings.Repeat("k", 201) }, "Map API key is too long"},
-		"key with newline": {func(s *Settings) { s.MapAPIKey = "abc\ndef" }, "single line"},
-		"no attribution":   {func(s *Settings) { s.MapCredit = "" }, "Map attribution is required"},
-	}
-	for name, tc := range bad {
-		t.Run(name, func(t *testing.T) {
-			s := d
-			tc.mutate(&s)
-			joined := strings.Join(mapValues(s.Check()), " | ")
-			if !strings.Contains(joined, tc.want) {
-				t.Errorf("problems = %q, want one that mentions %q", joined, tc.want)
-			}
-		})
-	}
-}
-
-func mapValues(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for _, v := range m {
-		out = append(out, v)
-	}
-	return out
-}
-
 func TestStore(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nested", "settings.json")
 	st := NewStore(path)
@@ -178,8 +127,7 @@ func TestStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if back.RiderKG != 90 || back.BikeKG != 8 || back.BRouterURL == "" || back.Crr == 0 || back.MaxGrade == 0 || back.EstPowerW != Defaults().EstPowerW ||
-		back.MapTileURL != DefaultMapTileURL || back.MapCredit != DefaultMapCredit || back.MapAPIKey != "" {
+	if back.RiderKG != 90 || back.BikeKG != 8 || back.BRouterURL == "" || back.Crr == 0 || back.MaxGrade == 0 || back.EstPowerW != Defaults().EstPowerW {
 		t.Errorf("partial file = %+v", back)
 	}
 	if err := back.Validate(); err != nil {

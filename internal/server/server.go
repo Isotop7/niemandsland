@@ -115,14 +115,9 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /settings", s.handleSettings)
 	mux.HandleFunc("POST /settings", s.handleSettingsSave)
 
-	// Map tiles come through the app: the key stays on the server, and the
-	// disk cache serves them again without a network.
-	tileHandler := tiles.NewHandler(
-		filepath.Join(cfg.DataDir, "tiles"),
-		cfg.HTTPClient,
-		func() (settings.Settings, error) { return s.loadSettings(), nil },
-		logger,
-	)
+	// Map tiles come through the app, and its disk cache serves them again
+	// without a network.
+	tileHandler := tiles.NewHandler(filepath.Join(cfg.DataDir, "tiles"), cfg.HTTPClient, logger)
 	mux.Handle("GET /tiles/", tileHandler)
 
 	s.handler = securityHeaders(sameOriginOnly(mux))
@@ -219,16 +214,13 @@ var templateFuncs = template.FuncMap{
 // bootJSON is the settings the browser needs for the simulation.
 func bootJSON(set settings.Settings) string {
 	data, err := json.Marshal(struct {
-		RiderKG    float64 `json:"riderKg"`
-		BikeKG     float64 `json:"bikeKg"`
-		MaxGrade   float64 `json:"maxGrade"`
-		Crr        float64 `json:"crr"`
-		Cw         float64 `json:"cw"`
-		EstPowerW  float64 `json:"estPowerW"`
-		MapCredit  string  `json:"mapAttribution"`
-		MapVersion string  `json:"mapVersion"`
-	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.MapCredit,
-		tiles.Version(set.MapTileURL, set.MapAPIKey)})
+		RiderKG   float64 `json:"riderKg"`
+		BikeKG    float64 `json:"bikeKg"`
+		MaxGrade  float64 `json:"maxGrade"`
+		Crr       float64 `json:"crr"`
+		Cw        float64 `json:"cw"`
+		EstPowerW float64 `json:"estPowerW"`
+	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW})
 	if err != nil {
 		return "{}"
 	}

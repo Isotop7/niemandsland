@@ -658,7 +658,7 @@ func TestSettings(t *testing.T) {
 		"riderKg": {"80"}, "bikeKg": {"9"}, "maxGrade": {"8"}, "crr": {"0.0045"},
 		"estPowerW": {"200"}, "brouterUrl": {"http://localhost:17777/brouter"},
 	}))
-	for _, want := range []string{"Settings saved.", `hx-swap-oob="true"`, `value="80"`, `&#34;cw&#34;:0.3916`, `&#34;estPowerW&#34;:200`, `&#34;mapAttribution&#34;:&#34;© Stadia Maps`} {
+	for _, want := range []string{"Settings saved.", `hx-swap-oob="true"`, `value="80"`, `&#34;cw&#34;:0.3916`, `&#34;estPowerW&#34;:200`} {
 		if !strings.Contains(saved, want) {
 			t.Errorf("saved form lacks %q:\n%s", want, saved)
 		}
@@ -667,43 +667,15 @@ func TestSettings(t *testing.T) {
 	if !strings.Contains(body, `value="80"`) || !strings.Contains(body, "localhost:17777") {
 		t.Errorf("settings were not persisted:\n%s", body)
 	}
+	if strings.Contains(body, `name="mapTileUrl"`) || strings.Contains(body, `name="mapApiKey"`) || strings.Contains(body, `name="mapAttribution"`) {
+		t.Errorf("the settings form must not offer map tiles:\n%s", body)
+	}
 	index := read(t, do(t, srv, http.MethodGet, "/", nil))
 	if !strings.Contains(index, `data-boot="{&#34;riderKg&#34;:80,`) {
 		t.Error("index must carry the saved settings")
 	}
-
-	// A keyed tile server, then back to the default.
-	keyed := url.Values{
-		"riderKg": {"80"}, "bikeKg": {"9"}, "maxGrade": {"8"}, "crr": {"0.0045"},
-		"estPowerW": {"200"}, "brouterUrl": {"http://localhost:17777/brouter"},
-		"mapTileUrl":     {"https://api.maptiler.com/maps/darkmatter/256/{z}/{x}/{y}.png?key={key}"},
-		"mapApiKey":      {"secret-key"},
-		"mapAttribution": {"© MapTiler, © OpenStreetMap contributors"},
-	}
-	saved = read(t, do(t, srv, http.MethodPost, "/settings", keyed))
-	if !strings.Contains(saved, "Settings saved.") || !strings.Contains(saved, `value="secret-key"`) {
-		t.Errorf("map settings were not saved:\n%s", saved)
-	}
-	index = read(t, do(t, srv, http.MethodGet, "/", nil))
-	// The key stays on the server: it may appear in the settings form, never
-	// in the data the page hands to the scripts.
-	if !strings.Contains(index, `value="secret-key"`) {
-		t.Error("the settings form must show the saved key")
-	}
-	if strings.Contains(index, "&#34;mapApiKey&#34;") || strings.Contains(index, "&#34;mapTileUrl&#34;") {
-		t.Error("the map key and provider must not reach the browser")
-	}
-	if !strings.Contains(index, `&#34;mapAttribution&#34;:&#34;© MapTiler`) {
-		t.Error("the page must carry the map attribution")
-	}
-	plain := url.Values{
-		"riderKg": {"80"}, "bikeKg": {"9"}, "maxGrade": {"8"}, "crr": {"0.0045"},
-		"estPowerW": {"200"}, "brouterUrl": {"http://localhost:17777/brouter"},
-		"mapTileUrl": {"http://tiles.example/{z}/{x}/{y}.png"},
-	}
-	saved = read(t, do(t, srv, http.MethodPost, "/settings", plain))
-	if !strings.Contains(saved, "must start with https://") || strings.Contains(saved, "Settings saved.") {
-		t.Errorf("a plain HTTP tile URL must be refused:\n%s", saved)
+	if strings.Contains(index, "&#34;mapTileUrl&#34;") || strings.Contains(index, "&#34;mapApiKey&#34;") || strings.Contains(index, "&#34;mapAttribution&#34;") {
+		t.Error("the page must not carry map provider settings")
 	}
 
 	bad := read(t, do(t, srv, http.MethodPost, "/settings", url.Values{

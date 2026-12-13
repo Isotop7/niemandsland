@@ -266,7 +266,6 @@ async function layoutAudit(page, label) {
 async function run() {
   const server = await startServer();
   const browser = await chromium.launch();
-  // Tiles of the stand-in provider used by the settings test.
   // Every map tile the browser asks for; the app proxies them.
   const tileRequests = [];
   // The app serves a self-signed certificate, which the browser would
@@ -554,45 +553,8 @@ async function run() {
   await page.waitForSelector('#settings-body .notice.is-success');
   check(await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot).riderKg === 82; }), 'saved settings reach the page');
 
-  // The how-to popover for the map key.
-  await page.click('[popovertarget="map-help"]');
-  check(await page.locator('#map-help').isVisible() && (await page.locator('#map-help').textContent()).indexOf('{key}') >= 0, 'the map help popover opens and shows a tile URL');
-  await page.keyboard.press('Escape');
-  check(await page.locator('#map-help').isHidden() && await page.locator('#settings-modal').isVisible(), 'Escape closes the popover and leaves the dialog open');
-
-  // Map tiles: the app fetches and caches them, so the key stays on the
-  // server and the browser only talks to this origin.
-  const defaults = {
-    tiles: await page.inputValue('#set-tiles'),
-    credit: await page.inputValue('#set-map-credit'),
-  };
-  const tileURL = 'https://tiles.example.invalid/{z}/{x}/{y}.png?key={key}';
-  await page.fill('#set-tiles', tileURL);
-  await page.fill('#set-map-credit', '© Example');
-  tileRequests.length = 0;
-  await page.click('#settings-form button[type=submit]');
-  await page.waitForSelector('#settings-body .notice.is-success');
-  let bootNow = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });
-  check(!('mapTileUrl' in bootNow) && !('mapApiKey' in bootNow) && bootNow.mapAttribution === '© Example', 'the page carries only the map attribution');
-  await page.waitForSelector('#map-hint:not([hidden])', { timeout: 20000 });
-  check((await page.locator('#map-hint').textContent()).indexOf('could not be loaded') >= 0, 'the map says when tiles cannot be fetched');
-  check(tileRequests.length > 0, 'the browser asks the app for tiles: ' + tileRequests.length);
-  check(tileRequests.every(function (u) { return u.indexOf(locationOrigin() + '/tiles/') === 0 && /\/tiles\/[0-9a-f]{12}\//.test(u); }), 'tile URLs are same-origin and carry the provider version');
-  await page.fill('#set-map-key', 'secret key/1');
-  await page.click('#settings-form button[type=submit]');
-  await page.waitForSelector('#settings-body .notice.is-success');
-  bootNow = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });
-  check(!('mapApiKey' in bootNow) && !('mapTileUrl' in bootNow), 'the API key never reaches the browser');
-  check(await page.inputValue('#set-map-key') === 'secret key/1', 'the key is stored and shown in the settings');
-  // Back to the default map.
-  await page.fill('#set-tiles', defaults.tiles);
-  await page.fill('#set-map-credit', defaults.credit);
-  await page.fill('#set-map-key', '');
-  await page.click('#settings-form button[type=submit]');
-  await page.waitForSelector('#settings-body .notice.is-success');
-  await page.waitForSelector('#route-map .leaflet-tile-loaded', { timeout: 20000 });
-  check(await page.locator('#map-hint').isHidden(), 'the default map loads its tiles');
-  check((await page.locator('#route-map .leaflet-control-attribution').textContent()).indexOf('Stadia') >= 0, 'the default attribution is shown again');
+  // The map has no settings of its own.
+  check(await page.locator('#settings-form [name^="map"]').count() === 0, 'the settings dialog has no map tile fields');
 
   await page.keyboard.press('Escape');
   check(await page.locator('#settings-modal').isHidden(), 'Escape closes the dialog');
@@ -608,7 +570,24 @@ async function run() {
   check(await page.locator('#settings-modal').isHidden(), 'the header close button closes the dialog');
   check(await page.evaluate(function () { return document.activeElement && document.activeElement.dataset.action === 'open-settings'; }), 'focus returns to the Settings button');
 
-  console.log('== hover');
+  console.log('== theme and hover');
+  check((await page.locator('#route-map .leaflet-control-attribution').textContent()).indexOf('Stadia') >= 0, 'the map credits Stadia');
+  check(tileRequests.every(function (u) { return u.indexOf(locationOrigin() + '/tiles/') === 0; }), 'tile URLs stay on this origin: ' + tileRequests.length);
+  await page.click('[data-action="toggle-theme"]');
+  await page.waitForFunction(function () { return document.documentElement.getAttribute('data-theme') === 'light'; });
+  await page.waitForFunction(function () {
+    const t = document.querySelector('#route-map .leaflet-tile');
+    return !!t && t.src.indexOf('/tiles/light/') >= 0;
+  });
+  check((await mapState()).theme === 'light', 'the light theme shows the light tile set');
+  await page.click('[data-action="toggle-theme"]');
+  await page.waitForFunction(function () { return document.documentElement.getAttribute('data-theme') === 'dark'; });
+  await page.waitForFunction(function () {
+    const t = document.querySelector('#route-map .leaflet-tile');
+    return !!t && t.src.indexOf('/tiles/dark/') >= 0;
+  });
+  check((await mapState()).theme === 'dark', 'switching back shows the dark tile set');
+
   // The pointer over the map puts a circle on the route line and moves the
   // circle on the height profile with it. The map is zoomed in on the rider,
   // so look for a stretch of the route that is actually on screen.

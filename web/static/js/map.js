@@ -24,9 +24,9 @@
   const RIDDEN_STEP_M = 10;
 
   // Tiles are fetched by the app, cached on disk and served from here, so
-  // no key or third-party address reaches the browser.
+  // no third-party address reaches the browser. The theme decides the set.
   const TILE_PREFIX = '/tiles/';
-  const DEFAULT_ATTRIBUTION = '© OpenStreetMap contributors, © CARTO';
+  const ATTRIBUTION = '© Stadia Maps, © OpenStreetMap contributors';
   const TILE_ERROR_HINT = 'Map tiles could not be loaded. The route line is still shown.';
 
   const POSITION_SVG = '<svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">' +
@@ -104,18 +104,6 @@
   // --- map ------------------------------------------------------------------
 
   let view = null;
-  let config = { attribution: DEFAULT_ATTRIBUTION, version: '' };
-
-  // Set the attribution shown in the corner of the map and the version that
-  // identifies the tile provider, so its tiles get their own URLs.
-  function configure(next) {
-    if (!next) return;
-    config = {
-      attribution: next.attribution || DEFAULT_ATTRIBUTION,
-      version: next.version || '',
-    };
-  }
-
   let hoverListener = null;
 
   function escapeHtml(text) {
@@ -132,6 +120,36 @@
 
   function byId(id) {
     return document.getElementById(id);
+  }
+
+  // The theme the page is showing; the map follows it.
+  function currentTheme() {
+    const theme = document.documentElement.getAttribute('data-theme');
+    return theme === 'light' ? 'light' : 'dark';
+  }
+
+  function tileURL(theme) {
+    return TILE_PREFIX + theme + '/{z}/{x}/{y}.png';
+  }
+
+  // A fresh tile layer for a theme, with the error hint wired in. A new
+  // layer rather than setUrl: Leaflet's setUrl leaves a fractional tile
+  // zoom behind, which is not a tile address.
+  function createTiles(map, theme) {
+    const L = window.L;
+    const tiles = L.tileLayer(tileURL(theme), {
+      maxZoom: MAX_ZOOM,
+      attribution: escapeHtml(ATTRIBUTION),
+    }).addTo(map);
+    let errors = 0;
+    tiles.on('tileerror', function () {
+      if (++errors === 6) showHint(TILE_ERROR_HINT);
+    });
+    tiles.on('tileload', function () {
+      errors = 0;
+      byId('map-hint').hidden = true;
+    });
+    return tiles;
   }
 
   function readStoredScale() {
@@ -288,6 +306,7 @@
       return [lat, route.lon[i]];
     });
     const last = points[points.length - 1];
+    const theme = currentTheme();
 
     const map = L.map(mapEl, {
       // Zoom levels are fractions of a level, so each step is an exact
@@ -303,19 +322,7 @@
     });
     // Leaflet only puts layers on the map once it has a view.
     map.setView(points[0], 12);
-    const tileURL = TILE_PREFIX + encodeURIComponent(config.version) + '/{z}/{x}/{y}.png';
-    const tiles = L.tileLayer(tileURL, {
-      maxZoom: MAX_ZOOM,
-      attribution: escapeHtml(config.attribution),
-    }).addTo(map);
-    let tileErrors = 0;
-    tiles.on('tileerror', function () {
-      if (++tileErrors === 6) showHint(TILE_ERROR_HINT);
-    });
-    tiles.on('tileload', function () {
-      tileErrors = 0;
-      byId('map-hint').hidden = true;
-    });
+    const tiles = createTiles(map, theme);
     L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
 
     const line = L.polyline(points, { className: 'map-line', interactive: false }).addTo(map);
@@ -361,6 +368,8 @@
       doneDist: 0,
       animating: false,
       pending: false,
+      theme: theme,
+      tiles: tiles,
     };
 
     // Dragging the map looks around; the Recentre button brings it back.
@@ -439,6 +448,16 @@
     }
   }
 
+  // Switch the tile set when the page changes theme. The route, the rider
+  // and the hover circle stay where they are.
+  function setTheme(theme) {
+    if (!view || theme === view.theme) return;
+    view.theme = theme;
+    const tiles = createTiles(view.map, theme);
+    view.map.removeLayer(view.tiles);
+    view.tiles = tiles;
+  }
+
   // Move the position marker to a distance along the route.
   function setPosition(dist, riding) {
     if (!view) return;
@@ -479,10 +498,10 @@
     scaleBelow: scaleBelow,
     nextScale: nextScale,
     bearing: bearing,
-    configure: configure,
     nearestOnPath: nearestOnPath,
     setRoute: setRoute,
     setPosition: setPosition,
+    setTheme: setTheme,
     setHover: setHover,
     onHover: onHover,
     zoom: zoom,
@@ -497,7 +516,7 @@
       return { x: box.left + p.x, y: box.top + p.y };
     },
     current: function () {
-      return view ? { scale: view.scale, follow: view.follow, zoom: view.map.getZoom(), lat: view.map.getCenter().lat } : null;
+      return view ? { scale: view.scale, follow: view.follow, theme: view.theme, zoom: view.map.getZoom(), lat: view.map.getCenter().lat } : null;
     },
   };
 });

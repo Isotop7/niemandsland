@@ -1,16 +1,13 @@
-// Package tiles fetches map tiles from the configured provider and keeps a
-// copy on disk, so the browser only talks to this app, an API key never
-// reaches the browser, and tiles seen once are there without a network.
+// Package tiles fetches map tiles from a tile provider and keeps a copy on
+// disk, so the browser only talks to this app and tiles seen once are there
+// without a network.
 package tiles
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,7 +16,6 @@ import (
 	"time"
 
 	"niemandsland/internal/fsutil"
-	"niemandsland/internal/settings"
 )
 
 // MaxZoom caps the zoom levels the proxy serves.
@@ -31,29 +27,50 @@ const maxTileSize = 8 << 20
 // Client identifies the app to the tile provider, as their policies ask.
 const Client = "niemandsland/0.1 (bike trainer controller)"
 
-// Handler serves /tiles/{z}/{x}/{y}.png from the cache, fetching missing
-// tiles from the provider in the settings.
+// Attribution is the credit the tile provider asks for.
+const Attribution = "© Stadia Maps, © OpenStreetMap contributors"
+
+// The two themes the map follows. Stadia serves these without a key as
+// long as the app is reached on a local address.
+const (
+	ThemeLight = "light"
+	ThemeDark  = "dark"
+)
+
+// provider is the tile URL template for each theme.
+var provider = map[string]string{
+	ThemeLight: "https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}.png",
+	ThemeDark:  "https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}.png",
+}
+
+// Handler serves /tiles/{theme}/{z}/{x}/{y}.png from the cache, fetching
+// missing tiles from the provider.
 type Handler struct {
 	dir    string
 	client *http.Client
-	load   func() (settings.Settings, error)
 	log    *log.Logger
+	// upstream maps a theme to its tile URL template. Tests point it at a
+	// local server.
+	upstream map[string]string
 
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex
 	lastErr time.Time
-	noticed bool
 }
 
-// NewHandler serves tiles below dir and reads the provider from load.
-func NewHandler(dir string, client *http.Client, load func() (settings.Settings, error), logger *log.Logger) *Handler {
+// NewHandler serves tiles below dir.
+func NewHandler(dir string, client *http.Client, logger *log.Logger) *Handler {
 	if client == nil {
 		client = &http.Client{Timeout: 20 * time.Second}
 	}
 	if logger == nil {
 		logger = log.New(io.Discard, "", 0)
 	}
-	return &Handler{dir: dir, client: client, load: load, log: logger, locks: map[string]*sync.Mutex{}}
+	upstream := make(map[string]string, len(provider))
+	for k, v := range provider {
+		upstream[k] = v
+	}
+	return &Handler{dir: dir, client: client, log: logger, upstream: upstream, locks: map[string]*sync.Mutex{}}
 }
 
 // contentType guesses the image type from the bytes, so a provider that
@@ -72,36 +89,19 @@ func contentType(data []byte) string {
 	return "application/octet-stream"
 }
 
-// Version identifies the provider and key. It is part of the tile URL, so
-// changing either makes the browser ask again instead of showing its cache.
-func Version(template, apiKey string) string {
-	sum := sha256.Sum256([]byte(template + "\x00" + apiKey))
-	return hex.EncodeToString(sum[:6])
-}
-
-// ServeHTTP handles GET /tiles/{version}/{z}/{x}/{y}.png.
+// ServeHTTP handles GET /tiles/{theme}/{z}/{x}/{y}.png.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	version, z, x, y, ok := parsePath(r.URL.Path)
+	theme, z, x, y, ok := parsePath(r.URL.Path)
 	if !ok {
 		http.Error(w, "not a tile", http.StatusNotFound)
 		return
 	}
-	set, err := h.load()
-	if err != nil {
-		http.Error(w, "map settings unreadable", http.StatusInternalServerError)
+	template, ok := h.upstream[theme]
+	if !ok {
+		http.Error(w, "unknown map theme", http.StatusNotFound)
 		return
 	}
-	if set.MapTileURL == "" {
-		http.Error(w, "no map tile provider", http.StatusServiceUnavailable)
-		return
-	}
-	// A URL without the current version is a stale page asking for tiles
-	// of a provider that is no longer configured.
-	if version != Version(set.MapTileURL, set.MapAPIKey) {
-		http.Error(w, "tile provider changed", http.StatusNotFound)
-		return
-	}
-	body, err := h.tile(set, version, referer(r), z, x, y)
+	body, err := h.tile(template, theme, referer(r), z, x, y)
 	if err != nil {
 		h.logError(err)
 		http.Error(w, "tile not available", http.StatusBadGateway)
@@ -112,15 +112,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Write(body)
 }
 
-// parsePath turns /tiles/{version}/{z}/{x}/{y}.png into numbers, refusing
+// parsePath turns /tiles/{theme}/{z}/{x}/{y}.png into numbers, refusing
 // anything that cannot be a tile. Nothing here can leave the cache directory.
-func parsePath(path string) (version string, z, x, y int, ok bool) {
+func parsePath(path string) (theme string, z, x, y int, ok bool) {
 	parts := strings.Split(strings.TrimPrefix(path, "/tiles/"), "/")
 	if len(parts) != 4 {
 		return "", 0, 0, 0, false
 	}
-	version = parts[0]
-	if !isVersion(version) {
+	theme = parts[0]
+	if theme != ThemeLight && theme != ThemeDark {
 		return "", 0, 0, 0, false
 	}
 	yPart, found := strings.CutSuffix(parts[3], ".png")
@@ -141,20 +141,7 @@ func parsePath(path string) (version string, z, x, y int, ok bool) {
 	if x >= max || y >= max {
 		return "", 0, 0, 0, false
 	}
-	return version, z, x, y, true
-}
-
-// isVersion accepts the short hex string Version produces.
-func isVersion(v string) bool {
-	if v == "" || len(v) > 16 {
-		return false
-	}
-	for _, ch := range v {
-		if !strings.ContainsRune("0123456789abcdef", ch) {
-			return false
-		}
-	}
-	return true
+	return theme, z, x, y, true
 }
 
 // referer is the address of this app, which is where the tile is used.
@@ -167,8 +154,8 @@ func referer(r *http.Request) string {
 	return scheme + "://" + r.Host + "/"
 }
 
-func (h *Handler) tile(set settings.Settings, version, ref string, z, x, y int) ([]byte, error) {
-	path := h.path(version, z, x, y)
+func (h *Handler) tile(template, theme, ref string, z, x, y int) ([]byte, error) {
+	path := h.path(theme, z, x, y)
 	if data, err := os.ReadFile(path); err == nil {
 		return data, nil
 	}
@@ -181,7 +168,7 @@ func (h *Handler) tile(set settings.Settings, version, ref string, z, x, y int) 
 	if data, err := os.ReadFile(path); err == nil {
 		return data, nil
 	}
-	data, err := h.fetch(set, ref, z, x, y)
+	data, err := h.fetch(template, ref, z, x, y)
 	if err != nil {
 		return nil, err
 	}
@@ -194,10 +181,10 @@ func (h *Handler) tile(set settings.Settings, version, ref string, z, x, y int) 
 	return data, nil
 }
 
-// path is where a tile of this provider is cached. The version is part of
-// the path, so changing providers never mixes tiles.
-func (h *Handler) path(version string, z, x, y int) string {
-	return filepath.Join(h.dir, version, strconv.Itoa(z), strconv.Itoa(x), strconv.Itoa(y)+".png")
+// path is where a tile is cached. The theme is part of the path, so the
+// two tile sets never mix.
+func (h *Handler) path(theme string, z, x, y int) string {
+	return filepath.Join(h.dir, theme, strconv.Itoa(z), strconv.Itoa(x), strconv.Itoa(y)+".png")
 }
 
 func (h *Handler) lockFor(path string) *sync.Mutex {
@@ -211,19 +198,14 @@ func (h *Handler) lockFor(path string) *sync.Mutex {
 	return lock
 }
 
-// tileURL fills in the placeholders of the provider URL template.
-func tileURL(template, apiKey string, z, x, y int) (string, error) {
+// tileURL fills in the placeholders of a provider URL template.
+func tileURL(template string, z, x, y int) (string, error) {
 	if !strings.HasPrefix(template, "https://") {
 		return "", fmt.Errorf("tile URL is not HTTPS")
 	}
-	if strings.Contains(template, "{key}") && apiKey == "" {
-		return "", fmt.Errorf("tile URL needs an API key")
-	}
-	// The key goes into a path or a query; escaping it works in both.
-	raw := strings.ReplaceAll(template, "{key}", url.PathEscape(apiKey))
 	// A subdomain letter is asked for by some providers; the cache does not
 	// care which one answers, so pick one by position.
-	raw = strings.ReplaceAll(raw, "{s}", string("abc"[(x+y)%3]))
+	raw := strings.ReplaceAll(template, "{s}", string("abc"[(x+y)%3]))
 	raw = strings.ReplaceAll(raw, "{r}", "")
 	raw = strings.ReplaceAll(raw, "{z}", strconv.Itoa(z))
 	raw = strings.ReplaceAll(raw, "{x}", strconv.Itoa(x))
@@ -231,8 +213,8 @@ func tileURL(template, apiKey string, z, x, y int) (string, error) {
 	return raw, nil
 }
 
-func (h *Handler) fetch(set settings.Settings, ref string, z, x, y int) ([]byte, error) {
-	raw, err := tileURL(set.MapTileURL, set.MapAPIKey, z, x, y)
+func (h *Handler) fetch(template, ref string, z, x, y int) ([]byte, error) {
+	raw, err := tileURL(template, z, x, y)
 	if err != nil {
 		return nil, err
 	}

@@ -25,9 +25,6 @@ type Settings struct {
 	Crr        float64 `json:"crr"`       // coefficient of rolling resistance
 	EstPowerW  float64 `json:"estPowerW"` // watts, for route time estimates only
 	BRouterURL string  `json:"brouterUrl"`
-	MapTileURL string  `json:"mapTileUrl"` // tile URL template, {key} is replaced by the key
-	MapAPIKey  string  `json:"mapApiKey"`
-	MapCredit  string  `json:"mapAttribution"`
 }
 
 // Limits for user input.
@@ -41,17 +38,10 @@ const (
 	MinPower  = 20.0
 	MaxPower  = 1000.0
 
-	// DefaultMapTileURL is the dark Stadia map. Stadia serves it without a
-	// key as long as the request comes from a local address, which is where
-	// this app runs.
-	DefaultMapTileURL = "https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png"
-	DefaultMapCredit  = "© Stadia Maps, © OpenStreetMap contributors"
-
 	// dragPerKg is the wind resistance coefficient per kilogram of rider
 	// and bike, in kg/m.
-	dragPerKg  = 0.0044
-	maxURLLen  = 300
-	maxTextLen = 200
+	dragPerKg = 0.0044
+	maxURLLen = 300
 )
 
 // Field names used as keys in the problem map.
@@ -61,9 +51,6 @@ const (
 	FieldMaxGrade   = "maxGrade"
 	FieldCrr        = "crr"
 	FieldEstPower   = "estPowerW"
-	FieldMapTileURL = "mapTileUrl"
-	FieldMapAPIKey  = "mapApiKey"
-	FieldMapCredit  = "mapAttribution"
 	FieldBRouterURL = "brouterUrl"
 )
 
@@ -76,8 +63,6 @@ func Defaults() Settings {
 		Crr:        0.004,
 		EstPowerW:  150,
 		BRouterURL: geo.DefaultBRouterURL,
-		MapTileURL: DefaultMapTileURL,
-		MapCredit:  DefaultMapCredit,
 	}
 }
 
@@ -109,22 +94,13 @@ func (s Settings) Check() map[string]string {
 	if err := checkBRouterURL(s.BRouterURL); err != nil {
 		errs[FieldBRouterURL] = err.Error()
 	}
-	if err := checkMapTileURL(s.MapTileURL); err != nil {
-		errs[FieldMapTileURL] = err.Error()
-	}
-	if err := checkText(s.MapAPIKey, "Map API key", false); err != nil {
-		errs[FieldMapAPIKey] = err.Error()
-	}
-	if err := checkText(s.MapCredit, "Map attribution", true); err != nil {
-		errs[FieldMapCredit] = err.Error()
-	}
 	return errs
 }
 
 // Validate returns the first problem with the settings.
 func (s Settings) Validate() error {
 	errs := s.Check()
-	for _, field := range []string{FieldRider, FieldBike, FieldMaxGrade, FieldCrr, FieldEstPower, FieldBRouterURL, FieldMapTileURL, FieldMapAPIKey, FieldMapCredit} {
+	for _, field := range []string{FieldRider, FieldBike, FieldMaxGrade, FieldCrr, FieldEstPower, FieldBRouterURL} {
 		if msg, ok := errs[field]; ok {
 			return errors.New(msg)
 		}
@@ -150,46 +126,6 @@ func checkBRouterURL(raw string) error {
 	}
 	if u.Host == "" {
 		return errors.New("BRouter URL needs a host.")
-	}
-	return nil
-}
-
-// checkMapTileURL checks a slippy-map tile URL template. Only HTTPS is
-// accepted: a page served over HTTPS cannot load plain HTTP tiles.
-func checkMapTileURL(raw string) error {
-	switch {
-	case raw == "":
-		return errors.New("Map tile URL is required.")
-	case len(raw) > maxURLLen:
-		return errors.New("Map tile URL is too long.")
-	case strings.ContainsAny(raw, " \t\r\n"):
-		return errors.New("Map tile URL must not contain spaces.")
-	case !strings.HasPrefix(raw, "https://"):
-		return errors.New("Map tile URL must start with https://.")
-	}
-	host := raw[len("https://"):]
-	if i := strings.IndexAny(host, "/?#"); i >= 0 {
-		host = host[:i]
-	}
-	if host == "" {
-		return errors.New("Map tile URL needs a host.")
-	}
-	for _, part := range []string{"{z}", "{x}", "{y}"} {
-		if !strings.Contains(raw, part) {
-			return fmt.Errorf("Map tile URL must contain %s.", part)
-		}
-	}
-	return nil
-}
-
-func checkText(raw, label string, required bool) error {
-	switch {
-	case raw == "" && required:
-		return fmt.Errorf("%s is required.", label)
-	case len(raw) > maxTextLen:
-		return fmt.Errorf("%s is too long.", label)
-	case strings.ContainsAny(raw, "\t\r\n"):
-		return fmt.Errorf("%s must be a single line.", label)
 	}
 	return nil
 }
@@ -236,12 +172,6 @@ func (st *Store) Load() (Settings, error) {
 	if s.EstPowerW == 0 {
 		s.EstPowerW = Defaults().EstPowerW
 	}
-	if s.MapTileURL == "" {
-		s.MapTileURL = DefaultMapTileURL
-	}
-	if s.MapCredit == "" {
-		s.MapCredit = DefaultMapCredit
-	}
 	return s, nil
 }
 
@@ -271,14 +201,6 @@ func ParseForm(get func(string) string) (Settings, map[string]string) {
 	s.Crr = parseFloat(get(FieldCrr), FieldCrr, errs)
 	s.EstPowerW = parseFloat(get(FieldEstPower), FieldEstPower, errs)
 	s.BRouterURL = strings.TrimSpace(get(FieldBRouterURL))
-	// A form from an older page has no map fields: keep the defaults.
-	if v := strings.TrimSpace(get(FieldMapTileURL)); v != "" {
-		s.MapTileURL = v
-	}
-	s.MapAPIKey = strings.TrimSpace(get(FieldMapAPIKey))
-	if v := strings.TrimSpace(get(FieldMapCredit)); v != "" {
-		s.MapCredit = v
-	}
 	if len(errs) > 0 {
 		return s, errs
 	}

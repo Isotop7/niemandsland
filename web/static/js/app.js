@@ -704,7 +704,6 @@
   // copy of the settings it needs.
   let estimate = { powerW: 150, massKg: 85, crr: 0.004, cw: 0.374 };
   let activeProfile = null;
-  let mapConfig = {};
 
   function applyBoot(el) {
     if (!el) return;
@@ -723,12 +722,6 @@
       gradeInputs.forEach(function (el) { el.max = String(maxGrade); });
       syncFree();
       pushProfile();
-      // A change of provider or attribution needs a new map layer.
-      const next = { attribution: b.mapAttribution, version: b.mapVersion };
-      const changed = next.attribution !== mapConfig.attribution || next.version !== mapConfig.version;
-      mapConfig = next;
-      RouteMap.configure(mapConfig);
-      if (changed && activeProfile) RouteMap.setRoute(activeProfile);
     } catch (err) {
       // Defaults stay in place.
     }
@@ -793,20 +786,8 @@
     toast('Settings saved.');
   });
 
-  // True while a help popover inside the dialog is open.
-  function popoverOpen() {
-    const help = $('#map-help');
-    try {
-      return !!help && help.matches(':popover-open');
-    } catch (err) {
-      return false;
-    }
-  }
-
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;
-    // The browser closes an open popover; the dialog stays.
-    if (popoverOpen()) return;
     closeSuggestions();
     closeSettings();
   });
@@ -875,6 +856,8 @@
     const color = document.querySelector('meta[name="theme-color"]');
     if (color) color.setAttribute('content', theme === 'light' ? '#f1f4f8' : '#0b0d10');
     document.cookie = 'nl_theme=' + theme + '; path=/; max-age=31536000; samesite=lax';
+    // The map swaps to the tile set of the new theme.
+    RouteMap.setTheme(theme);
     if (themeButton) {
       const next = theme === 'light' ? 'dark' : 'light';
       themeButton.setAttribute('aria-label', 'Switch to ' + next + ' mode');

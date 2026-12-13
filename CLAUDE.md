@@ -79,9 +79,9 @@ Grade comes from the profile at the current distance, is clamped to the settings
 
 ### Settings
 
-`data/settings.json` holds rider and bike weight, maximum grade, rolling resistance, estimate power, the BRouter URL and the map tiles (URL template, optional API key, attribution). The page embeds them as JSON in `#boot` (`data-boot`); `app.js` passes the simulation values to `Ride.setSettings` and only the attribution to `RouteMap.configure`, rebuilding the map when the attribution changes. The wind coefficient is derived on the server: `0.0044 * (rider + bike)` kg. The BRouter URL is read per request, so a settings change applies to the next route without a restart.
+`data/settings.json` holds rider and bike weight, maximum grade, rolling resistance, estimate power and the BRouter URL. The page embeds them as JSON in `#boot` (`data-boot`); `app.js` passes the simulation values to `Ride.setSettings`. The wind coefficient is derived on the server: `0.0044 * (rider + bike)` kg. The BRouter URL is read per request, so a settings change applies to the next route without a restart.
 
-Map tiles never reach the browser directly: `internal/tiles` fetches `/tiles/{z}/{x}/{y}.png` from the provider in the settings, caches it under `data/tiles/<provider hash>/`, and serves it; the CSP stays `img-src 'self'`. A tile URL must be HTTPS and contain `{z}`, `{x}` and `{y}`; `{key}` is replaced server-side, so the key never reaches the page. The default is CARTO dark, which needs no key. Cached tiles are served when the provider is unreachable.
+Map tiles never reach the browser from the provider: `internal/tiles` fetches `/tiles/{theme}/{z}/{x}/{y}.png` from fixed Stadia URLs (`light` and `dark`, no key), caches it under `data/tiles/<theme>/`, and serves it; the CSP stays `img-src 'self'`. `map.js` reads `data-theme` from `<html>` and `RouteMap.setTheme` swaps the tile layer when the theme changes. Cached tiles are served when the provider is unreachable.
 
 ### Light and dark theme
 

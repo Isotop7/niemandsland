@@ -25,7 +25,7 @@ Machine Service, so any FTMS trainer should work.
   are one click away.
 - **Recording**: one sample per second. When the ride ends, the server
   writes a FIT file; download it and upload it to Strava.
-- **Map**: the route on a dark map, with start, finish and your position.
+- **Map**: the route in the theme's own tiles, with start, finish and your position.
   The zoom is set in metres (100 m up to 50 km, or the whole route) and
   stays there while the map follows you.
 - **Time estimate**: the route card shows how long the route takes at the
@@ -98,14 +98,14 @@ installed, use the `go` commands shown here.
 4. Press **Download FIT file** and upload it in Strava under *My
    Activities, Upload*.
 
-The map under the elevation profile follows the rider. **−** and **+**
-change the zoom step (100 m, 200 m, 500 m, 1 km, 2 km, 5 km, 10 km,
-20 km, 50 km, or the whole route); **Route** goes straight back to the
-whole route from any step. Dragging the map looks around; **Recentre**
-on the map follows the rider again. Pointing at the map puts a circle
-on the route line and moves the circle on the height profile; pointing
-at the profile moves the circle on the map too. The profile colours
-climbs, flat stretches and descents.
+The map under the elevation profile follows the rider and the light/dark
+theme. **−** and **+** change the zoom step (100 m, 200 m, 500 m, 1 km,
+2 km, 5 km, 10 km, 20 km, 50 km, or the whole route); **Route** goes
+straight back to the whole route from any step. Dragging the map looks
+around; **Recentre** on the map follows the rider again. Pointing at the
+map puts a circle on the route line and moves the circle on the height
+profile; pointing at the profile moves the circle on the map too. The
+profile colours climbs, flat stretches and descents.
 
 The *Bluetooth data* panel shows the last trainer packet as hex with its
 flags and parsed fields, plus a log of every command sent to the trainer.
@@ -128,26 +128,16 @@ It is the first place to look if a device behaves differently.
 - Reaching the end of the route saves the ride.
 
 Settings are in the *Settings* dialog: rider and bike weight, maximum
-simulated grade, rolling resistance, the power for time estimates, the
-BRouter address, and the map tiles. The BRouter address can point at your
-own instance, for example `http://localhost:17777/brouter`.
+simulated grade, rolling resistance, the power for time estimates and the
+BRouter address. The BRouter address can point at your own instance, for
+example `http://localhost:17777/brouter`.
 
-The default map needs no key: the dark Stadia map, which is served without
-one as long as the app runs on this computer. Reaching the app from
-another computer makes the provider ask for a key. Open *How to* next to
-*Map* in the settings to see how to add one: paste the tile URL with
-`{key}` where the key belongs, add the key and the attribution the
-provider asks for. For example:
-
-```
-https://api.maptiler.com/maps/darkmatter/256/{z}/{x}/{y}.png?key={key}
-https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png?api_key={key}
-```
-
-The app fetches the tiles itself and caches them in `data/tiles`, so the
-key stays in `data/settings.json` and never reaches the browser. A tile
-seen once is served from the cache, also without a network. Tile URLs
-must use HTTPS.
+The map uses Stadia's light and dark styles, one per theme. They need no
+key as long as the app runs on this computer; reaching the app from
+another computer makes the provider ask for one, and the map then shows
+the route line without tiles. The app fetches the tiles itself and caches
+them in `data/tiles/light` and `data/tiles/dark`. A tile seen once is
+served from the cache, also without a network.
 
 Caching what you look at is fine with the public tile services; bulk
 downloading an area is not (see the [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/)).
@@ -156,10 +146,10 @@ downloading an area is not (see the [OSM tile usage policy](https://operations.o
 
 ```
 data/
-  settings.json          rider, bike, limits, BRouter address, map tiles
+  settings.json          rider, bike, limits, BRouter address
   tls/cert.pem           self-signed certificate (created on first start)
   tls/key.pem            its private key, readable by the owner only
-  tiles/                 cached map tiles, one directory per tile provider
+  tiles/light, tiles/dark  cached map tiles of each theme
   routes/<id>.json       saved routes with their profile
   rides/<id>.json        ride summary
   rides/<id>.fit         FIT file
@@ -235,9 +225,8 @@ task e2e
   background tabs.
 - The map needs internet access the first time an area is shown; the app
   caches tiles in `data/tiles`, so seen areas work offline. Without a
-  cached tile the route line and your position are still drawn. The
-  default tiles come from CARTO (OpenStreetMap data); a keyed provider can
-  be set in the settings.
+  cached tile the route line and your position are still drawn. The tiles
+  come from Stadia (OpenStreetMap data) and need no key on a local address.
 - There is no ANT+ support.
 - The public BRouter and Photon instances are meant for fair use. Plan
   routes at a human pace, or run your own.
