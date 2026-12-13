@@ -232,6 +232,7 @@
   // --- ride controls -------------------------------------------------------
 
   const startButton = $('#btn-start');
+  const startLabel = $('span', startButton);
   const pauseButton = $('#btn-pause');
   const finishButton = $('#btn-finish');
   const hint = $('#control-hint');
@@ -244,7 +245,8 @@
     const running = s.status === 'running';
     const saving = s.status === 'saving';
 
-    startButton.textContent = paused ? 'Resume' : 'Start';
+    // Only the label changes: the play icon in front of it must survive.
+    startLabel.textContent = paused ? 'Resume' : 'Start';
     startButton.disabled = saving || !(idle || paused) || !ready;
     pauseButton.disabled = !running;
     finishButton.disabled = idle || saving;
