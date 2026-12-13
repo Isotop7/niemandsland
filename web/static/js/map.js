@@ -323,7 +323,6 @@
     // Leaflet only puts layers on the map once it has a view.
     map.setView(points[0], 12);
     const tiles = createTiles(map, theme);
-    L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
 
     const line = L.polyline(points, { className: 'map-line', interactive: false }).addTo(map);
     const done = L.polyline([points[0], points[0]], { className: 'map-line is-done', interactive: false }).addTo(map);

@@ -15,6 +15,22 @@
   const $ = function (sel, root) { return (root || document).querySelector(sel); };
   const $$ = function (sel, root) { return Array.from((root || document).querySelectorAll(sel)); };
 
+  // Fill the track up to the thumb; the CSS uses this value per input.
+  function paintRange(input) {
+    const min = Number(input.min);
+    const max = Number(input.max);
+    const value = Number(input.value);
+    const pct = max > min ? ((value - min) / (max - min)) * 100 : 0;
+    input.style.setProperty('--range-fill', pct.toFixed(2) + '%');
+  }
+
+  $$('input[type="range"]').forEach(function (input) {
+    paintRange(input);
+    input.addEventListener('input', function () {
+      paintRange(input);
+    });
+  });
+
   const metricEls = {};
   $$('[data-metric]').forEach(function (el) {
     const name = el.dataset.metric;
@@ -164,18 +180,29 @@
     statusLine.textContent = parts.length ? parts.join(' · ') : 'No trainer connected.';
   }
 
-  function describeParam(p) {
-    if (p.controlName) return ' (' + p.controlName + ')';
-    if ('grade' in p) return ' (grade ' + p.grade.toFixed(1) + ' %)';
-    if ('power' in p) return ' (' + p.power + ' W)';
-    if ('speed' in p) return ' (' + p.speed.toFixed(1) + ' km/h)';
-    if ('resistance' in p) return ' (' + p.resistance.toFixed(1) + ')';
-    if ('heartRate' in p) return ' (' + p.heartRate + ' bpm)';
-    return '';
+  // Only the status changes a rider needs; the target-change chatter stays in
+  // the raw Bluetooth log.
+  function riderStatus(e) {
+    switch (e.op) {
+      case 0x02:
+        return e.param && e.param.controlName === 'stop' ? 'stopped' : 'paused';
+      case 0x03:
+        return 'stopped by the safety key';
+      case 0x04:
+        return 'running';
+      case 0x12:
+        return 'grade set';
+      case 0xff:
+        return 'lost control';
+      default:
+        return null;
+    }
   }
 
   BLE.on('status', function (e) {
-    statusParts.trainer = e.name + (e.param ? describeParam(e.param) : '');
+    const text = riderStatus(e);
+    if (text === null) return;
+    statusParts.trainer = text;
     renderStatusLine();
   });
 
@@ -190,7 +217,11 @@
   });
 
   BLE.on('device', function (e) {
-    if (e.kind === 'trainer' && e.state !== 'on' && e.state !== 'connecting') {
+    if (e.kind !== 'trainer') return;
+    if (e.state === 'on') {
+      if (!statusParts.trainer) statusParts.trainer = 'connected';
+      renderStatusLine();
+    } else if (e.state !== 'connecting') {
       statusParts.trainer = '';
       statusParts.training = '';
       statusParts.control = '';
@@ -218,8 +249,10 @@
     pauseButton.disabled = !running;
     finishButton.disabled = idle || saving;
 
+    // The status line already says that no trainer is connected; only
+    // problems the rider can act on deserve a second line here.
     let text = '';
-    if (!cap.connected) text = 'Connect a trainer to start.';
+    if (!cap.connected) text = '';
     else if (!cap.controlPoint) text = 'This trainer cannot be controlled.';
     else if (s.controlError) text = 'Trainer: ' + s.controlError;
     else if (idle && s.mode === 'route' && !s.route) text = 'No route loaded: the ride will be free.';
@@ -307,6 +340,7 @@
   const stepKnob = $('#pf-step-knob');
   const previewBox = $('#profile-preview');
   const strip = $('#profile-strip');
+  const axis = $('#profile-axis');
 
   // The rider's profile choice and last-used values, kept between visits.
   let maxGrade = 10;
@@ -352,6 +386,7 @@
     const key = input.dataset.param;
     const value = free.values[preset][key];
     input.value = String(value);
+    paintRange(input);
     const out = $('[data-param-out="' + preset + '.' + key + '"]');
     if (out) out.textContent = knobText(key, value);
   }
@@ -382,6 +417,15 @@
     renderPreview(preset ? PROFILES.build(preset, params, maxGrade) : null);
   }
 
+  // A time step that gives the axis about five labels.
+  function timeStep(total) {
+    const steps = [30, 60, 120, 300, 600, 900, 1800, 3600];
+    for (let i = 0; i < steps.length; i++) {
+      if (total / steps[i] <= 6) return steps[i];
+    }
+    return 3600;
+  }
+
   // Grade over time: one block per segment, height by grade, width by time.
   function buildStrip(profile) {
     const H = 120;
@@ -403,8 +447,41 @@
       frag.appendChild(rect);
       stripSegs.push(rect);
     });
+    // Minute guides through the blocks, so the widths read as time.
+    const step = timeStep(total);
+    for (let t = step; t < total; t += step) {
+      const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+      const x = (t / total * 1000).toFixed(1);
+      line.setAttribute('x1', x);
+      line.setAttribute('x2', x);
+      line.setAttribute('y1', '0');
+      line.setAttribute('y2', String(H));
+      line.setAttribute('class', 'strip-tick');
+      frag.appendChild(line);
+    }
     strip.replaceChildren(frag);
     stripIndex = -1;
+  }
+
+  function buildAxis(profile) {
+    const total = profile.total > 0 ? profile.total : 1;
+    const step = timeStep(total);
+    const frag = document.createDocumentFragment();
+    const add = function (seconds) {
+      const span = document.createElement('span');
+      span.style.left = Math.min(100, seconds / total * 100).toFixed(2) + '%';
+      if (seconds === 0) span.textContent = '0';
+      else if (step < 60) span.textContent = SIM.formatDuration(seconds * 1000);
+      else span.textContent = Math.round(seconds / 60) + ' min';
+      frag.appendChild(span);
+    };
+    let last = 0;
+    for (let t = 0; t <= total + 0.5; t += step) {
+      add(t);
+      last = t;
+    }
+    if (last < total - 0.5) add(total);
+    axis.replaceChildren(frag);
   }
 
   function setStripIndex(index) {
@@ -420,9 +497,11 @@
     if (!profile) {
       stripSegs = [];
       strip.replaceChildren();
+      axis.replaceChildren();
       return;
     }
     buildStrip(profile);
+    buildAxis(profile);
     const noun = profile.segments.length === 1 ? 'segment' : 'segments';
     $('#profile-total').textContent = 'Total ' + SIM.formatDuration(profile.total * 1000)
       + ' · ' + profile.segments.length + ' ' + noun;
@@ -504,8 +583,14 @@
     setMetric('ergTarget', s.ergTarget);
     setMetric('resTarget', one(s.resistance));
 
-    if (Number(ergRange.value) !== s.ergTarget) ergRange.value = s.ergTarget;
-    if (Number(resRange.value) !== s.resistance) resRange.value = s.resistance;
+    if (Number(ergRange.value) !== s.ergTarget) {
+      ergRange.value = s.ergTarget;
+      paintRange(ergRange);
+    }
+    if (Number(resRange.value) !== s.resistance) {
+      resRange.value = s.resistance;
+      paintRange(resRange);
+    }
 
     const onRoute = s.mode === 'route' && !!s.route;
     Chart.setCursor(s.dist, onRoute && s.status !== 'idle');
@@ -562,7 +647,7 @@
     toast('Workout complete. Saving the ride…');
   });
   Ride.on('saved', function (data) {
-    toast('Ride saved.');
+    // The saved card in the Rides panel already confirms the save.
     window.htmx.ajax('GET', '/rides/' + encodeURIComponent(data.id) + '/card', { target: '#ride-result', swap: 'innerHTML' });
     window.htmx.ajax('GET', '/partials/rides', { target: '#rides-list', swap: 'outerHTML' });
   });

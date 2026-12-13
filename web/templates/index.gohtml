@@ -30,19 +30,19 @@
       <p class="tile-sub"><span>avg <b data-metric="avgCadence">–</b></span><span>max <b data-metric="maxCadence">–</b></span></p>
     </article>
     <article class="tile">
-      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-gauge"/></svg>Speed</h2>
-      <p class="tile-value"><span class="num" data-metric="speed">–</span><span class="tile-unit">km/h</span></p>
-      <p class="tile-sub"><span>avg <b data-metric="avgSpeed">–</b></span></p>
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-mountain"/></svg>Grade</h2>
+      <p class="tile-value"><span class="num" data-metric="grade">–</span><span class="tile-unit">%</span></p>
+      <p class="tile-sub"><span>elevation <b data-metric="ele">–</b> m</span></p>
     </article>
     <article class="tile">
       <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-route"/></svg>Distance</h2>
       <p class="tile-value"><span class="num" data-metric="distance">–</span><span class="tile-unit">km</span></p>
-      <p class="tile-sub"><span>of <b data-metric="routeLength">–</b> km</span><span><b data-metric="progress">–</b></span></p>
+      <p class="tile-sub"><span>of <b data-metric="routeLength">–</b> km</span><span><b data-metric="progress">–</b> done</span></p>
     </article>
     <article class="tile">
       <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-timer"/></svg>Time</h2>
       <p class="tile-value"><span class="num" data-metric="time">–</span></p>
-      <p class="tile-sub"><span>to go <b data-metric="eta">–</b></span></p>
+      <p class="tile-sub"><span>to go <b data-metric="eta">–</b></span><span>avg <b data-metric="avgSpeed">–</b> km/h</span></p>
     </article>
   </section>
 
@@ -59,7 +59,7 @@
             <button type="button" class="button is-small map-zoom" data-action="map-zoom-out" aria-label="Zoom out">−</button>
             <output class="map-scale" id="map-scale" aria-label="Map scale">Route</output>
             <button type="button" class="button is-small map-zoom" data-action="map-zoom-in" aria-label="Zoom in">+</button>
-            <button type="button" class="button is-small" data-action="map-route" aria-pressed="false">Route</button>
+            <button type="button" class="button is-small" data-action="map-route" aria-pressed="false">Whole route</button>
           </div>
           <div class="map-frame">
             <div id="route-map" class="route-map" tabindex="0" role="img"
@@ -158,9 +158,17 @@
           <button type="button" role="tab" id="tab-free" data-mode="free" aria-controls="pane-free" aria-selected="false" tabindex="-1">Free</button>
         </div>
 
+        <p class="hint" id="control-hint">Connect a trainer to start.</p>
+
+        <div class="ride-actions">
+          <button type="button" class="button is-cta" id="btn-start" disabled>Start</button>
+          <button type="button" class="button" id="btn-pause" disabled>Pause</button>
+          <button type="button" class="button is-danger is-outlined" id="btn-finish" disabled>Finish</button>
+        </div>
+
         <div class="mode-pane" id="pane-route" role="tabpanel" aria-labelledby="tab-route">
           <dl class="readout">
-            <div><dt>Grade</dt><dd><span data-metric="grade">–</span><span class="unit">%</span></dd></div>
+            <div><dt>Speed</dt><dd><span data-metric="speed">–</span><span class="unit">km/h</span></dd></div>
             <div><dt>Elevation</dt><dd><span data-metric="ele">–</span><span class="unit">m</span></dd></div>
             <div><dt>To go</dt><dd><span data-metric="remaining">–</span><span class="unit">km</span></dd></div>
             <div><dt>Climb left</dt><dd><span data-metric="climbLeft">–</span><span class="unit">m</span></dd></div>
@@ -286,17 +294,10 @@
           <div class="profile-preview" id="profile-preview" hidden>
             <svg id="profile-strip" class="profile-strip" viewBox="0 0 1000 120" preserveAspectRatio="none"
                  role="img" aria-label="Grade over time"></svg>
+            <div class="profile-axis" id="profile-axis" aria-hidden="true"></div>
             <p class="profile-line" id="profile-line">–</p>
             <p class="hint" id="profile-total">–</p>
           </div>
-        </div>
-
-        <p class="hint" id="control-hint">Connect a trainer to start.</p>
-
-        <div class="ride-actions">
-          <button type="button" class="button is-cta" id="btn-start" disabled>Start</button>
-          <button type="button" class="button" id="btn-pause" disabled>Pause</button>
-          <button type="button" class="button is-danger is-outlined" id="btn-finish" disabled>Finish</button>
         </div>
 
         <p class="status-line" id="status-line">No trainer connected.</p>

@@ -407,10 +407,10 @@ async function run() {
     for (let i = 0; i < 12 && (await mapState()).scale !== want; i++) {
       await page.click((await mapState()).scale === 'route' ? '[data-action="map-zoom-in"]' : ((await mapState()).scale > want ? '[data-action="map-zoom-in"]' : '[data-action="map-zoom-out"]'));
     }
-    check((await mapState()).scale === want && await page.locator('[data-action="map-route"]').getAttribute('aria-pressed') === 'false', 'the Route button is offered at ' + scaleLabel(want));
+    check((await mapState()).scale === want && await page.locator('[data-action="map-route"]').getAttribute('aria-pressed') === 'false', 'the Whole route button is offered at ' + scaleLabel(want));
     await page.click('[data-action="map-route"]');
     const back = await shownScale();
-    check(back.scale === 'route' && Math.abs(back.measured - fitted) < 1, 'the Route button shows the whole route from ' + scaleLabel(want) + ': ' + back.measured.toFixed(1) + ' m');
+    check(back.scale === 'route' && Math.abs(back.measured - fitted) < 1, 'the Whole route button shows the whole route from ' + scaleLabel(want) + ': ' + back.measured.toFixed(1) + ' m');
   }
   for (let i = 0; i < 9 && (await mapState()).scale !== 500; i++) await page.click('[data-action="map-zoom-in"]');
   check((await mapState()).scale === 500, 'back at 500 m for the ride');
@@ -590,7 +590,9 @@ async function run() {
 
   // The pointer over the map puts a circle on the route line and moves the
   // circle on the height profile with it. The map is zoomed in on the rider,
-  // so look for a stretch of the route that is actually on screen.
+  // so look for a stretch of the route that is actually on screen. Bring the
+  // map into the viewport first: mouse coordinates are viewport-relative.
+  await page.locator('#route-map').scrollIntoViewIfNeeded();
   const onRoute = await page.evaluate(function () {
     const route = JSON.parse(document.querySelector('#route-result .route-card').dataset.route);
     const box = document.getElementById('route-map').getBoundingClientRect();

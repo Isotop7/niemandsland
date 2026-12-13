@@ -111,6 +111,7 @@
   --nl-red-text: #b91c1c;
   --nl-cyan: #0e7490;
   --nl-overlay: rgba(255, 255, 255, 0.86);
+  --nl-highlight: rgba(255, 255, 255, 0.7);
   --nl-radius: 10px;
   --nl-font: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --nl-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -164,6 +165,7 @@
   --nl-red-text: #f87171;
   --nl-cyan: #38bdf8;
   --nl-overlay: rgba(11, 13, 16, 0.82);
+  --nl-highlight: rgba(255, 255, 255, 0.04);
 }
 
 /* Bulma theme overrides. The page is dark: it is a bike computer. */
@@ -313,11 +315,6 @@ body {
   transform: scale(0.98);
 }
 
-.button[disabled] {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .button.is-primary {
   background-color: var(--nl-blue-strong);
   border-color: transparent;
@@ -352,6 +349,19 @@ body {
 .button.is-danger.is-outlined:hover:not(:disabled) {
   background: color-mix(in srgb, var(--nl-red) 16%, transparent);
   color: var(--nl-red-text);
+}
+
+/* A disabled button keeps its shape but loses the accent colour: a faded
+   orange CTA read as a broken button in both themes. */
+.button[disabled],
+.button.is-primary[disabled],
+.button.is-cta[disabled],
+.button.is-danger.is-outlined[disabled] {
+  opacity: 1;
+  background-color: var(--nl-surface-2);
+  border-color: var(--nl-border);
+  color: var(--nl-text-muted);
+  cursor: not-allowed;
 }
 
 /* Bulma pulls an icon that is the only element child into the button padding
@@ -605,9 +615,10 @@ body {
 .tile {
   min-width: 0;
   padding: 12px 14px;
-  background: var(--nl-surface);
+  background: linear-gradient(180deg, var(--nl-surface-2), var(--nl-surface));
   border: 1px solid var(--nl-border);
   border-radius: var(--nl-radius);
+  box-shadow: inset 0 1px 0 var(--nl-highlight);
 }
 
 .tile-label {
@@ -829,12 +840,73 @@ body {
   line-height: 1.1;
 }
 
+/* Sliders: a filled track and a thumb big enough to hit with sweaty hands.
+   app.js writes --range-fill as the value changes. */
 input[type="range"] {
+  --range-fill: 0%;
+  appearance: none;
+  -webkit-appearance: none;
   width: 100%;
+  height: 44px;
   min-height: 44px;
   margin-top: 4px;
-  accent-color: var(--nl-blue);
+  background: transparent;
   cursor: pointer;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right,
+      var(--nl-blue) 0 var(--range-fill),
+      var(--nl-border-strong) var(--range-fill) 100%);
+}
+
+input[type="range"]::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--nl-border-strong);
+}
+
+input[type="range"]::-moz-range-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--nl-blue);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 24px;
+  height: 24px;
+  margin-top: -9px;
+  border: 3px solid var(--nl-blue);
+  border-radius: 50%;
+  background: var(--nl-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border: 3px solid var(--nl-blue);
+  border-radius: 50%;
+  background: var(--nl-surface);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+input[type="range"]:focus-visible {
+  outline: none;
+}
+
+input[type="range"]:focus-visible::-webkit-slider-thumb {
+  outline: 2px solid var(--nl-blue);
+  outline-offset: 2px;
+}
+
+input[type="range"]:focus-visible::-moz-range-thumb {
+  outline: 2px solid var(--nl-blue);
+  outline-offset: 2px;
 }
 
 /* --- free-mode profiles --------------------------------------------------- */
@@ -932,6 +1004,39 @@ input[type="range"] {
   fill: var(--nl-orange);
 }
 
+.profile-strip .strip-tick {
+  stroke: var(--nl-border-strong);
+  stroke-width: 1;
+  opacity: 0.7;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Time labels under the strip; they stay HTML so they never stretch with
+   the SVG's non-uniform scaling. */
+.profile-axis {
+  position: relative;
+  height: 20px;
+  margin-top: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--nl-text-muted);
+}
+
+.profile-axis span {
+  position: absolute;
+  top: 0;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.profile-axis span:first-child {
+  transform: none;
+}
+
+.profile-axis span:last-child {
+  transform: translateX(-100%);
+}
+
 .profile-line {
   margin: 10px 0 0;
   font-size: 16px;
@@ -953,6 +1058,36 @@ input[type="range"] {
 .ride-actions .button {
   min-height: 52px;
   font-size: 17px;
+}
+
+/* A running ride announces itself: a green Pause and a live dot next to
+   the Control title. */
+body[data-ride="running"] #btn-pause {
+  background: var(--nl-green);
+  border-color: transparent;
+  color: var(--nl-bg);
+}
+
+body[data-ride="running"] #btn-pause:hover:not(:disabled) {
+  background: var(--nl-green);
+  border-color: transparent;
+  color: var(--nl-bg);
+  filter: brightness(1.08);
+}
+
+body[data-ride="running"] #control-title::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--nl-green);
+  animation: live-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes live-pulse {
+  50% { opacity: 0.3; }
 }
 
 .status-line {
@@ -986,6 +1121,10 @@ input[type="range"] {
 
 .chart {
   position: relative;
+  padding: 8px;
+  background: var(--nl-bg);
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius);
 }
 
 .chart svg {
@@ -1491,6 +1630,57 @@ input[type="range"] {
     min-width: 0;
   }
 
+  /* Free mode: the knobs sit side by side so the ride buttons stay in
+     reach on a laptop. */
+  #hills-knobs,
+  #intervals-knobs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 20px;
+  }
+
+  #hills-knobs .knob,
+  #intervals-knobs .knob {
+    margin-top: 0;
+  }
+
+  #shape-picker {
+    grid-column: 1 / -1;
+  }
+
+  /* The planner uses its width: the three places share one row, the bike
+     profile and the button share the next. */
+  #route-form {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px 16px;
+  }
+
+  #route-form > .field {
+    margin-bottom: 0;
+  }
+
+  #route-form > .field:nth-child(4) {
+    grid-column: 1 / 2;
+  }
+
+  #route-form .form-actions {
+    grid-column: 2 / -1;
+    align-self: end;
+    margin-top: 0;
+  }
+
+  .tile-label {
+    font-size: 13px;
+  }
+
+  /* While riding, configuration gives way to the route and the controls. */
+  body[data-ride="running"] .planner,
+  body[data-ride="running"] .rides,
+  body[data-ride="running"] .raw {
+    display: none;
+  }
+
   .chart text {
     font-size: 13px;
   }
@@ -1501,6 +1691,12 @@ input[type="range"] {
 @media (max-width: 1023px) {
   body {
     padding-bottom: calc(74px + env(safe-area-inset-bottom));
+  }
+
+  /* The header wraps to three rows on a phone. It scrolls away with the
+     page instead of eating a quarter of the screen for the whole ride. */
+  .topbar {
+    position: static;
   }
 
   .topbar-inner {
@@ -1568,15 +1764,24 @@ input[type="range"] {
   }
 }
 
-/* Tablets: the device row shares the line with the brand and settings. */
+/* Tablets: brand and settings share the first line, the device chips get
+   their own full-width row instead of wrapping into a ragged second line. */
 @media (min-width: 700px) and (max-width: 1023px) {
-  .devices {
-    order: 2;
-    flex: 1 1 auto;
+  .brand-name {
+    display: inline;
   }
 
   .topbar-actions {
+    order: 2;
+  }
+
+  .devices {
     order: 3;
+    flex: 1 1 100%;
+  }
+
+  .device-name {
+    display: inline;
   }
 }
 
@@ -1629,6 +1834,12 @@ input[type="range"] {
 
   .ride-actions .button {
     min-height: 44px;
+  }
+
+  /* A phone on the bars, ride running: the device chips give up their
+     row so the metrics and the chart get the height. */
+  body[data-ride="running"] .devices {
+    display: none;
   }
 }
 
@@ -1727,8 +1938,7 @@ input[type="range"] {
   font-family: var(--nl-font);
 }
 
-.leaflet-control-attribution,
-.leaflet-control-scale-line {
+.leaflet-control-attribution {
   background: var(--nl-overlay);
   color: var(--nl-text);
   font-size: 12px;
@@ -1736,11 +1946,6 @@ input[type="range"] {
 
 .leaflet-control-attribution a {
   color: var(--nl-text-muted);
-}
-
-.leaflet-control-scale-line {
-  border-color: var(--nl-text-muted);
-  text-shadow: none;
 }
 
 .map-line {
