@@ -1325,6 +1325,66 @@ body[data-ride="running"] #control-title::before {
   color: var(--nl-text-muted);
 }
 
+/* Favourite places: the saved addresses, and under them the row that saves
+   the place the field holds right now. */
+.suggest .fav-panel {
+  position: absolute;
+  z-index: 20;
+  left: 0;
+  right: 0;
+  margin: 4px 0 0;
+  overflow: hidden;
+  background: var(--nl-surface-3);
+  border: 1px solid var(--nl-border-strong);
+  border-radius: var(--nl-radius);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+.suggest .fav-panel ul {
+  position: static;
+  max-height: 220px;
+  margin: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.fav-item {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.fav-item [data-pick] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.suggest .fav-item .icon-button {
+  flex: 0 0 auto;
+  width: 44px;
+  padding: 0;
+}
+
+.suggest .fav-item .icon-button:hover {
+  background: var(--nl-surface-2);
+  color: var(--nl-red-text);
+}
+
+.fav-save {
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  border-top: 1px solid var(--nl-border);
+}
+
+.fav-save .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .form-actions {
   display: flex;
   align-items: center;
@@ -2057,11 +2117,22 @@ body[data-ride="running"] #control-title::before {
   min-width: 0;
 }
 
-.location-button {
+.location-button,
+.fav-star {
   flex: 0 0 auto;
   min-width: 44px;
   min-height: 44px;
   padding-inline: 0;
+}
+
+/* The star is filled while the field holds a saved favourite. */
+.fav-star[aria-pressed="true"] {
+  color: var(--nl-amber);
+  border-color: var(--nl-amber);
+}
+
+.fav-star[aria-pressed="true"] .icon {
+  fill: var(--nl-amber);
 }
 
 .mode-tabs.is-two {

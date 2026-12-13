@@ -344,6 +344,48 @@ async function run() {
   check(await page.locator('#routes-list .route-item').count() === 1, 'route is saved in the list');
   check(await page.locator('#route-hint, #control-hint').first().textContent().then(function (t) { return t.indexOf('No route loaded') < 0; }), 'hint no longer says no route');
 
+  console.log('== favourites');
+  const star = function (field) { return page.locator('[data-action="toggle-favourites"][data-field="' + field + '"]'); };
+  const fromLabel = await page.inputValue('#from-label');
+  const fromLat = await page.inputValue('#from-lat');
+  const fromLon = await page.inputValue('#from-lon');
+  await star('from').click();
+  await page.waitForSelector('#from-fav .fav-panel', { timeout: 10000 });
+  check((await page.locator('#from-fav').textContent()).indexOf('No favourites yet.') >= 0, 'the list starts empty');
+  check(await star('from').getAttribute('aria-expanded') === 'true', 'the star reports the open list');
+  await page.fill('#fav-name-from', 'Home');
+  await page.click('#fav-save-from');
+  await page.waitForSelector('#from-fav [data-pick]', { timeout: 10000 });
+  check((await page.locator('#from-fav .suggest-note').first().textContent()).indexOf('Saved as Home.') >= 0, 'saving reports the name');
+  check(await star('from').getAttribute('aria-pressed') === 'true', 'the star is filled for a saved place');
+  const saved = page.locator('#from-fav [data-pick]').first();
+  check(await saved.getAttribute('data-label') === fromLabel && await saved.getAttribute('data-lat') === fromLat && await saved.getAttribute('data-lon') === fromLon, 'the favourite keeps the picked address and coordinates');
+  // Enter in the name box saves again instead of submitting the route form.
+  await page.fill('#fav-name-from', 'Home again');
+  await page.keyboard.press('Enter');
+  await page.waitForFunction(function () { return document.querySelector('#from-fav .suggest-note').textContent.indexOf('Already saved as Home.') >= 0; }, null, { timeout: 10000 });
+  check(await page.locator('#from-fav [data-pick]').count() === 1, 'the same place is not stored twice');
+  check(await page.locator('#routes-list .route-item').count() === 1, 'Enter in the name box does not plan a route');
+  await page.keyboard.press('Escape');
+  check(await page.locator('#from-fav > *').count() === 0 && await star('from').getAttribute('aria-expanded') === 'false', 'Escape closes the list');
+  await star('from').click();
+  await page.waitForSelector('#from-fav .fav-panel', { timeout: 10000 });
+  check(await page.locator('#from-fav .fav-panel').isVisible(), 'the star opens the list again');
+  await page.click('#from-label');
+  check(await page.locator('#from-fav > *').count() === 1, 'the field that owns the list keeps it open');
+  await page.click('#planner-title');
+  check(await page.locator('#from-fav > *').count() === 0, 'a click outside closes the list');
+  // Picking a favourite fills the field and its coordinates.
+  await star('to').click();
+  await page.waitForSelector('#to-fav [data-pick]', { timeout: 10000 });
+  await page.locator('#to-fav [data-pick]').first().click();
+  check(await page.inputValue('#to-label') === fromLabel && await page.inputValue('#to-lat') === fromLat && await page.inputValue('#to-lon') === fromLon, 'picking a favourite fills label and coordinates');
+  check(await star('to').getAttribute('aria-pressed') === 'true' && await star('from').getAttribute('aria-pressed') === 'true', 'both stars show their saved place');
+  check(await page.locator('#to-fav > *').count() === 0 && await page.evaluate(function () { return document.activeElement.id === 'to-label'; }), 'the list closes and the field keeps the focus');
+  await page.keyboard.type('x');
+  check(await page.inputValue('#to-lat') === '' && await page.inputValue('#to-lon') === '', 'typing after a pick clears the coordinates');
+  check(await star('to').getAttribute('aria-pressed') === 'false', 'typing leaves the favourite');
+
   console.log('== time estimate');
   await page.waitForFunction(function () { return /\d+:\d\d/.test(document.querySelector('[data-route-estimate]').textContent); }, null, { timeout: 5000 }).catch(function () {});
   const estimate = await page.locator('[data-route-estimate]').textContent();
@@ -716,6 +758,17 @@ async function run() {
     await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
     await page.waitForTimeout(500);
   }
+
+  console.log('== favourites after reloads');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.reload({ waitUntil: 'networkidle' });
+  await star('from').click();
+  await page.waitForSelector('#from-fav [data-pick]', { timeout: 10000 });
+  check((await page.locator('#from-fav').textContent()).indexOf('Home') >= 0, 'the favourite survives reloads');
+  await layoutAudit(page, 'mobile favourites open');
+  await page.click('#from-fav .icon-button');
+  await page.waitForFunction(function () { return document.querySelectorAll('#from-fav [data-pick]').length === 0; }, null, { timeout: 10000 });
+  check((await page.locator('#from-fav').textContent()).indexOf('No favourites yet.') >= 0, 'deleting empties the list');
 
   // The provider test above points the map at a host that does not exist;
   // its tiles answer 502, which the browser logs as a failed resource.

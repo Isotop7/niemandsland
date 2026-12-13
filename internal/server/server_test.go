@@ -89,6 +89,13 @@ const photonJSON = `{"features":[
 
 func newTestApp(t *testing.T) (*httptest.Server, *fakeUpstreams) {
 	t.Helper()
+	return newTestAppIn(t, t.TempDir())
+}
+
+// newTestAppIn builds the app on a given data directory, so a test can
+// start it a second time on the same files.
+func newTestAppIn(t *testing.T, dir string) (*httptest.Server, *fakeUpstreams) {
+	t.Helper()
 	up := &fakeUpstreams{brouterCode: 200, brouterBody: routeJSON(), photonBody: photonJSON, photonCode: 200}
 
 	up.brouter = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -110,7 +117,7 @@ func newTestApp(t *testing.T) (*httptest.Server, *fakeUpstreams) {
 	t.Cleanup(up.photon.Close)
 
 	app, err := New(Config{
-		DataDir:    t.TempDir(),
+		DataDir:    dir,
 		PhotonURL:  up.photon.URL + "/api/",
 		HTTPClient: up.brouter.Client(),
 	})
@@ -698,6 +705,134 @@ func TestGeocode(t *testing.T) {
 	}
 }
 
+var favouriteIDRe = regexp.MustCompile(`hx-delete="/favourites/([^"?]+)\?field=from`)
+
+func TestFavourites(t *testing.T) {
+	dir := t.TempDir()
+	srv, up := newTestAppIn(t, dir)
+
+	// An empty list still offers the row that saves the current place.
+	body := read(t, do(t, srv, http.MethodGet, "/favourites?field=from", nil))
+	for _, want := range []string{"No favourites yet.", `id="fav-name-from"`, `hx-post="/favourites"`, `hx-include="#from-label, #from-lat, #from-lon, #fav-name-from"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("empty list lacks %q:\n%s", want, body)
+		}
+	}
+
+	// Picked coordinates are stored as they are; the geocoder is not asked.
+	resp := do(t, srv, http.MethodPost, "/favourites", url.Values{
+		"field": {"from"}, "from_label": {"Hauptstraße 1, Heidelberg"},
+		"from_lat": {"49.41"}, "from_lon": {"8.67"}, "fav_name": {"  Home "},
+	})
+	body = read(t, resp)
+	for _, want := range []string{"Saved as Home.", `data-pick`, `data-field="from"`, `data-label="Hauptstraße 1, Heidelberg"`, `data-lat="49.41"`, `data-lon="8.67"`, `aria-label="Delete favourite Home"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("saved favourite lacks %q:\n%s", want, body)
+		}
+	}
+	if trigger := resp.Header.Get("HX-Trigger"); !strings.Contains(trigger, `"fav-saved":{"field":"from","name":"Home","existed":false}`) {
+		t.Errorf("HX-Trigger = %q", trigger)
+	}
+	if n := atomic.LoadInt32(&up.photonHits); n != 0 {
+		t.Errorf("Photon hits = %d, want 0 for picked coordinates", n)
+	}
+	m := favouriteIDRe.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no delete button in response:\n%s", body)
+	}
+	homeID := m[1]
+
+	// The same place under another name is not stored twice.
+	resp = do(t, srv, http.MethodPost, "/favourites", url.Values{
+		"field": {"to"}, "to_label": {"Hauptstraße 1, Heidelberg"},
+		"to_lat": {"49.410001"}, "to_lon": {"8.670001"}, "fav_name": {"Home again"},
+	})
+	body = read(t, resp)
+	if !strings.Contains(body, "Already saved as Home.") || strings.Count(body, "data-pick") != 1 {
+		t.Errorf("duplicate save:\n%s", body)
+	}
+	if trigger := resp.Header.Get("HX-Trigger"); !strings.Contains(trigger, `"existed":true`) {
+		t.Errorf("HX-Trigger = %q", trigger)
+	}
+
+	// Typed text is geocoded, and the name falls back to the place name.
+	resp = do(t, srv, http.MethodPost, "/favourites", url.Values{
+		"field": {"to"}, "to_label": {"Heidelberg Hbf"},
+	})
+	body = read(t, resp)
+	for _, want := range []string{"Saved as Heidelberg Hauptbahnhof.", `data-field="to"`, `data-label="Heidelberg Hauptbahnhof, Heidelberg, Baden-Württemberg, Deutschland"`, `data-lat="49.4034737"`, `data-lon="8.6754223"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("geocoded favourite lacks %q:\n%s", want, body)
+		}
+	}
+	if n := atomic.LoadInt32(&up.photonHits); n != 1 {
+		t.Errorf("Photon hits = %d, want 1", n)
+	}
+	if !strings.Contains(up.photonQuery, "q=Heidelberg+Hbf") || !strings.Contains(up.photonQuery, "limit=1") {
+		t.Errorf("Photon query = %q", up.photonQuery)
+	}
+
+	// A rejected save keeps the list and says what is wrong.
+	for _, c := range []struct {
+		what string
+		form url.Values
+		want string
+	}{
+		{"empty field", url.Values{"field": {"via"}, "via_label": {"  "}}, "Enter a place first."},
+		{"name too long", url.Values{"field": {"via"}, "via_label": {"Hbf"}, "via_lat": {"49.4"}, "via_lon": {"8.67"}, "fav_name": {strings.Repeat("ä", 61)}}, "A name is limited to 60 characters."},
+		{"nothing found", url.Values{"field": {"via"}, "via_label": {"Atlantis"}}, "Could not find"},
+	} {
+		if c.what == "nothing found" {
+			up.photonBody = `{"features":[]}`
+		}
+		body = read(t, do(t, srv, http.MethodPost, "/favourites", c.form))
+		if !strings.Contains(body, c.want) || strings.Count(body, "data-pick") != 2 {
+			t.Errorf("%s: want %q and both favourites:\n%s", c.what, c.want, body)
+		}
+	}
+	up.photonCode = 500
+	// A new query: the geocoder keeps the answer for "Atlantis" in its cache.
+	if body = read(t, do(t, srv, http.MethodPost, "/favourites", url.Values{"field": {"via"}, "via_label": {"Lemuria"}})); !strings.Contains(body, "Could not look up") {
+		t.Errorf("geocoder failure:\n%s", body)
+	}
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, "/favourites?field=evil"},
+		{http.MethodPost, "/favourites"},
+		{http.MethodDelete, "/favourites/" + homeID + "?field=evil"},
+	} {
+		var form url.Values
+		if c.method == http.MethodPost {
+			form = url.Values{"field": {"evil"}, "evil_label": {"x"}}
+		}
+		resp = do(t, srv, c.method, c.path, form)
+		read(t, resp)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s %s: HTTP %d, want 400", c.method, c.path, resp.StatusCode)
+		}
+	}
+
+	// Deleting takes the entry out and leaves the other one.
+	body = read(t, do(t, srv, http.MethodDelete, "/favourites/"+homeID+"?field=from", nil))
+	if strings.Contains(body, "data-pick") && strings.Contains(body, "Home<small>") {
+		t.Errorf("deleted favourite is still listed:\n%s", body)
+	}
+	if !strings.Contains(body, "Heidelberg Hauptbahnhof") || strings.Count(body, "data-pick") != 1 {
+		t.Errorf("delete lost the other favourite:\n%s", body)
+	}
+	for _, path := range []string{"/favourites/" + homeID + "?field=from", "/favourites/20251212-100000-abcd?field=from"} {
+		if body = read(t, do(t, srv, http.MethodDelete, path, nil)); !strings.Contains(body, "That favourite no longer exists.") {
+			t.Errorf("delete %s:\n%s", path, body)
+		}
+	}
+
+	// The list is on disk: a new app on the same directory reads it.
+	restarted, _ := newTestAppIn(t, dir)
+	body = read(t, do(t, restarted, http.MethodGet, "/favourites?field=via", nil))
+	if !strings.Contains(body, `data-field="via"`) || !strings.Contains(body, "Heidelberg Hauptbahnhof") {
+		t.Errorf("list after restart:\n%s", body)
+	}
+}
+
 func ridePayload() map[string]any {
 	var samples []map[string]any
 	for i := 0; i < 10; i++ {
@@ -972,7 +1107,7 @@ func TestCrossSiteRequestsAreRefused(t *testing.T) {
 func TestFragmentsRedirectPlainRequests(t *testing.T) {
 	srv, _ := newTestApp(t)
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for _, path := range []string{"/settings", "/partials/rides", "/partials/routes", "/partials/route-empty", "/geocode?field=from&from_label=Heidelberg"} {
+	for _, path := range []string{"/settings", "/partials/rides", "/partials/routes", "/partials/route-empty", "/geocode?field=from&from_label=Heidelberg", "/favourites?field=from"} {
 		resp, err := client.Get(srv.URL + path)
 		if err != nil {
 			t.Fatal(err)
@@ -981,6 +1116,25 @@ func TestFragmentsRedirectPlainRequests(t *testing.T) {
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
 			t.Errorf("%s: HTTP %d, Location %q", path, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+
+	// Saving and deleting are fragments too.
+	for _, c := range []struct{ method, path string }{
+		{http.MethodPost, "/favourites"},
+		{http.MethodDelete, "/favourites/20251212-100000-abcd"},
+	} {
+		method, path := c.method, c.path
+		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader("field=from&from_label=Hbf"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read(t, resp)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+			t.Errorf("%s %s: HTTP %d, Location %q", method, path, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
 }

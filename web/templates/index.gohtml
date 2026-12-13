@@ -95,6 +95,11 @@
                      hx-target="#from-suggest"
                      hx-params="from_label"
                      hx-sync="this:replace">
+              <button type="button" class="button is-small fav-star" data-action="toggle-favourites" data-field="from"
+                      aria-haspopup="listbox" aria-expanded="false" aria-pressed="false"
+                      aria-label="Favourite places for From" title="Favourite places">
+                <svg class="icon" aria-hidden="true"><use href="#i-star"/></svg>
+              </button>
               <button type="button" class="button is-small location-button" data-action="use-position"
                       aria-label="Use current position as the start" title="Use current position">
                 <svg class="icon" aria-hidden="true"><use href="#i-locate"/></svg>
@@ -103,12 +108,13 @@
             <input type="hidden" name="from_lat" id="from-lat">
             <input type="hidden" name="from_lon" id="from-lon">
             <div class="suggest" id="from-suggest"></div>
+            <div class="suggest" id="from-fav"></div>
           </div>
 
           <div class="mode-pane planner-pane" id="pane-plan" role="tabpanel" aria-labelledby="tab-plan">
             <div class="field">
               <label class="label" for="via-label">Via <span class="optional">(optional)</span></label>
-              <div class="control">
+              <div class="control with-button">
                 <input class="input" id="via-label" name="via_label" type="text" autocomplete="off"
                        placeholder="Waypoint" data-place="via"
                        hx-get="/geocode?field=via"
@@ -116,15 +122,21 @@
                        hx-target="#via-suggest"
                        hx-params="via_label"
                        hx-sync="this:replace">
+                <button type="button" class="button is-small fav-star" data-action="toggle-favourites" data-field="via"
+                        aria-haspopup="listbox" aria-expanded="false" aria-pressed="false"
+                        aria-label="Favourite places for Via" title="Favourite places">
+                  <svg class="icon" aria-hidden="true"><use href="#i-star"/></svg>
+                </button>
               </div>
               <input type="hidden" name="via_lat" id="via-lat">
               <input type="hidden" name="via_lon" id="via-lon">
               <div class="suggest" id="via-suggest"></div>
+              <div class="suggest" id="via-fav"></div>
             </div>
 
             <div class="field">
               <label class="label" for="to-label">To</label>
-              <div class="control">
+              <div class="control with-button">
                 <input class="input" id="to-label" name="to_label" type="text" required autocomplete="off"
                        placeholder="Address or place" data-place="to"
                        hx-get="/geocode?field=to"
@@ -132,10 +144,16 @@
                        hx-target="#to-suggest"
                        hx-params="to_label"
                        hx-sync="this:replace">
+                <button type="button" class="button is-small fav-star" data-action="toggle-favourites" data-field="to"
+                        aria-haspopup="listbox" aria-expanded="false" aria-pressed="false"
+                        aria-label="Favourite places for To" title="Favourite places">
+                  <svg class="icon" aria-hidden="true"><use href="#i-star"/></svg>
+                </button>
               </div>
               <input type="hidden" name="to_lat" id="to-lat">
               <input type="hidden" name="to_lon" id="to-lon">
               <div class="suggest" id="to-suggest"></div>
+              <div class="suggest" id="to-fav"></div>
             </div>
 
             <div class="field">
