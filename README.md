@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/icon.png" alt="Niemandsland icon" width="128" height="128">
+</p>
+
 # Niemandsland
 
 Bike home trainer controller for browser. Plan route, ride it on smart trainer that follow route gradient, keep ride as FIT file for Strava. No game layer: route profile, live numbers, recording.
