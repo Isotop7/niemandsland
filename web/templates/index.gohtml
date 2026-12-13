@@ -80,12 +80,13 @@
         </div>
 
         <form id="route-form"
+              data-planner="plan"
               hx-post="/routes"
               hx-target="#route-result"
               hx-swap="innerHTML"
               hx-indicator="#route-spinner"
               hx-sync="this:drop">
-          <div class="field">
+          <div class="field field-from">
             <label class="label" for="from-label">From</label>
             <div class="control with-button">
               <input class="input" id="from-label" name="from_label" type="text" required autocomplete="off"
@@ -112,7 +113,7 @@
           </div>
 
           <div class="mode-pane planner-pane" id="pane-plan" role="tabpanel" aria-labelledby="tab-plan">
-            <div class="field">
+            <div class="field field-via">
               <label class="label" for="via-label">Via <span class="optional">(optional)</span></label>
               <div class="control with-button">
                 <input class="input" id="via-label" name="via_label" type="text" autocomplete="off"
@@ -134,7 +135,7 @@
               <div class="suggest" id="via-fav"></div>
             </div>
 
-            <div class="field">
+            <div class="field field-to">
               <label class="label" for="to-label">To</label>
               <div class="control with-button">
                 <input class="input" id="to-label" name="to_label" type="text" required autocomplete="off"
@@ -156,7 +157,7 @@
               <div class="suggest" id="to-fav"></div>
             </div>
 
-            <div class="field">
+            <div class="field field-profile">
               <label class="label" for="profile">Bike profile</label>
               <div class="control">
                 <div class="select is-fullwidth">
