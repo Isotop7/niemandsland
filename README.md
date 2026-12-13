@@ -97,7 +97,7 @@ Pull requests to `main` build the image and start it once, but not publish it.
 
 Map under elevation profile follow rider and light/dark theme. **−** and **+** change zoom step (100 m, 200 m, 500 m, 1 km, 2 km, 5 km, 10 km, 20 km, 50 km, or whole route); **Route** go straight back to whole route from any step. Dragging map look around; **Recentre** on map follow rider again. Point at map put circle on route line and move circle on height profile; point at profile move circle on map too. Profile colour climbs, flat stretches, descents.
 
-*Bluetooth data* panel show last trainer packet as hex with its flags and parsed fields, plus log of every command sent to trainer. First place look if device behave differently.
+*Bluetooth data* panel show last trainer packet as hex with its flags and parsed fields, plus log of every command sent to trainer. Press **Logging off** to record everything the app sees over Bluetooth — every notification, control point write and reply with timings, connection reads, reconnects and swallowed errors — then **Copy** or **Download** it as a text file. Recording stays on across reloads and keeps the panel visible during a ride. First place look if device behave differently.
 
 ## Suggested loops
 
@@ -194,7 +194,7 @@ task e2e
 
 ## Status and limits
 
-- Protocol code follow Bluetooth SIG Fitness Machine Service 1.0 specification and GATT characteristic definitions. Run against simulated trainer in Chromium, **not yet against physical D100**. Trainer behave differently? *Bluetooth data* panel show what it send and answer.
+- Protocol code follow Bluetooth SIG Fitness Machine Service 1.0 specification and GATT characteristic definitions. Run against simulated trainer in Chromium, **not yet against physical D100**. Trainer behave differently? Turn on logging in the *Bluetooth data* panel and download the full traffic.
 - FIT files checked with independent decoder (Python `fitparse`, with CRC validation). Not uploaded to Strava from here.
 - Page is secure context over self-signed certificate, which is what Web Bluetooth require. Headless Linux browser used for tests has no Bluetooth API, so real devices untested.
 - Keep tab in foreground while riding. Browsers throttle timers in background tabs.

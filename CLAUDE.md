@@ -11,7 +11,7 @@ task run                      # go run ./cmd/niemandsland -addr 127.0.0.1:8443 -
 task run ADDR=0.0.0.0:8443    # run tasks take ADDR and DATA variables
 task build                    # go build -o niemandsland ./cmd/niemandsland
 task test                     # go test ./...
-task test:js                  # node --test web/static/js/{ftms,sim,profiles,map}.test.js
+task test:js                  # node --test web/static/js/{ftms,sim,profiles,map,blelog}.test.js
 task check                    # gofmt -l . && go vet ./...
 task e2e                      # builds, runs on 127.0.0.1:8444 with .e2e-data, drives e2e/e2e.js
 task clean                    # removes the binary and .e2e-data
@@ -43,10 +43,11 @@ Go 1.22, standard library only, no dependencies. `web/embed.go` embeds templates
 
 ### Client: globals loaded in order
 
-`web/templates/layout.gohtml` loads the scripts with `defer` in dependency order: `ftms.js`, `sim.js`, `profiles.js`, `ble.js`, `ride.js`, `chart.js`, `map.js`, `app.js`. They attach globals rather than use modules.
+`web/templates/layout.gohtml` loads the scripts with `defer` in dependency order: `ftms.js`, `blelog.js`, `sim.js`, `profiles.js`, `ble.js`, `ride.js`, `chart.js`, `map.js`, `app.js`. They attach globals rather than use modules.
 
-- `ftms.js`, `sim.js`, `profiles.js`, `map.js` are UMD and free of DOM and Bluetooth, which is why they run under `node --test`. Everything protocol-level (UUIDs, packet layouts, control point opcodes) is in `ftms.js`.
-- `ble.js` owns GATT connections, reconnection, and the control point write queue: one write at a time, each waiting for the trainer's indication with a 4 s timeout.
+- `ftms.js`, `blelog.js`, `sim.js`, `profiles.js`, `map.js` are UMD and free of DOM and Bluetooth, which is why they run under `node --test`. Everything protocol-level (UUIDs, packet layouts, control point opcodes) is in `ftms.js`.
+- `ble.js` owns GATT connections, reconnection, and the control point write queue: one write at a time, each waiting for the trainer's indication with a 4 s timeout. Every interesting event also goes through its `trace()` helper into `BLELog`; the helper returns after one boolean test while logging is off.
+- `blelog.js` is the optional debug capture behind the *Bluetooth data* panel: two capped rings (60 000 notifications, 10 000 events), flat pre-formatted entries, enable state in `localStorage` (`niemandsland.bleDebug`). `ble.js` logs every notification with its raw hex, both directions of the control point with latency and timeouts, connect-time reads, reconnects and every error `optional()` would otherwise swallow. `app.js` repaints the log at most four times a second while the panel is open and offers Copy, Download and Clear. While recording, `body[data-ble-log="on"]` keeps the panel visible during a ride (`app.css`, ride layout block) — the default cockpit hides it. The log is not persisted: download before reloading.
 - `ride.js` is the ride engine: state machine (`idle`, `running`, `paused`, `saving`), a 250 ms tick, one recorded sample per second, trainer control once per second, autosave to `localStorage` every 10 s.
 - `chart.js` moves the ride cursor and the hover circle on the server-rendered SVG; `app.js` wires DOM, htmx events, toasts and the settings dialog, and links the profile's hover to the map's (`Chart.onHover` ↔ `RouteMap.onHover`).
 - `map.js` has two views: `setRoute` for the active route (line, pins, rider, hover circle) and `setRoutes` for the candidate overview (one line per loop, start pin only, `highlightRoute` from card hover). `setPosition` and `setHover` are inert in the overview. The active route stays loaded while suggestions are shown; dismiss restores its map.
@@ -55,7 +56,7 @@ Go 1.22, standard library only, no dependencies. `web/embed.go` embeds templates
 
 ### Ride layout
 
-From 1024px up, a ride in progress (`data-ride` is `running`, `paused` or `saving`) turns the page into a cockpit that fits the viewport: `body` is locked to `100dvh`, the planner, rides and raw panels are hidden, and `#route-result` and `.route-card` become `display: contents`, so the route head, the chart, the legend and the map are cells of the route panel's own grid, profile and map in one row. The map fills that row, so `app.js` calls `RouteMap.refresh()` whenever `data-ride` changes; Leaflet 1.9 only watches the window. The Free pane shows only what is live while riding: the workout preview, or the manual resistance. Below 1024px the stacked page and the fixed ride buttons stay as they are. `rideFit` in `e2e/e2e.js` checks this.
+From 1024px up, a ride in progress (`data-ride` is `running`, `paused` or `saving`) turns the page into a cockpit that fits the viewport: `body` is locked to `100dvh`, the planner and rides panels are hidden and the Bluetooth panel is hidden unless the debug log records (`body[data-ble-log="on"]`, which caps it and gives height back to `#control`), and `#route-result` and `.route-card` become `display: contents`, so the route head, the chart, the legend and the map are cells of the route panel's own grid, profile and map in one row. The map fills that row, so `app.js` calls `RouteMap.refresh()` whenever `data-ride` changes; Leaflet 1.9 only watches the window. The Free pane shows only what is live while riding: the workout preview, or the manual resistance. Below 1024px the stacked page and the fixed ride buttons stay as they are. `rideFit` in `e2e/e2e.js` checks this.
 
 ### The route JSON contract
 

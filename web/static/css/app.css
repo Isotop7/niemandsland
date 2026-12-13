@@ -1557,6 +1557,13 @@ body[data-ride="running"] #control-title::before {
   margin: 0;
 }
 
+/* Chromium keeps laying out the content of a closed <details> (its slot is
+   hidden with content-visibility, so the boxes still have rects). Hide it
+   outright, or the ride cockpit layout audit sees boxes below the viewport. */
+.raw:not([open]) > .raw-body {
+  display: none;
+}
+
 .raw-body {
   margin-top: 12px;
 }
@@ -1584,6 +1591,56 @@ body[data-ride="running"] #control-title::before {
   line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.raw-badge {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--nl-green) 18%, transparent);
+  color: var(--nl-text);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.raw-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.raw-tools .button[aria-pressed="true"] {
+  background-color: color-mix(in srgb, var(--nl-green) 22%, var(--nl-surface-2));
+  border-color: color-mix(in srgb, var(--nl-green) 60%, var(--nl-border-strong));
+}
+
+.raw-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 12px;
+}
+
+.raw-filter {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--nl-text-muted);
+}
+
+.raw-count {
+  margin: 0;
+  font-size: 13px;
+  color: var(--nl-text-muted);
+}
+
+#ble-debug-log {
+  max-height: 320px;
+  margin-top: 10px;
 }
 
 /* --- toasts --------------------------------------------------------------- */
@@ -2453,6 +2510,29 @@ body[data-ride="running"] #control-title::before {
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .raw,
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #suggestions {
     display: none;
+  }
+
+  /* While the debug log records, the Bluetooth panel stays reachable during
+     a ride: collapsed it costs one row, opened it takes height from the
+     control panel, which scrolls instead. Only the new log shows then, and
+     it is capped, so the cockpit still fits the screen. */
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .control {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .raw {
+    display: block;
+    flex: 0 0 auto;
+    max-width: 100%;
+  }
+
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .raw-legacy {
+    display: none;
+  }
+
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #ble-debug-log {
+    max-height: 14vh;
   }
 
   /* The profile and the map share one row. The wrappers between the panel

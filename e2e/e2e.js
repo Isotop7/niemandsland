@@ -95,7 +95,7 @@ function mockBluetooth() {
     FEATURE: 0x2acc, BIKE: 0x2ad2, TRAINING: 0x2ad3, INCL: 0x2ad5, POWER_RANGE: 0x2ad8,
     CP: 0x2ad9, STATUS: 0x2ada, HRM: 0x2a37, MANUF: 0x2a29, MODEL: 0x2a24, FW: 0x2a26,
   };
-  const state = { writes: [], devices: [], errors: [] };
+  const state = { writes: [], devices: [], errors: [], faults: { dropResponse: {} } };
   window.__mock = state;
 
   function dv(bytes) { return new DataView(Uint8Array.from(bytes).buffer); }
@@ -163,7 +163,11 @@ function mockBluetooth() {
       } else if (op === 0x07) { t.running = true; chars[CH.STATUS]._emit(dv([0x04])); }
       else if (op === 0x08) { t.running = false; chars[CH.STATUS]._emit(dv([0x02, b[1]])); }
       else if (op === 0x01) { t.running = false; t.grade = 0; }
-      setTimeout(function () { ch._emit(dv([0x80, op, result])); }, 5);
+      setTimeout(function () {
+        // A dropped indication stays swallowed, so the page hits its timeout.
+        if (state.faults.dropResponse[op]) return;
+        ch._emit(dv([0x80, op, result]));
+      }, 5);
     } });
     const dis = {};
     dis[CH.MANUF] = makeChar(CH.MANUF, { read: function () { return text('Van Rysel'); } });
@@ -316,7 +320,12 @@ async function run() {
   const tileRequests = [];
   // The app serves a self-signed certificate, which the browser would
   // otherwise refuse.
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, ignoreHTTPSErrors: true });
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    deviceScaleFactor: 1,
+    ignoreHTTPSErrors: true,
+    permissions: ['clipboard-read', 'clipboard-write'],
+  });
   await context.addInitScript(mockBluetooth);
   const page = await context.newPage();
   const consoleErrors = [];
@@ -333,6 +342,9 @@ async function run() {
   check(await page.locator('#dev-trainer .device-state').textContent() === 'not connected', 'trainer starts disconnected');
   check(await page.locator('#btn-start').isDisabled(), 'Start is disabled without a trainer');
   check(await page.evaluate(function () { return document.fonts.check('700 16px "Fira Sans"'); }), 'Fira Sans is loaded');
+  check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'false', 'debug logging starts off');
+  check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug') === null; }), 'no stored logging choice on first load');
+  check(await page.locator('#ble-debug-log').textContent() === 'Logging is off.', 'the debug log says it is off');
   await page.screenshot({ path: path.join(SHOTS, '01-desktop-empty.png'), fullPage: true });
   await layoutAudit(page, 'desktop empty');
   // On desktop the Plan pane is two rows: From beside Via, then To beside
@@ -352,6 +364,11 @@ async function run() {
   check(Math.abs(plannerRows.toBottom - plannerRows.submitBottom) < 1, 'Plan route sits in the To row');
 
   console.log('== devices');
+  await page.click('#raw summary');
+  await page.click('#ble-log-toggle');
+  check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'true', 'debug logging turns on');
+  check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug'); }) === '1', 'the logging choice is stored');
+  check(await page.locator('#ble-log-badge').isVisible(), 'the panel shows that logging is on');
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; }, null, { timeout: 10000 });
   check(await page.locator('#dev-trainer .device-state').textContent() === 'VAN RYSEL D100', 'trainer shows its name');
@@ -366,6 +383,59 @@ async function run() {
   check(await page.locator('[data-metric="power"]').textContent() === '0', 'power reads 0 while the trainer is stopped');
   check(await page.locator('#raw-packet').textContent().then(function (t) { return t.indexOf('flags 0x0974') >= 0; }), 'raw view shows the packet flags');
   check(await page.locator('#btn-start').isEnabled(), 'Start is enabled with a trainer');
+
+  console.log('== debug log');
+  const debugLog = function () { return page.locator('#ble-debug-log').textContent(); };
+  await page.waitForFunction(function () {
+    return document.querySelector('#ble-debug-log').textContent.indexOf('bike') >= 0;
+  }, null, { timeout: 10000 });
+  check((await debugLog()).indexOf('bike      rx 74 09') >= 0, 'the debug log keeps the raw bike packet');
+  check((await debugLog()).indexOf('flags=0x0974') >= 0, 'the debug log decodes the packet fields');
+  check((await debugLog()).indexOf('fitness machine feature') >= 0, 'the feature read is logged');
+  check((await debugLog()).indexOf('inclination range') >= 0 && (await debugLog()).indexOf('power range') >= 0, 'the range reads are logged');
+  check((await debugLog()).indexOf("Van Rysel") >= 0 && (await debugLog()).indexOf('D100') >= 0, 'device info is logged');
+  check((await debugLog()).indexOf('control   tx 00') >= 0 && (await debugLog()).indexOf('control   rx 80 00 01') >= 0, 'control point traffic is logged');
+  check(await page.locator('#ble-log-count').textContent().then(function (t) { return /^[1-9]\d* entries?/.test(t); }), 'the panel counts the entries');
+
+  await page.selectOption('#ble-log-group', 'control');
+  check((await debugLog()).indexOf('bike ') < 0, 'the filter hides notifications');
+  await page.selectOption('#ble-log-group', 'all');
+  check((await debugLog()).indexOf('bike ') >= 0, 'the filter restores everything');
+
+  await page.click('[data-action="ble-log-copy"]');
+  const clipboard = await page.evaluate(function () { return navigator.clipboard.readText(); });
+  check(clipboard.indexOf('# niemandsland bluetooth log') === 0 && clipboard.indexOf('74 09') >= 0, 'the log is copied as text');
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.click('[data-action="ble-log-download"]'),
+  ]);
+  const downloadBody = fs.readFileSync(await download.path(), 'utf8');
+  check(/^niemandsland-ble-\d{8}-\d{6}\.log$/.test(download.suggestedFilename()), 'the download is named after the time');
+  check(/^# niemandsland bluetooth log/.test(downloadBody) && downloadBody.indexOf('74 09') >= 0 && downloadBody.split('\n').length > 20, 'the log downloads as text');
+
+  await page.click('[data-action="ble-log-clear"]');
+  check(await page.locator('#ble-log-count').textContent() === '0 entries', 'Clear empties the log');
+  check(await debugLog() === 'No entries yet.', 'the empty log says so');
+
+  // A dropped indication keeps the app working but shows the 4 s timeout.
+  const timedOut = await page.evaluate(async function () {
+    window.__mock.faults.dropResponse[0x04] = true;
+    const started = Date.now();
+    let timeout = false;
+    try {
+      const res = await window.BLE.control.setResistance(5);
+      timeout = !!res.timeout;
+    } finally {
+      window.__mock.faults.dropResponse[0x04] = false;
+    }
+    return { timeout: timeout, elapsed: Date.now() - started };
+  });
+  check(timedOut.timeout === true && timedOut.elapsed >= 3800, 'a missing indication still resolves after the timeout: ' + JSON.stringify(timedOut));
+  await page.waitForFunction(function () {
+    return document.querySelector('#ble-debug-log').textContent.indexOf('no response after 4000 ms') >= 0;
+  }, null, { timeout: 5000 });
+  check(true, 'the debug log records the timeout');
 
   console.log('== route planning');
   await page.click('#from-label');
@@ -606,6 +676,12 @@ async function run() {
   check(Math.abs(mapRide.dx) < 20 && Math.abs(mapRide.dy) < 20, 'the map keeps the rider near the centre: ' + mapRide.dx.toFixed(0) + ', ' + mapRide.dy.toFixed(0) + ' px');
   check((await mapState()).scale === 500, 'the zoom step stays at 500 m while the map follows');
   check(await page.locator('#raw-log').textContent().then(function (t) { return t.indexOf('simulation: grade') >= 0; }), 'control log lists simulation writes');
+  check(await page.locator('#raw').isVisible(), 'the Bluetooth panel stays visible during a ride while recording');
+  await page.evaluate(function () { document.getElementById('raw').open = true; });
+  await layoutAudit(page, 'desktop riding, log open');
+  await rideFit(page, 'desktop riding, log open');
+  check((await debugLog()).indexOf('control   tx 11') >= 0, 'simulation writes reach the debug log during a ride');
+  await page.evaluate(function () { document.getElementById('raw').open = false; });
   await page.screenshot({ path: path.join(SHOTS, '02-desktop-riding.png'), fullPage: true });
   await layoutAudit(page, 'desktop riding');
   await rideFit(page, 'desktop riding');
@@ -806,6 +882,7 @@ async function run() {
   await page.waitForSelector('#map-panel:not([hidden]) .leaflet-container', { timeout: 10000 });
   check((await mapState()).scale === 500 && await page.locator('#map-scale').textContent() === '500 m', 'the zoom step is the same after a reload');
   check(/\d+:\d\d/.test(await page.locator('[data-route-estimate]').textContent()), 'the time estimate is shown after a reload');
+  check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'true', 'the logging choice survives a reload');
 
   for (const vp of [{ name: 'laptop', width: 1366, height: 650 }, { name: 'tablet', width: 768, height: 1024 }, { name: 'mobile', width: 375, height: 812 }, { name: 'phone-landscape', width: 812, height: 375 }]) {
     console.log('== ' + vp.name);
@@ -839,6 +916,10 @@ async function run() {
   await page.click('#from-fav .icon-button');
   await page.waitForFunction(function () { return document.querySelectorAll('#from-fav [data-pick]').length === 0; }, null, { timeout: 10000 });
   check((await page.locator('#from-fav').textContent()).indexOf('No favourites yet.') >= 0, 'deleting empties the list');
+
+  await page.evaluate(function () { document.getElementById('ble-log-toggle').click(); });
+  check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'false', 'debug logging turns off again');
+  check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug'); }) === '0', 'the off choice is stored');
 
   // The provider test above points the map at a host that does not exist;
   // its tiles answer 502, which the browser logs as a failed resource.

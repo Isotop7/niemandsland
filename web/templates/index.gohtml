@@ -374,12 +374,36 @@
       </section>
 
       <details class="panel raw" id="raw">
-        <summary><span class="panel-title">Bluetooth data</span></summary>
+        <summary>
+          <span class="panel-title">Bluetooth data</span>
+          <span class="raw-badge" id="ble-log-badge" hidden>logging</span>
+        </summary>
         <div class="raw-body">
-          <h3>Last trainer packet</h3>
-          <pre id="raw-packet">–</pre>
-          <h3>Control point log</h3>
-          <pre id="raw-log">–</pre>
+          <div class="raw-tools">
+            <button type="button" class="button is-small" id="ble-log-toggle" aria-pressed="false"><span>Logging off</span></button>
+            <button type="button" class="button is-small" data-action="ble-log-copy"><span>Copy</span></button>
+            <button type="button" class="button is-small" data-action="ble-log-download"><span>Download</span></button>
+            <button type="button" class="button is-small" data-action="ble-log-clear"><span>Clear</span></button>
+          </div>
+          <div class="raw-filters">
+            <label class="raw-filter" for="ble-log-group">Show</label>
+            <span class="select">
+              <select id="ble-log-group">
+                <option value="all">Everything</option>
+                <option value="notify">Notifications</option>
+                <option value="control">Control point</option>
+                <option value="lifecycle">Connection and reads</option>
+              </select>
+            </span>
+            <p class="raw-count" id="ble-log-count">0 entries</p>
+          </div>
+          <pre id="ble-debug-log" tabindex="0" aria-label="Bluetooth debug log">Logging is off.</pre>
+          <div class="raw-legacy">
+            <h3>Last trainer packet</h3>
+            <pre id="raw-packet">–</pre>
+            <h3>Control point log</h3>
+            <pre id="raw-log">–</pre>
+          </div>
         </div>
       </details>
     </div>
