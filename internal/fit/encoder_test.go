@@ -83,7 +83,7 @@ func TestEncodeActivityRoundTrip(t *testing.T) {
 		Ascent: ptr(uint16(12)), Descent: ptr(uint16(4)),
 	}
 	e.WriteLap(stats)
-	e.WriteSession(Session{LapStats: stats, NumLaps: 1, FirstLapIndex: 0})
+	e.WriteSession(Session{LapStats: stats, NumLaps: 1, FirstLapIndex: 0, SubSport: SubSportIndoorCycling})
 	e.WriteActivity(Activity{Timestamp: Timestamp(start + 3), TimerMS: 2500, NumSessions: 1, Type: ActivityTypeManual, LocalTimestamp: Timestamp(start + 3 + 3600)})
 
 	msgs := fittest.Parse(t, e.Bytes())
@@ -310,6 +310,33 @@ func TestDefinitionsWrittenOnce(t *testing.T) {
 	if defs != 2 {
 		t.Errorf("got %d definition messages, want 2 (file_id and record)", defs)
 	}
+}
+
+func TestWriteSessionSubSport(t *testing.T) {
+	e := New()
+	e.WriteSession(Session{SubSport: SubSportIndoorCycling})
+	e.WriteSession(Session{SubSport: SubSportVirtualActivity})
+	sessions := fittest.Data(fittest.Parse(t, e.Bytes()), mesgSession)
+	if len(sessions) != 2 {
+		t.Fatalf("want two sessions, got %d", len(sessions))
+	}
+	for i, want := range []uint8{SubSportIndoorCycling, SubSportVirtualActivity} {
+		if got := sessions[i].U8(t, 6); got != want {
+			t.Errorf("session %d sub_sport = %d, want %d", i, got, want)
+		}
+		if got := sessions[i].U8(t, 5); got != SportCycling {
+			t.Errorf("session %d sport = %d", i, got)
+		}
+	}
+}
+
+func TestWriteSessionNeedsSubSport(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Error("WriteSession accepted a zero sub-sport")
+		}
+	}()
+	New().WriteSession(Session{})
 }
 
 func TestBytesDoesNotMutateEncoder(t *testing.T) {

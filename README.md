@@ -195,7 +195,8 @@ task e2e
 ## Status and limits
 
 - Protocol code follow Bluetooth SIG Fitness Machine Service 1.0 specification and GATT characteristic definitions. Run against simulated trainer in Chromium, **not yet against physical D100**. Trainer behave differently? Turn on logging in the *Bluetooth data* panel and download the full traffic.
-- FIT files checked with independent decoder (Python `fitparse`, with CRC validation). Not uploaded to Strava from here.
+- FIT files checked with independent decoder (Python `fitparse`, with CRC validation). Route rides are written as virtual rides (`sub_sport` 58) so Strava has the track and the right type; free and ERG rides stay indoor cycling. How Strava classifies a hand-uploaded file is not documented by Strava and was not verified here.
+- Route position comes from the route profile, not from a GPS receiver, so the track is the planned line at the rider's speed. A mid-ride switch to free or ERG mode leaves a gap in it, and resuming a restored ride before its route has reloaded falls back to free mode.
 - Page is secure context over self-signed certificate, which is what Web Bluetooth require. Headless Linux browser used for tests has no Bluetooth API, so real devices untested.
 - Keep tab in foreground while riding. Browsers throttle timers in background tabs.
 - Map need internet access first time area shown; app cache tiles in `data/tiles`, so seen area work offline. Without cached tile route line and your position still drawn. Tiles come from Stadia (OpenStreetMap data), need no key on local address.
