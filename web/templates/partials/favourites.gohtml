@@ -1,0 +1,35 @@
+{{define "favourites_list"}}
+<div class="fav-panel" data-fav>
+  {{if .Note}}<p class="suggest-note" role="status">{{.Note}}</p>{{end}}
+  {{if .Items}}
+  <ul class="fav-items" role="listbox" aria-label="Favourite places">
+    {{range .Items}}
+    <li class="fav-item" role="presentation">
+      <button type="button" role="option" data-pick data-field="{{$.Field}}" data-label="{{.Label}}" data-lat="{{.Lat}}" data-lon="{{.Lon}}">
+        {{.Name}}<small>{{.Label}}</small>
+      </button>
+      <button type="button" class="icon-button"
+              hx-delete="/favourites/{{.ID}}?field={{$.Field}}"
+              hx-target="#{{$.Field}}-fav"
+              hx-swap="innerHTML"
+              hx-confirm="Delete this favourite?"
+              aria-label="Delete favourite {{.Name}}" title="Delete favourite">
+        <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
+      </button>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p class="suggest-note">No favourites yet.</p>
+  {{end}}
+  <div class="fav-save">
+    <input class="input is-small" id="fav-name-{{.Field}}" name="fav_name" type="text" maxlength="60" autocomplete="off"
+           placeholder="Name (optional)" aria-label="Name for this favourite" data-fav-name data-field="{{.Field}}">
+    <button type="button" class="button is-small fav-save-button" id="fav-save-{{.Field}}" name="field" value="{{.Field}}"
+            hx-post="/favourites"
+            hx-include="#{{.Field}}-label, #{{.Field}}-lat, #{{.Field}}-lon, #fav-name-{{.Field}}"
+            hx-target="#{{.Field}}-fav"
+            hx-swap="innerHTML">Save</button>
+  </div>
+</div>
+{{end}}

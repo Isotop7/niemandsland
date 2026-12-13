@@ -838,6 +838,7 @@
         $('#from-lat').value = pos.coords.latitude.toFixed(6);
         $('#from-lon').value = pos.coords.longitude.toFixed(6);
         $('#from-suggest').replaceChildren();
+        setStarPressed('from', false);
         toast('Start point set to your current position.');
       }, function (err) {
         positionButton.disabled = false;
@@ -893,6 +894,11 @@
 
   document.body.addEventListener('htmx:responseError', function (event) {
     const path = event.detail.pathInfo ? event.detail.pathInfo.requestPath : '';
+    if (path.indexOf('/favourites') === 0) {
+      // The list did not load: do not leave the star claiming it is open.
+      closeSuggestions();
+      return;
+    }
     if (event.detail.xhr.status === 404 && path.indexOf('/routes/') === 0) {
       try {
         localStorage.removeItem(ACTIVE_ROUTE_KEY);
@@ -909,6 +915,11 @@
   });
 
   document.addEventListener('click', function (event) {
+    const star = event.target.closest('[data-action="toggle-favourites"]');
+    if (star) {
+      toggleFavourites(star.dataset.field);
+      return;
+    }
     const clear = event.target.closest('[data-action="clear-route"]');
     if (clear) {
       window.htmx.ajax('GET', '/partials/route-empty', { target: '#route-result', swap: 'innerHTML' });
@@ -925,12 +936,25 @@
       $('#' + field + '-label').value = pick.dataset.label;
       $('#' + field + '-lat').value = pick.dataset.lat;
       $('#' + field + '-lon').value = pick.dataset.lon;
-      $('#' + field + '-suggest').replaceChildren();
+      if (pick.closest('[data-fav]')) {
+        // A favourite fills the field and closes every open list.
+        closeSuggestions();
+        setStarPressed(field, true);
+      } else {
+        $('#' + field + '-suggest').replaceChildren();
+        setStarPressed(field, false);
+      }
       $('#' + field + '-label').focus();
       return;
     }
-    // The list stays open while the field that owns it has the cursor.
-    if (!event.target.closest('.suggest') && !event.target.closest('[data-place]')) closeSuggestions();
+    // The lists of a field stay open while that field has the cursor; a
+    // click into another field closes them.
+    const place = event.target.closest('[data-place]');
+    if (place) {
+      closeSuggestions(place.dataset.place);
+      return;
+    }
+    if (!event.target.closest('.suggest')) closeSuggestions();
   });
 
   // Hovering a candidate card brings its loop forward on the shared map.
@@ -949,14 +973,74 @@
   document.addEventListener('input', function (event) {
     const el = event.target;
     if (!el.matches || !el.matches('[data-place]')) return;
-    $('#' + el.dataset.place + '-lat').value = '';
-    $('#' + el.dataset.place + '-lon').value = '';
+    const field = el.dataset.place;
+    $('#' + field + '-lat').value = '';
+    $('#' + field + '-lon').value = '';
+    // The text is no longer the favourite, and the geocode list takes the slot.
+    $('#' + field + '-fav').replaceChildren();
+    setStarPressed(field, false);
+    setStarExpanded(field, false);
   });
 
-  function closeSuggestions() {
+  // Enter in the name box of the favourites list saves the place. Left to
+  // the browser, Enter in an input of the route form would plan a route.
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    const input = event.target.closest ? event.target.closest('[data-fav-name]') : null;
+    if (!input) return;
+    event.preventDefault();
+    const save = $('#fav-save-' + input.dataset.field);
+    if (save) save.click();
+  });
+
+  // The server reports a stored favourite through the HX-Trigger header.
+  document.body.addEventListener('fav-saved', function (event) {
+    const detail = event.detail || {};
+    setStarPressed(detail.field, true);
+    if (detail.existed) return;
+    toast('Favourite saved as ' + detail.name + '.');
+  });
+
+  // Empty every suggestion list. The lists of keepField stay open.
+  function closeSuggestions(keepField) {
     $$('.suggest').forEach(function (el) {
+      if (keepField && (el.id === keepField + '-suggest' || el.id === keepField + '-fav')) return;
       el.replaceChildren();
     });
+    $$('[data-action="toggle-favourites"]').forEach(function (button) {
+      if (keepField && button.dataset.field === keepField) return;
+      button.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function starFor(field) {
+    return $('[data-action="toggle-favourites"][data-field="' + field + '"]');
+  }
+
+  // The star is filled while the field holds a saved favourite.
+  function setStarPressed(field, pressed) {
+    const star = starFor(field);
+    if (star) star.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+  }
+
+  function setStarExpanded(field, expanded) {
+    const star = starFor(field);
+    if (star) star.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  }
+
+  // The star opens the favourites of one field under it, and closes them
+  // when they are already open.
+  function toggleFavourites(field) {
+    const box = $('#' + field + '-fav');
+    if (!box) return;
+    if (box.firstElementChild) {
+      box.replaceChildren();
+      setStarExpanded(field, false);
+      return;
+    }
+    closeSuggestions();
+    setStarExpanded(field, true);
+    window.htmx.ajax('GET', '/favourites?field=' + field, { target: '#' + field + '-fav', swap: 'innerHTML' });
   }
 
   // --- settings ------------------------------------------------------------

@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"niemandsland/internal/chart"
+	"niemandsland/internal/favourites"
 	"niemandsland/internal/geo"
 	"niemandsland/internal/ride"
 	"niemandsland/internal/routes"
@@ -33,7 +34,7 @@ import (
 
 // Config configures a Server.
 type Config struct {
-	// DataDir holds routes, rides and the settings file.
+	// DataDir holds routes, rides, the settings file and the favourites.
 	DataDir string
 	// PhotonURL is the geocoder base URL; empty means the public instance.
 	PhotonURL string
@@ -53,6 +54,7 @@ type Server struct {
 	routes      *routes.Store
 	rides       *ride.Store
 	settings    *settings.Store
+	favourites  *favourites.Store
 	suggestions *suggest.Store
 	brouter     *geo.BRouter
 	photon      *geo.Photon
@@ -98,6 +100,7 @@ func New(cfg Config) (*Server, error) {
 		routes:      routeStore,
 		rides:       rideStore,
 		settings:    settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
+		favourites:  favourites.NewStore(filepath.Join(cfg.DataDir, "favourites.json")),
 		suggestions: suggest.NewStore(20, 30*time.Minute),
 		brouter:     &geo.BRouter{Client: cfg.HTTPClient},
 		photon:      &geo.Photon{BaseURL: cfg.PhotonURL, Client: cfg.HTTPClient},
@@ -114,6 +117,9 @@ func New(cfg Config) (*Server, error) {
 	})
 
 	mux.HandleFunc("GET /geocode", s.handleGeocode)
+	mux.HandleFunc("GET /favourites", s.handleFavouritesList)
+	mux.HandleFunc("POST /favourites", s.handleFavouriteCreate)
+	mux.HandleFunc("DELETE /favourites/{id}", s.handleFavouriteDelete)
 	mux.HandleFunc("GET /partials/routes", s.handleRoutesList)
 	mux.HandleFunc("GET /partials/route-empty", s.handleRouteEmpty)
 	mux.HandleFunc("POST /routes", s.handleRouteCreate)
@@ -220,6 +226,19 @@ type suggestionsData struct {
 	Field   string
 	Results []geo.Suggestion
 	Note    string
+}
+
+type favouritesData struct {
+	Field string
+	Items []favourites.Favourite
+	Note  string
+}
+
+// favSavedEvent is sent in the HX-Trigger header after a successful save.
+type favSavedEvent struct {
+	Field   string `json:"field"`
+	Name    string `json:"name"`
+	Existed bool   `json:"existed"`
 }
 
 var templateFuncs = template.FuncMap{
@@ -714,7 +733,7 @@ func (s *Server) handleGeocode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	field := r.URL.Query().Get("field")
-	if field != "from" && field != "via" && field != "to" {
+	if !validPlaceField(field) {
 		http.Error(w, "unknown field", http.StatusBadRequest)
 		return
 	}
@@ -735,6 +754,127 @@ func (s *Server) handleGeocode(w http.ResponseWriter, r *http.Request) {
 		data.Results = results
 	}
 	s.render(w, "suggestions", data)
+}
+
+// validPlaceField reports whether field names one of the three place
+// inputs of the route form.
+func validPlaceField(field string) bool {
+	return field == "from" || field == "via" || field == "to"
+}
+
+// --- favourites ------------------------------------------------------------
+
+// renderFavourites answers with the favourites dropdown of one field. The
+// current list is shown together with note, so a failed save never hides
+// what is already stored.
+func (s *Server) renderFavourites(w http.ResponseWriter, field, note string, list []favourites.Favourite) {
+	if list == nil {
+		var err error
+		list, err = s.favourites.Load()
+		if err != nil {
+			s.log.Printf("list favourites: %v", err)
+			list = nil
+			if note == "" {
+				note = "Favourites could not be read."
+			}
+		}
+	}
+	s.render(w, "favourites_list", favouritesData{Field: field, Items: list, Note: note})
+}
+
+func (s *Server) handleFavouritesList(w http.ResponseWriter, r *http.Request) {
+	if !requireHTMX(w, r) {
+		return
+	}
+	field := r.URL.Query().Get("field")
+	if !validPlaceField(field) {
+		http.Error(w, "unknown field", http.StatusBadRequest)
+		return
+	}
+	s.renderFavourites(w, field, "", nil)
+}
+
+// handleFavouriteCreate saves what the field holds right now: the picked
+// coordinates when there are any, otherwise the typed text is geocoded.
+func (s *Server) handleFavouriteCreate(w http.ResponseWriter, r *http.Request) {
+	if !requireHTMX(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "the form could not be read", http.StatusBadRequest)
+		return
+	}
+	field := r.FormValue("field")
+	if !validPlaceField(field) {
+		http.Error(w, "unknown field", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(r.FormValue(field+"_label")) == "" {
+		s.renderFavourites(w, field, "Enter a place first.", nil)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	place, err := s.resolvePlace(ctx, r, field)
+	if err != nil {
+		s.log.Printf("resolve favourite: %s", errorChain(err))
+		s.renderFavourites(w, field, sentence(err.Error()), nil)
+		return
+	}
+	name := strings.TrimSpace(r.FormValue("fav_name"))
+	if name == "" {
+		name = shortLabel(place)
+	}
+	list, existed, err := s.favourites.Add(favourites.Favourite{Name: name, Label: place.Label, Lat: place.Lat, Lon: place.Lon})
+	if err != nil {
+		s.log.Printf("save favourite: %v", err)
+		if errors.Is(err, favourites.ErrFull) {
+			s.renderFavourites(w, field, fmt.Sprintf("The list is full (%d). Delete one first.", favourites.MaxFavourites), nil)
+			return
+		}
+		s.renderFavourites(w, field, sentence(err.Error()), nil)
+		return
+	}
+	note := "Saved as " + name + "."
+	if existed {
+		// The stored entry keeps its own name; tell the rider which one.
+		note = "Already saved as " + name + "."
+		for _, f := range list {
+			if f.SamePlace(favourites.Favourite{Lat: place.Lat, Lon: place.Lon}) {
+				note = "Already saved as " + f.Name + "."
+				break
+			}
+		}
+	}
+	// The browser fills the star of the field from this event.
+	if payload, err := json.Marshal(map[string]favSavedEvent{
+		"fav-saved": {Field: field, Name: name, Existed: existed},
+	}); err == nil {
+		w.Header().Set("HX-Trigger", string(payload))
+	}
+	s.render(w, "favourites_list", favouritesData{Field: field, Items: list, Note: note})
+}
+
+func (s *Server) handleFavouriteDelete(w http.ResponseWriter, r *http.Request) {
+	if !requireHTMX(w, r) {
+		return
+	}
+	field := r.URL.Query().Get("field")
+	if !validPlaceField(field) {
+		http.Error(w, "unknown field", http.StatusBadRequest)
+		return
+	}
+	list, err := s.favourites.Remove(r.PathValue("id"))
+	if err != nil {
+		if !errors.Is(err, favourites.ErrNotFound) {
+			s.log.Printf("delete favourite: %v", err)
+		}
+		s.renderFavourites(w, field, "That favourite no longer exists.", nil)
+		return
+	}
+	s.render(w, "favourites_list", favouritesData{Field: field, Items: list})
 }
 
 // --- rides -----------------------------------------------------------------
