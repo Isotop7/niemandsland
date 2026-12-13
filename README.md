@@ -77,7 +77,16 @@ docker run --rm -p 8443:8443 -v "$PWD/data:/data" \
   -cert /tls/cert.pem -key /tls/key.pem
 ```
 
-GitHub Actions build the image on every pull request to `main` and start it once, but not push it to a registry.
+Every push to `main` publish image to GitHub Container Registry as `ghcr.io/isotop7/niemandsland`, tagged `latest` and `sha-<short commit>`:
+
+```sh
+docker pull ghcr.io/isotop7/niemandsland:latest
+docker run --rm -p 8443:8443 -v "$PWD/data:/data" ghcr.io/isotop7/niemandsland:latest
+```
+
+Package start private. To pull without login, open package page on GitHub, *Package settings*, *Danger Zone*, *Change visibility*, and pick *Public*. Private package need `echo $CR_PAT | docker login ghcr.io -u USERNAME --password-stdin` first.
+
+Pull requests to `main` build the image and start it once, but not publish it.
 
 ## Use
 
