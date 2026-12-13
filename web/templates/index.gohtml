@@ -1,0 +1,219 @@
+{{define "content"}}
+<div class="page">
+
+  <div id="ble-warning" class="notice is-warning" role="alert" hidden>
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p><strong>This browser has no Web Bluetooth.</strong> Connect the trainer in Chrome, Edge or Opera on a computer or Android phone. On Linux, Chrome needs <code>chrome://flags/#enable-experimental-web-platform-features</code>. Planning routes and browsing rides still works here.</p>
+  </div>
+
+  <div id="resume-banner" class="notice" role="status" hidden>
+    <svg class="icon" aria-hidden="true"><use href="#i-flag"/></svg>
+    <p id="resume-text"></p>
+    <button type="button" class="button is-small is-cta" id="resume-ride">Restore</button>
+    <button type="button" class="button is-small" id="discard-ride">Discard</button>
+  </div>
+
+  <section class="tiles" aria-label="Live metrics">
+    <article class="tile">
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-zap"/></svg>Power</h2>
+      <p class="tile-value"><span class="num" data-metric="power">–</span><span class="tile-unit">W</span></p>
+      <p class="tile-sub"><span>avg <b data-metric="avgPower">–</b></span><span>max <b data-metric="maxPower">–</b></span></p>
+    </article>
+    <article class="tile">
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>Heart rate</h2>
+      <p class="tile-value"><span class="num" data-metric="heartRate">–</span><span class="tile-unit">bpm</span></p>
+      <p class="tile-sub"><span>avg <b data-metric="avgHr">–</b></span><span>max <b data-metric="maxHr">–</b></span></p>
+    </article>
+    <article class="tile">
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg>Cadence</h2>
+      <p class="tile-value"><span class="num" data-metric="cadence">–</span><span class="tile-unit">rpm</span></p>
+      <p class="tile-sub"><span>avg <b data-metric="avgCadence">–</b></span><span>max <b data-metric="maxCadence">–</b></span></p>
+    </article>
+    <article class="tile">
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-gauge"/></svg>Speed</h2>
+      <p class="tile-value"><span class="num" data-metric="speed">–</span><span class="tile-unit">km/h</span></p>
+      <p class="tile-sub"><span>avg <b data-metric="avgSpeed">–</b></span></p>
+    </article>
+    <article class="tile">
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-route"/></svg>Distance</h2>
+      <p class="tile-value"><span class="num" data-metric="distance">–</span><span class="tile-unit">km</span></p>
+      <p class="tile-sub"><span>of <b data-metric="routeLength">–</b> km</span><span><b data-metric="progress">–</b></span></p>
+    </article>
+    <article class="tile">
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-timer"/></svg>Time</h2>
+      <p class="tile-value"><span class="num" data-metric="time">–</span></p>
+      <p class="tile-sub"><span>to go <b data-metric="eta">–</b></span></p>
+    </article>
+  </section>
+
+  <div class="workspace">
+    <div class="col-main">
+      <section class="panel route" id="route-panel" aria-labelledby="route-title">
+        <h2 class="panel-title" id="route-title">Route</h2>
+        <div id="route-result">
+          {{template "route_empty"}}
+        </div>
+
+        <div id="map-panel" class="map-panel" hidden>
+          <div class="map-bar">
+            <button type="button" class="button is-small" data-action="map-zoom-out" aria-label="Zoom out">−</button>
+            <output class="map-scale" id="map-scale" aria-label="Map scale">Route</output>
+            <button type="button" class="button is-small" data-action="map-zoom-in" aria-label="Zoom in">+</button>
+            <button type="button" class="button is-small" data-action="map-route" aria-pressed="false">Route</button>
+          </div>
+          <div class="map-frame">
+            <div id="route-map" class="route-map" tabindex="0" role="img"
+                 aria-label="Map of the route. A is the start, B the finish, the arrow is your position."></div>
+            <button type="button" class="button is-small map-recenter" id="map-recenter" data-action="map-recenter" hidden>Recentre</button>
+          </div>
+          <p class="hint" id="map-hint" hidden>Map tiles could not be loaded. The route line is still shown.</p>
+        </div>
+      </section>
+
+      <section class="panel planner" id="planner" aria-labelledby="planner-title">
+        <h2 class="panel-title" id="planner-title">Plan a route</h2>
+        <form id="route-form"
+              hx-post="/routes"
+              hx-target="#route-result"
+              hx-swap="innerHTML"
+              hx-indicator="#route-spinner"
+              hx-sync="this:drop">
+          <div class="field">
+            <label class="label" for="from-label">From</label>
+            <div class="control">
+              <input class="input" id="from-label" name="from_label" type="text" required autocomplete="off"
+                     placeholder="Address or place" data-place="from"
+                     hx-get="/geocode?field=from"
+                     hx-trigger="input changed delay:350ms"
+                     hx-target="#from-suggest"
+                     hx-params="from_label"
+                     hx-sync="this:replace">
+            </div>
+            <input type="hidden" name="from_lat" id="from-lat">
+            <input type="hidden" name="from_lon" id="from-lon">
+            <div class="suggest" id="from-suggest"></div>
+          </div>
+
+          <div class="field">
+            <label class="label" for="via-label">Via <span class="optional">(optional)</span></label>
+            <div class="control">
+              <input class="input" id="via-label" name="via_label" type="text" autocomplete="off"
+                     placeholder="Waypoint" data-place="via"
+                     hx-get="/geocode?field=via"
+                     hx-trigger="input changed delay:350ms"
+                     hx-target="#via-suggest"
+                     hx-params="via_label"
+                     hx-sync="this:replace">
+            </div>
+            <input type="hidden" name="via_lat" id="via-lat">
+            <input type="hidden" name="via_lon" id="via-lon">
+            <div class="suggest" id="via-suggest"></div>
+          </div>
+
+          <div class="field">
+            <label class="label" for="to-label">To</label>
+            <div class="control">
+              <input class="input" id="to-label" name="to_label" type="text" required autocomplete="off"
+                     placeholder="Address or place" data-place="to"
+                     hx-get="/geocode?field=to"
+                     hx-trigger="input changed delay:350ms"
+                     hx-target="#to-suggest"
+                     hx-params="to_label"
+                     hx-sync="this:replace">
+            </div>
+            <input type="hidden" name="to_lat" id="to-lat">
+            <input type="hidden" name="to_lon" id="to-lon">
+            <div class="suggest" id="to-suggest"></div>
+          </div>
+
+          <div class="field">
+            <label class="label" for="profile">Bike profile</label>
+            <div class="control">
+              <div class="select is-fullwidth">
+                <select id="profile" name="profile">
+                  {{range .Profiles}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="button is-primary">Plan route</button>
+            <span id="route-spinner" class="htmx-indicator spinner" aria-hidden="true"></span>
+          </div>
+        </form>
+
+        <h3 class="panel-subtitle">Saved routes</h3>
+        {{template "routes_list" .RoutesList}}
+      </section>
+    </div>
+
+    <div class="col-side">
+      <section class="panel control" id="control" aria-labelledby="control-title">
+        <h2 class="panel-title" id="control-title">Control</h2>
+
+        <div class="mode-tabs" role="tablist" aria-label="Ride mode">
+          <button type="button" role="tab" id="tab-route" data-mode="route" aria-controls="pane-route" aria-selected="true">Route</button>
+          <button type="button" role="tab" id="tab-erg" data-mode="erg" aria-controls="pane-erg" aria-selected="false" tabindex="-1">ERG</button>
+          <button type="button" role="tab" id="tab-free" data-mode="free" aria-controls="pane-free" aria-selected="false" tabindex="-1">Free</button>
+        </div>
+
+        <div class="mode-pane" id="pane-route" role="tabpanel" aria-labelledby="tab-route">
+          <dl class="readout">
+            <div><dt>Grade</dt><dd><span data-metric="grade">–</span><span class="unit">%</span></dd></div>
+            <div><dt>Elevation</dt><dd><span data-metric="ele">–</span><span class="unit">m</span></dd></div>
+            <div><dt>To go</dt><dd><span data-metric="remaining">–</span><span class="unit">km</span></dd></div>
+            <div><dt>Climb left</dt><dd><span data-metric="climbLeft">–</span><span class="unit">m</span></dd></div>
+          </dl>
+        </div>
+
+        <div class="mode-pane" id="pane-erg" role="tabpanel" aria-labelledby="tab-erg" hidden>
+          <label class="label" for="erg-range">Target power</label>
+          <div class="stepper">
+            <button type="button" class="button" data-action="erg-minus" aria-label="Decrease target power by 10 watts">−10</button>
+            <output class="stepper-value" for="erg-range"><span data-metric="ergTarget">150</span><span class="unit">W</span></output>
+            <button type="button" class="button" data-action="erg-plus" aria-label="Increase target power by 10 watts">+10</button>
+          </div>
+          <input type="range" id="erg-range" min="0" max="1000" step="5" value="150">
+        </div>
+
+        <div class="mode-pane" id="pane-free" role="tabpanel" aria-labelledby="tab-free" hidden>
+          <label class="label" for="res-range">Resistance level</label>
+          <div class="stepper">
+            <button type="button" class="button" data-action="res-minus" aria-label="Decrease resistance">−0.5</button>
+            <output class="stepper-value" for="res-range"><span data-metric="resTarget">2.0</span></output>
+            <button type="button" class="button" data-action="res-plus" aria-label="Increase resistance">+0.5</button>
+          </div>
+          <input type="range" id="res-range" min="0" max="25.5" step="0.5" value="2">
+        </div>
+
+        <p class="hint" id="control-hint">Connect a trainer to start.</p>
+
+        <div class="ride-actions">
+          <button type="button" class="button is-cta" id="btn-start" disabled>Start</button>
+          <button type="button" class="button" id="btn-pause" disabled>Pause</button>
+          <button type="button" class="button is-danger is-outlined" id="btn-finish" disabled>Finish</button>
+        </div>
+
+        <p class="status-line" id="status-line">No trainer connected.</p>
+      </section>
+
+      <section class="panel rides" id="rides" aria-labelledby="rides-title">
+        <h2 class="panel-title" id="rides-title">Rides</h2>
+        <div id="ride-result"></div>
+        {{template "rides_list" .RidesList}}
+      </section>
+
+      <details class="panel raw" id="raw">
+        <summary><span class="panel-title">Bluetooth data</span></summary>
+        <div class="raw-body">
+          <h3>Last trainer packet</h3>
+          <pre id="raw-packet">–</pre>
+          <h3>Control point log</h3>
+          <pre id="raw-log">–</pre>
+        </div>
+      </details>
+    </div>
+  </div>
+</div>
+{{end}}

@@ -1,0 +1,257 @@
+package geo
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestBRouterRoute(t *testing.T) {
+	var gotPath, gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"type":"FeatureCollection","features":[{
+			"type":"Feature",
+			"geometry":{"type":"LineString","coordinates":[[8.681495,49.41461,114.0],[8.683,49.416,118.5],[8.687872,49.420318,116.0]]},
+			"properties":{"track-length":"1472","filtered ascend":"4","plain-ascend":"2","total-time":"264"}
+		}]}`))
+	}))
+	defer srv.Close()
+
+	b := &BRouter{BaseURL: srv.URL + "/brouter", Client: srv.Client()}
+	res, err := b.Route(context.Background(), []Place{
+		{Label: "A", Lat: 49.41461, Lon: 8.681495},
+		{Label: "B", Lat: 49.420318, Lon: 8.687872},
+	}, "trekking")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/brouter" {
+		t.Errorf("path = %q", gotPath)
+	}
+	for _, want := range []string{"lonlats=8.681495%2C49.414610%7C8.687872%2C49.420318", "profile=trekking", "format=geojson", "alternativeidx=0"} {
+		if !strings.Contains(gotQuery, want) {
+			t.Errorf("query %q lacks %q", gotQuery, want)
+		}
+	}
+	if len(res.Coords) != 3 {
+		t.Fatalf("coords = %d", len(res.Coords))
+	}
+	if res.Coords[1] != (Coord{Lat: 49.416, Lon: 8.683, Ele: 118.5}) {
+		t.Errorf("coord[1] = %+v", res.Coords[1])
+	}
+	if res.Length != 1472 || res.Ascent != 4 || res.Duration != 264 {
+		t.Errorf("properties = %.0f m, %.0f m, %.0f s", res.Length, res.Ascent, res.Duration)
+	}
+}
+
+func TestBRouterErrors(t *testing.T) {
+	tests := []struct {
+		name    string
+		status  int
+		body    string
+		places  []Place
+		profile string
+		want    string
+	}{
+		{
+			name: "no elevation", status: 200,
+			body:   `{"features":[{"geometry":{"coordinates":[[8.6,49.4],[8.7,49.5]]}}]}`,
+			places: twoPlaces(), profile: "trekking", want: "no elevation",
+		},
+		{
+			name: "empty result", status: 200,
+			body:   `{"features":[]}`,
+			places: twoPlaces(), profile: "trekking", want: "no route",
+		},
+		{
+			name: "plain text error", status: 400,
+			body:   "no track found",
+			places: twoPlaces(), profile: "trekking", want: "no track found",
+		},
+		{
+			name: "html error page", status: 500,
+			body:   "<html><body>Internal Server Error</body></html>",
+			places: twoPlaces(), profile: "trekking", want: "HTTP 500",
+		},
+		{
+			name: "garbage", status: 200,
+			body:   "not json",
+			places: twoPlaces(), profile: "trekking", want: "unreadable",
+		},
+		{
+			name: "unknown profile", status: 200, body: "{}",
+			places: twoPlaces(), profile: "car", want: "unknown routing profile",
+		},
+		{
+			name: "single place", status: 200, body: "{}",
+			places: []Place{{Lat: 1, Lon: 1}}, profile: "trekking", want: "start and a destination",
+		},
+		{
+			name: "bad coordinate", status: 200, body: "{}",
+			places: []Place{{Lat: 99, Lon: 1}, {Lat: 1, Lon: 1}}, profile: "trekking", want: "out of range",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+			b := &BRouter{BaseURL: srv.URL, Client: srv.Client()}
+			_, err := b.Route(context.Background(), tc.places, tc.profile)
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %q, want it to mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestBRouterHonoursContext(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	b := &BRouter{BaseURL: srv.URL, Client: srv.Client()}
+	if _, err := b.Route(ctx, twoPlaces(), "trekking"); err == nil {
+		t.Fatal("expected a context error")
+	}
+}
+
+func twoPlaces() []Place {
+	return []Place{{Lat: 49.4, Lon: 8.6}, {Lat: 49.5, Lon: 8.7}}
+}
+
+const photonBody = `{"features":[
+	{"geometry":{"coordinates":[8.6754223,49.4034737]},
+	 "properties":{"name":"Heidelberg Hauptbahnhof","city":"Heidelberg","state":"Baden-Württemberg","country":"Deutschland"}},
+	{"geometry":{"coordinates":[8.6,49.4]},
+	 "properties":{"street":"Hauptstraße","housenumber":"12","postcode":"69117","city":"Heidelberg","state":"Baden-Württemberg","country":"Deutschland"}},
+	{"geometry":{"coordinates":[8.7,49.5]},
+	 "properties":{"name":"Königstuhl","city":"Heidelberg","state":"Baden-Württemberg","country":"Deutschland"}}
+]}`
+
+func TestPhotonSearch(t *testing.T) {
+	var hits int32
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(photonBody))
+	}))
+	defer srv.Close()
+
+	p := &Photon{BaseURL: srv.URL + "/api/", Client: srv.Client(), Interval: -1}
+	res, err := p.Search(context.Background(), "  Heidelberg ", "de", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res) != 3 {
+		t.Fatalf("results = %d", len(res))
+	}
+	if !strings.Contains(gotQuery, "lang=de") || !strings.Contains(gotQuery, "limit=3") || !strings.Contains(gotQuery, "q=Heidelberg") {
+		t.Errorf("query = %q", gotQuery)
+	}
+	if res[0].Name != "Heidelberg Hauptbahnhof" {
+		t.Errorf("name = %q", res[0].Name)
+	}
+	if res[0].Label != "Heidelberg Hauptbahnhof, Heidelberg, Baden-Württemberg, Deutschland" {
+		t.Errorf("label = %q", res[0].Label)
+	}
+	if res[0].Lat != 49.4034737 || res[0].Lon != 8.6754223 {
+		t.Errorf("coordinates = %.7f, %.7f", res[0].Lat, res[0].Lon)
+	}
+	if res[1].Name != "Hauptstraße 12" {
+		t.Errorf("address name = %q", res[1].Name)
+	}
+	if res[1].Label != "Hauptstraße 12, 69117 Heidelberg, Baden-Württemberg, Deutschland" {
+		t.Errorf("address label = %q", res[1].Label)
+	}
+
+	// Same query again is served from the cache.
+	if _, err := p.Search(context.Background(), "heidelberg", "de", 3); err != nil {
+		t.Fatal(err)
+	}
+	if n := atomic.LoadInt32(&hits); n != 1 {
+		t.Errorf("server hits = %d, want 1 (second call should be cached)", n)
+	}
+}
+
+func TestPhotonSkipsShortQueries(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("server must not be called for short queries")
+	}))
+	defer srv.Close()
+	p := &Photon{BaseURL: srv.URL, Client: srv.Client(), Interval: -1}
+	res, err := p.Search(context.Background(), "a", "en", 5)
+	if err != nil || res != nil {
+		t.Errorf("got %v, %v", res, err)
+	}
+}
+
+func TestPhotonRateLimit(t *testing.T) {
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.Write([]byte(photonBody))
+	}))
+	defer srv.Close()
+	p := &Photon{BaseURL: srv.URL, Client: srv.Client(), Interval: 150 * time.Millisecond}
+	start := time.Now()
+	for _, q := range []string{"one", "two", "three"} {
+		if _, err := p.Search(context.Background(), q, "en", 5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if elapsed := time.Since(start); elapsed < 300*time.Millisecond {
+		t.Errorf("three uncached lookups took %v, want at least 300 ms", elapsed)
+	}
+	if n := atomic.LoadInt32(&hits); n != 3 {
+		t.Errorf("hits = %d", n)
+	}
+}
+
+func TestPhotonErrors(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+		w.Write([]byte("<html>bad gateway</html>"))
+	}))
+	defer srv.Close()
+	p := &Photon{BaseURL: srv.URL, Client: srv.Client(), Interval: -1}
+	if _, err := p.Search(context.Background(), "Heidelberg", "en", 5); err == nil {
+		t.Fatal("expected an error")
+	} else if !strings.Contains(err.Error(), "HTTP 502") {
+		t.Errorf("error = %q", err)
+	}
+}
+
+func TestLangFromAcceptLanguage(t *testing.T) {
+	tests := map[string]string{
+		"":                         "en",
+		"de-DE,de;q=0.9,en;q=0.8":  "de",
+		"fr-CA,fr;q=0.9":           "fr",
+		"en-US":                    "en",
+		"es-ES,es;q=0.9":           "en",
+		"nl":                       "en",
+		"de;q=0.7, en;q=0.9":       "de",
+		"pt-BR,pt;q=0.9,de;q=0.5":  "de", // first supported tag wins
+		"it-IT,it;q=0.9,en-US;q=1": "it",
+	}
+	for header, want := range tests {
+		if got := LangFromAcceptLanguage(header); got != want {
+			t.Errorf("LangFromAcceptLanguage(%q) = %q, want %q", header, got, want)
+		}
+	}
+}

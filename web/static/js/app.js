@@ -1,0 +1,696 @@
+/*
+ * UI wiring: device controls, live metrics, ride buttons, route planning
+ * with htmx, settings, toasts and the raw Bluetooth view.
+ */
+(function () {
+  'use strict';
+
+  const BLE = window.BLE;
+  const Ride = window.Ride;
+  const SIM = window.SIM;
+  const Chart = window.Chart;
+  const ACTIVE_ROUTE_KEY = 'niemandsland.activeRoute';
+  const REFRESH_MS = 250;
+
+  const $ = function (sel, root) { return (root || document).querySelector(sel); };
+  const $$ = function (sel, root) { return Array.from((root || document).querySelectorAll(sel)); };
+
+  const metricEls = {};
+  $$('[data-metric]').forEach(function (el) {
+    const name = el.dataset.metric;
+    (metricEls[name] = metricEls[name] || []).push(el);
+  });
+
+  function setMetric(name, value) {
+    const list = metricEls[name];
+    if (!list) return;
+    const text = value == null || value === '' ? '–' : String(value);
+    for (let i = 0; i < list.length; i++) {
+      if (list[i].textContent !== text) list[i].textContent = text;
+    }
+  }
+
+  function int(v) {
+    return v == null || !Number.isFinite(v) ? null : Math.round(v);
+  }
+
+  function one(v) {
+    return v == null || !Number.isFinite(v) ? null : v.toFixed(1);
+  }
+
+  function two(v) {
+    return v == null || !Number.isFinite(v) ? null : v.toFixed(2);
+  }
+
+  function signed(v) {
+    if (v == null || !Number.isFinite(v)) return null;
+    return (v > 0 ? '+' : '') + v.toFixed(1);
+  }
+
+  // --- toasts --------------------------------------------------------------
+
+  function toast(message, kind) {
+    const box = $('#toasts');
+    const el = document.createElement('div');
+    el.className = 'toast is-' + (kind || 'info');
+    el.setAttribute('role', kind === 'danger' ? 'alert' : 'status');
+    const text = document.createElement('span');
+    text.textContent = message;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'toast-close';
+    close.setAttribute('aria-label', 'Dismiss');
+    close.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>';
+    close.addEventListener('click', function () {
+      el.remove();
+    });
+    el.append(text, close);
+    box.append(el);
+    setTimeout(function () {
+      el.remove();
+    }, kind === 'danger' ? 8000 : 5000);
+  }
+
+  // --- devices -------------------------------------------------------------
+
+  function deviceLabel(e) {
+    switch (e.state) {
+      case 'on':
+        return e.name || 'connected';
+      case 'connecting':
+        return e.detail || 'connecting…';
+      case 'error':
+        return e.error || 'connection problem';
+      default:
+        return 'not connected';
+    }
+  }
+
+  function renderDevice(e) {
+    const el = $('#dev-' + e.kind);
+    if (!el) return;
+    el.dataset.state = e.state;
+    $('.device-state', el).textContent = deviceLabel(e);
+    const button = $('button[data-action="connect"]', el);
+    button.textContent = e.state === 'on' ? 'Disconnect' : e.state === 'connecting' ? 'Connecting…' : 'Connect';
+    button.disabled = e.state === 'connecting' || !BLE.supported();
+    button.setAttribute('aria-label', (e.state === 'on' ? 'Disconnect ' : 'Connect ') + el.dataset.label);
+    const scan = $('button[data-action="scan-trainer"]', el);
+    if (scan) scan.hidden = e.state === 'on' || e.state === 'connecting';
+  }
+
+  BLE.on('device', function (e) {
+    renderDevice(e);
+    render();
+  });
+
+  $$('.device').forEach(function (el) {
+    const kind = el.dataset.kind;
+    $('button[data-action="connect"]', el).addEventListener('click', function () {
+      if (el.dataset.state === 'on') {
+        BLE.disconnect(kind);
+        return;
+      }
+      const connect = kind === 'trainer' ? BLE.connectTrainer : kind === 'hr' ? BLE.connectHR : BLE.connectCSC;
+      connect(false);
+    });
+    const scan = $('button[data-action="scan-trainer"]', el);
+    if (scan) {
+      scan.addEventListener('click', function () {
+        BLE.connectTrainer(true);
+      });
+    }
+  });
+
+  // --- raw Bluetooth view --------------------------------------------------
+
+  const rawPacket = $('#raw-packet');
+  const rawLog = $('#raw-log');
+  const logLines = [];
+
+  function hex4(v) {
+    return '0x' + v.toString(16).padStart(4, '0');
+  }
+
+  BLE.on('bike', function (e) {
+    const d = e.data;
+    const lines = [e.raw, 'flags ' + hex4(d.flags) + '  ' + window.FTMS.describeIndoorBikeFlags(d.flags).join(', ')];
+    Object.keys(d.present).forEach(function (name) {
+      lines.push('  ' + name.padEnd(16) + (d[name] == null ? 'not available' : d[name]));
+    });
+    if (d.truncated) lines.push('  (unexpected extra bytes)');
+    rawPacket.textContent = lines.join('\n');
+  });
+
+  BLE.on('log', function (e) {
+    const t = new Date(e.at);
+    const stamp = t.toLocaleTimeString(undefined, { hour12: false });
+    logLines.push(stamp + ' ' + (e.dir === 'tx' ? '→' : '←') + ' ' + (e.hex ? e.hex + '  ' : '') + e.text);
+    if (logLines.length > 60) logLines.shift();
+    rawLog.textContent = logLines.join('\n');
+    rawLog.scrollTop = rawLog.scrollHeight;
+  });
+
+  // The status line lists what the trainer reported, newest value per item,
+  // and leaves out what is not known.
+  const statusParts = { trainer: '', training: '', control: '' };
+  const statusLine = $('#status-line');
+
+  function renderStatusLine() {
+    const parts = [];
+    if (statusParts.trainer) parts.push('Trainer: ' + statusParts.trainer);
+    if (statusParts.training) parts.push('Training: ' + statusParts.training);
+    if (statusParts.control) parts.push(statusParts.control);
+    statusLine.textContent = parts.length ? parts.join(' · ') : 'No trainer connected.';
+  }
+
+  function describeParam(p) {
+    if (p.controlName) return ' (' + p.controlName + ')';
+    if ('grade' in p) return ' (grade ' + p.grade.toFixed(1) + ' %)';
+    if ('power' in p) return ' (' + p.power + ' W)';
+    if ('speed' in p) return ' (' + p.speed.toFixed(1) + ' km/h)';
+    if ('resistance' in p) return ' (' + p.resistance.toFixed(1) + ')';
+    if ('heartRate' in p) return ' (' + p.heartRate + ' bpm)';
+    return '';
+  }
+
+  BLE.on('status', function (e) {
+    statusParts.trainer = e.name + (e.param ? describeParam(e.param) : '');
+    renderStatusLine();
+  });
+
+  BLE.on('training', function (e) {
+    statusParts.training = e.name + (e.string ? ' (' + e.string + ')' : '');
+    renderStatusLine();
+  });
+
+  BLE.on('control', function (e) {
+    statusParts.control = e.hasControl ? 'control held' : 'no control' + (e.reason ? ' (' + e.reason + ')' : '');
+    renderStatusLine();
+  });
+
+  BLE.on('device', function (e) {
+    if (e.kind === 'trainer' && e.state !== 'on' && e.state !== 'connecting') {
+      statusParts.trainer = '';
+      statusParts.training = '';
+      statusParts.control = '';
+      renderStatusLine();
+    }
+  });
+
+  // --- ride controls -------------------------------------------------------
+
+  const startButton = $('#btn-start');
+  const pauseButton = $('#btn-pause');
+  const finishButton = $('#btn-finish');
+  const hint = $('#control-hint');
+
+  function renderControls(s) {
+    const cap = BLE.capabilities();
+    const ready = cap.connected && cap.controlPoint;
+    const idle = s.status === 'idle';
+    const paused = s.status === 'paused';
+    const running = s.status === 'running';
+    const saving = s.status === 'saving';
+
+    startButton.textContent = paused ? 'Resume' : 'Start';
+    startButton.disabled = saving || !(idle || paused) || !ready;
+    pauseButton.disabled = !running;
+    finishButton.disabled = idle || saving;
+
+    let text = '';
+    if (!cap.connected) text = 'Connect a trainer to start.';
+    else if (!cap.controlPoint) text = 'This trainer cannot be controlled.';
+    else if (s.controlError) text = 'Trainer: ' + s.controlError;
+    else if (idle && s.mode === 'route' && !s.route) text = 'No route loaded: the ride will be free.';
+    hint.textContent = text;
+    hint.hidden = text === '';
+  }
+
+  startButton.addEventListener('click', function () {
+    try {
+      if (Ride.getState().status === 'paused') Ride.resume();
+      else Ride.start();
+    } catch (err) {
+      toast(err.message || String(err), 'danger');
+    }
+    render();
+  });
+
+  pauseButton.addEventListener('click', function () {
+    Ride.pause();
+    render();
+  });
+
+  finishButton.addEventListener('click', function () {
+    const s = Ride.getState();
+    if (s.timerMs > 120000 && !window.confirm('Finish the ride and save it?')) return;
+    Ride.finish();
+  });
+
+  // Mode tabs.
+  function renderMode(mode) {
+    $$('.mode-tabs [role="tab"]').forEach(function (tab) {
+      const selected = tab.dataset.mode === mode;
+      tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+      tab.tabIndex = selected ? 0 : -1;
+      tab.parentElement.classList.toggle('is-active', selected);
+      const pane = $('#' + tab.getAttribute('aria-controls'));
+      if (pane) pane.hidden = !selected;
+    });
+  }
+
+  $$('.mode-tabs [role="tab"]').forEach(function (tab, index, tabs) {
+    tab.addEventListener('click', function () {
+      Ride.setMode(tab.dataset.mode);
+    });
+    tab.addEventListener('keydown', function (event) {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+      next.focus();
+      Ride.setMode(next.dataset.mode);
+    });
+  });
+
+  const ergRange = $('#erg-range');
+  ergRange.addEventListener('input', function () {
+    Ride.setErgTarget(Number(ergRange.value));
+  });
+  $$('[data-action="erg-minus"], [data-action="erg-plus"]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      Ride.setErgTarget(Ride.getState().ergTarget + (button.dataset.action === 'erg-plus' ? 10 : -10));
+    });
+  });
+
+  const resRange = $('#res-range');
+  resRange.addEventListener('input', function () {
+    Ride.setResistance(Number(resRange.value));
+  });
+  $$('[data-action="res-minus"], [data-action="res-plus"]').forEach(function (button) {
+    button.addEventListener('click', function () {
+      Ride.setResistance(Ride.getState().resistance + (button.dataset.action === 'res-plus' ? 0.5 : -0.5));
+    });
+  });
+
+  // --- live metrics --------------------------------------------------------
+
+  function render() {
+    const s = Ride.getState();
+    setMetric('power', int(s.live.power));
+    setMetric('avgPower', int(s.avgPower));
+    setMetric('maxPower', int(s.maxPower));
+    setMetric('heartRate', int(s.live.hr));
+    setMetric('avgHr', int(s.avgHr));
+    setMetric('maxHr', int(s.maxHr));
+    setMetric('cadence', int(s.live.cadence));
+    setMetric('avgCadence', int(s.avgCadence));
+    setMetric('maxCadence', int(s.maxCadence));
+    setMetric('speed', one(s.live.speed));
+    setMetric('avgSpeed', one(s.avgSpeed == null ? null : s.avgSpeed * 3.6));
+    setMetric('distance', two(s.dist / 1000));
+    setMetric('routeLength', s.length ? one(s.length / 1000) : null);
+    setMetric('progress', s.length ? Math.round(SIM.clamp(s.dist / s.length, 0, 1) * 100) + ' %' : null);
+    setMetric('time', SIM.formatDuration(s.timerMs));
+    setMetric('eta', s.remaining > 0 && s.avgSpeed > 0.5 ? SIM.formatDuration(s.remaining / s.avgSpeed * 1000) : null);
+    setMetric('grade', signed(s.targetGrade));
+    setMetric('ele', int(s.ele));
+    setMetric('remaining', one(s.remaining / 1000));
+    setMetric('climbLeft', int(s.climbLeft));
+    setMetric('ergTarget', s.ergTarget);
+    setMetric('resTarget', one(s.resistance));
+
+    if (Number(ergRange.value) !== s.ergTarget) ergRange.value = s.ergTarget;
+    if (Number(resRange.value) !== s.resistance) resRange.value = s.resistance;
+
+    Chart.setCursor(s.dist, !!s.route && s.status !== 'idle');
+    if (s.route) RouteMap.setPosition(s.dist, s.status !== 'idle');
+    document.body.dataset.ride = s.status;
+    document.body.dataset.mode = s.mode;
+    renderControls(s);
+  }
+
+  setInterval(render, REFRESH_MS);
+
+  // --- screen wake lock ----------------------------------------------------
+
+  let wakeLock = null;
+
+  async function updateWakeLock(running) {
+    if (running && 'wakeLock' in navigator && !wakeLock) {
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', function () {
+          wakeLock = null;
+        });
+      } catch (err) {
+        // Not allowed, for example in battery saver mode.
+      }
+    } else if (!running && wakeLock) {
+      try {
+        await wakeLock.release();
+      } catch (err) {
+        // Already released.
+      }
+      wakeLock = null;
+    }
+  }
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'visible') updateWakeLock(Ride.getState().status === 'running');
+  });
+
+  // --- ride events ---------------------------------------------------------
+
+  Ride.on('change', function () {
+    updateWakeLock(Ride.getState().status === 'running');
+    render();
+  });
+  Ride.on('mode', renderMode);
+  Ride.on('target', render);
+  Ride.on('route', render);
+  Ride.on('route-complete', function () {
+    toast('Route complete. Saving the ride…');
+  });
+  Ride.on('saved', function (data) {
+    toast('Ride saved.');
+    window.htmx.ajax('GET', '/rides/' + encodeURIComponent(data.id) + '/card', { target: '#ride-result', swap: 'innerHTML' });
+    window.htmx.ajax('GET', '/partials/rides', { target: '#rides-list', swap: 'outerHTML' });
+  });
+  Ride.on('save-error', function (message) {
+    toast('Could not save the ride: ' + message + ' Press Finish to try again.', 'danger');
+  });
+
+  // --- routes --------------------------------------------------------------
+
+  // The submit button is disabled while a route is being planned. Doing that
+  // with hx-disabled-elt on the form would make the address fields inside it
+  // inherit the attribute, and a disabled field loses the cursor.
+  const routeForm = $('#route-form');
+  const planButton = $('button[type=submit]', routeForm);
+  const fromRouteForm = function (event) {
+    return event.detail.requestConfig && event.detail.requestConfig.elt === routeForm;
+  };
+  routeForm.addEventListener('htmx:beforeRequest', function (event) {
+    if (fromRouteForm(event)) planButton.disabled = true;
+  });
+  routeForm.addEventListener('htmx:afterRequest', function (event) {
+    if (fromRouteForm(event)) planButton.disabled = false;
+  });
+
+  function onRouteSwapped(container) {
+    const card = $('.route-card', container);
+    if (!card) {
+      activeProfile = null;
+      Ride.setRoute(null);
+      Chart.detach();
+      RouteMap.setRoute(null);
+      try {
+        localStorage.removeItem(ACTIVE_ROUTE_KEY);
+      } catch (err) {
+        // Storage unavailable.
+      }
+      return;
+    }
+    let profile;
+    try {
+      profile = JSON.parse(card.dataset.route);
+    } catch (err) {
+      toast('The route data could not be read.', 'danger');
+      return;
+    }
+    activeProfile = profile;
+    Ride.setRoute(profile);
+    Chart.attach(card, profile);
+    updateEstimate();
+    RouteMap.setRoute(profile);
+    try {
+      localStorage.setItem(ACTIVE_ROUTE_KEY, profile.id);
+    } catch (err) {
+      // Storage unavailable.
+    }
+  }
+
+  document.body.addEventListener('htmx:afterSwap', function (event) {
+    const target = event.detail.target;
+    if (target.id === 'route-result') onRouteSwapped(target);
+    if (target.id === 'rides-list' || target.id === 'ride-result') localTime();
+    if (target.id === 'settings-body') {
+      // The server rejected the form: put the cursor on the first problem.
+      const invalid = $('[aria-invalid="true"]', target);
+      if (invalid) invalid.focus();
+    }
+  });
+
+  document.body.addEventListener('htmx:responseError', function (event) {
+    const path = event.detail.pathInfo ? event.detail.pathInfo.requestPath : '';
+    if (event.detail.xhr.status === 404 && path.indexOf('/routes/') === 0) {
+      try {
+        localStorage.removeItem(ACTIVE_ROUTE_KEY);
+      } catch (err) {
+        // Storage unavailable.
+      }
+      return;
+    }
+    toast('The request failed (HTTP ' + event.detail.xhr.status + ').', 'danger');
+  });
+
+  document.body.addEventListener('htmx:sendError', function () {
+    toast('The server is unreachable.', 'danger');
+  });
+
+  document.addEventListener('click', function (event) {
+    const clear = event.target.closest('[data-action="clear-route"]');
+    if (clear) {
+      window.htmx.ajax('GET', '/partials/route-empty', { target: '#route-result', swap: 'innerHTML' });
+      return;
+    }
+    const pick = event.target.closest('[data-pick]');
+    if (pick) {
+      const field = pick.dataset.field;
+      $('#' + field + '-label').value = pick.dataset.label;
+      $('#' + field + '-lat').value = pick.dataset.lat;
+      $('#' + field + '-lon').value = pick.dataset.lon;
+      $('#' + field + '-suggest').replaceChildren();
+      $('#' + field + '-label').focus();
+      return;
+    }
+    // The list stays open while the field that owns it has the cursor.
+    if (!event.target.closest('.suggest') && !event.target.closest('[data-place]')) closeSuggestions();
+  });
+
+  // Typing after picking a suggestion invalidates the stored coordinates.
+  document.addEventListener('input', function (event) {
+    const el = event.target;
+    if (!el.matches || !el.matches('[data-place]')) return;
+    $('#' + el.dataset.place + '-lat').value = '';
+    $('#' + el.dataset.place + '-lon').value = '';
+  });
+
+  function closeSuggestions() {
+    $$('.suggest').forEach(function (el) {
+      el.replaceChildren();
+    });
+  }
+
+  // --- settings ------------------------------------------------------------
+
+  const modal = $('#settings-modal');
+  let modalOpener = null;
+
+  // What the route time estimate assumes. The ride engine keeps its own
+  // copy of the settings it needs.
+  let estimate = { powerW: 150, massKg: 85, crr: 0.004, cw: 0.374 };
+  let activeProfile = null;
+  let mapConfig = {};
+
+  function applyBoot(el) {
+    if (!el) return;
+    try {
+      const b = JSON.parse(el.dataset.boot);
+      Ride.setSettings(b);
+      estimate = {
+        powerW: Number(b.estPowerW),
+        massKg: Number(b.riderKg) + Number(b.bikeKg),
+        crr: Number(b.crr),
+        cw: Number(b.cw),
+      };
+      // Rebuild the map only when its tiles changed.
+      const map = { tileUrl: b.mapTileUrl, apiKey: b.mapApiKey, attribution: b.mapAttribution };
+      const changed = map.tileUrl !== mapConfig.tileUrl || map.apiKey !== mapConfig.apiKey || map.attribution !== mapConfig.attribution;
+      mapConfig = map;
+      RouteMap.configure(map);
+      if (changed && activeProfile) RouteMap.setRoute(activeProfile);
+    } catch (err) {
+      // Defaults stay in place.
+    }
+  }
+
+  function updateEstimate() {
+    const card = activeProfile && $('.route-card');
+    if (!card) return;
+    const seconds = SIM.estimateTime(activeProfile, estimate.powerW, estimate.massKg, estimate.crr, estimate.cw);
+    $('[data-route-estimate]', card).textContent = seconds == null ? '–' : SIM.formatDuration(seconds * 1000);
+    $('[data-route-power]', card).textContent = Math.round(estimate.powerW);
+  }
+
+  $('[data-action="map-zoom-in"]').addEventListener('click', function () {
+    RouteMap.zoom(1);
+  });
+  $('[data-action="map-zoom-out"]').addEventListener('click', function () {
+    RouteMap.zoom(-1);
+  });
+  $('[data-action="map-route"]').addEventListener('click', function () {
+    RouteMap.showRoute();
+  });
+  $('[data-action="map-recenter"]').addEventListener('click', function () {
+    RouteMap.recenter();
+  });
+
+  function openSettings() {
+    modalOpener = document.activeElement;
+    modal.hidden = false;
+    modal.classList.add('is-active');
+    window.htmx.ajax('GET', '/settings', { target: '#settings-body', swap: 'innerHTML' }).then(function () {
+      const first = $('#settings-body input');
+      if (first) first.focus();
+    });
+  }
+
+  function closeSettings() {
+    if (modal.hidden) return;
+    modal.hidden = true;
+    modal.classList.remove('is-active');
+    if (modalOpener && modalOpener.focus) modalOpener.focus();
+  }
+
+  // Delegated: the form inside the dialog is replaced by htmx, so its
+  // buttons only exist after the swap.
+  document.addEventListener('click', function (event) {
+    if (event.target.closest('[data-action="open-settings"]')) {
+      openSettings();
+      return;
+    }
+    if (event.target.closest('[data-action="close-settings"]')) closeSettings();
+  });
+
+  document.body.addEventListener('htmx:afterRequest', function (event) {
+    // After a swap, detail.elt is the target; requestConfig.elt made the request.
+    const source = event.detail.requestConfig && event.detail.requestConfig.elt;
+    if (!event.detail.successful || !source || source.id !== 'settings-form') return;
+    const boot = $('#boot');
+    if (!boot) return;
+    applyBoot(boot);
+    updateEstimate();
+    toast('Settings saved.');
+  });
+
+  // True while a help popover inside the dialog is open.
+  function popoverOpen() {
+    const help = $('#map-help');
+    try {
+      return !!help && help.matches(':popover-open');
+    } catch (err) {
+      return false;
+    }
+  }
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') return;
+    // The browser closes an open popover; the dialog stays.
+    if (popoverOpen()) return;
+    closeSuggestions();
+    closeSettings();
+  });
+
+  // Keep Tab inside the settings dialog while it is open.
+  modal.addEventListener('keydown', function (event) {
+    if (event.key !== 'Tab') return;
+    const focusable = $$('button, input, select, a[href]', modal).filter(function (el) {
+      // checkVisibility also finds links in an open popover, which have no offsetParent.
+      return !el.disabled && (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : el.offsetParent !== null);
+    });
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  });
+
+  // --- unfinished ride -----------------------------------------------------
+
+  const resumeBanner = $('#resume-banner');
+
+  function showResumeBanner(saved) {
+    const km = (Number(saved.dist) / 1000).toFixed(1);
+    const minutes = Math.round(Number(saved.timerMs) / 60000);
+    const text = $('#resume-text');
+    text.textContent = 'An unfinished ride is saved in this browser: ' + km + ' km in ' + minutes + ' min'
+      + (saved.routeName ? ' on ' + saved.routeName : '') + '.';
+    resumeBanner.hidden = false;
+  }
+
+  $('#resume-ride').addEventListener('click', function () {
+    const saved = Ride.loadAutosave();
+    if (!saved || !Ride.restore(saved)) {
+      toast('The saved ride could not be restored.', 'danger');
+      return;
+    }
+    resumeBanner.hidden = true;
+    if (saved.routeId) {
+      window.htmx.ajax('GET', '/routes/' + encodeURIComponent(saved.routeId), { target: '#route-result', swap: 'innerHTML' });
+    }
+    toast('Ride restored in the paused state. Check your trainer, then resume.');
+  });
+
+  $('#discard-ride').addEventListener('click', function () {
+    Ride.discardAutosave();
+    resumeBanner.hidden = true;
+  });
+
+  // --- start-up ------------------------------------------------------------
+
+  function localTime() {
+    $$('time[datetime]').forEach(function (el) {
+      const d = new Date(el.dateTime);
+      if (!isNaN(d.getTime())) el.textContent = d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    });
+  }
+
+  function boot() {
+    window.htmx.config.allowEval = false;
+
+    applyBoot($('#boot'));
+
+    if (!BLE.supported()) {
+      $('#ble-warning').hidden = false;
+      $$('.device button').forEach(function (button) {
+        button.disabled = true;
+      });
+    }
+
+    renderMode(Ride.getState().mode);
+    localTime();
+    render();
+
+    const saved = Ride.loadAutosave();
+    if (saved) showResumeBanner(saved);
+
+    let active = null;
+    try {
+      active = localStorage.getItem(ACTIVE_ROUTE_KEY);
+    } catch (err) {
+      active = null;
+    }
+    if (active) {
+      window.htmx.ajax('GET', '/routes/' + encodeURIComponent(active), { target: '#route-result', swap: 'innerHTML' });
+    }
+  }
+
+  boot();
+})();

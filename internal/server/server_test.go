@@ -1,0 +1,819 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"html"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"niemandsland/internal/geo"
+	"niemandsland/internal/settings"
+)
+
+// fakeUpstreams stands in for BRouter and Photon.
+type fakeUpstreams struct {
+	brouter      *httptest.Server
+	photon       *httptest.Server
+	brouterCode  int
+	brouterBody  string
+	photonBody   string
+	photonCode   int
+	brouterQuery string
+	photonQuery  string
+	brouterHits  int32
+	photonHits   int32
+}
+
+// routeJSON is a one kilometre line climbing 40 m, in GeoJSON.
+func routeJSON() string {
+	var b strings.Builder
+	b.WriteString(`{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"LineString","coordinates":[`)
+	for i := 0; i <= 50; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, "[%.7f,%.7f,%.1f]", 8.6754+float64(i)*0.0002, 49.4035+float64(i)*0.00002, 110+float64(i)*0.8)
+	}
+	b.WriteString(`]},"properties":{"track-length":"1000","filtered ascend":"40","total-time":"200"}}]}`)
+	return b.String()
+}
+
+const photonJSON = `{"features":[
+	{"geometry":{"coordinates":[8.6754223,49.4034737]},
+	 "properties":{"name":"Heidelberg Hauptbahnhof","city":"Heidelberg","state":"Baden-Württemberg","country":"Deutschland"}}
+]}`
+
+func newTestApp(t *testing.T) (*httptest.Server, *fakeUpstreams) {
+	t.Helper()
+	up := &fakeUpstreams{brouterCode: 200, brouterBody: routeJSON(), photonBody: photonJSON, photonCode: 200}
+
+	up.brouter = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&up.brouterHits, 1)
+		up.brouterQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(up.brouterCode)
+		io.WriteString(w, up.brouterBody)
+	}))
+	t.Cleanup(up.brouter.Close)
+
+	up.photon = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&up.photonHits, 1)
+		up.photonQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(up.photonCode)
+		io.WriteString(w, up.photonBody)
+	}))
+	t.Cleanup(up.photon.Close)
+
+	app, err := New(Config{
+		DataDir:    t.TempDir(),
+		PhotonURL:  up.photon.URL + "/api/",
+		HTTPClient: up.brouter.Client(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The saved setting decides where routes are planned; point it at the fake.
+	set := settings.Defaults()
+	set.BRouterURL = up.brouter.URL + "/brouter"
+	if err := app.settings.Save(set); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(app)
+	t.Cleanup(srv.Close)
+	return srv, up
+}
+
+// do sends a request with the htmx header set.
+func do(t *testing.T, srv *httptest.Server, method, path string, form url.Values) *http.Response {
+	t.Helper()
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req, err := http.NewRequest(method, srv.URL+path, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("HX-Request", "true")
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+func read(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func planForm() url.Values {
+	return url.Values{
+		"from_label": {"Hbf"}, "from_lat": {"49.4035"}, "from_lon": {"8.6754"},
+		"to_label": {"Königstuhl"}, "to_lat": {"49.4036"}, "to_lon": {"8.7286"},
+		"profile": {"trekking"},
+	}
+}
+
+var routeIDRe = regexp.MustCompile(`data-route-id="([^"]+)"`)
+
+func createRoute(t *testing.T, srv *httptest.Server) string {
+	t.Helper()
+	resp := do(t, srv, http.MethodPost, "/routes", planForm())
+	body := read(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("plan route: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	m := routeIDRe.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf("no route card in response:\n%s", body)
+	}
+	return m[1]
+}
+
+func TestIndex(t *testing.T) {
+	srv, _ := newTestApp(t)
+	resp := do(t, srv, http.MethodGet, "/", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP %d", resp.StatusCode)
+	}
+	body := read(t, resp)
+	for _, want := range []string{
+		`<html lang="en" data-theme="dark">`,
+		`<title>Niemandsland`,
+		`id="btn-start"`,
+		`id="btn-pause"`,
+		`id="btn-finish"`,
+		`data-metric="power"`,
+		`data-metric="heartRate"`,
+		`hx-post="/routes"`,
+		`No route loaded`,
+		`No rides yet`,
+		`id="settings-form"`,
+		`/static/vendor/htmx.min.js`,
+		`/static/js/app.js`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("index lacks %q", want)
+		}
+	}
+	if csp := resp.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") || !strings.Contains(csp, "script-src 'self'") {
+		t.Errorf("CSP = %q", csp)
+	}
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Error("missing nosniff header")
+	}
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control = %q", got)
+	}
+}
+
+func TestStaticFiles(t *testing.T) {
+	srv, _ := newTestApp(t)
+	tests := []struct {
+		path   string
+		status int
+		ctype  string
+		cache  string
+	}{
+		{"/static/css/app.css", 200, "text/css", "no-cache"},
+		{"/static/js/ftms.js", 200, "javascript", "no-cache"},
+		{"/static/vendor/htmx.min.js", 200, "javascript", "public, max-age=86400"},
+		{"/static/vendor/bulma.min.css", 200, "text/css", "public, max-age=86400"},
+		{"/static/vendor/fonts/fira-sans-latin-400-normal.woff2", 200, "font", "public, max-age=86400"},
+		{"/static/favicon.svg", 200, "image/svg+xml", "no-cache"},
+		{"/static/../templates/layout.gohtml", 404, "", ""},
+		{"/static/nope.js", 404, "", ""},
+	}
+	for _, tc := range tests {
+		resp, err := srv.Client().Get(srv.URL + tc.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read(t, resp)
+		resp.Body.Close()
+		if resp.StatusCode != tc.status {
+			t.Errorf("%s: HTTP %d, want %d", tc.path, resp.StatusCode, tc.status)
+		}
+		if tc.ctype != "" && !strings.Contains(resp.Header.Get("Content-Type"), tc.ctype) {
+			t.Errorf("%s: content type %q, want %q", tc.path, resp.Header.Get("Content-Type"), tc.ctype)
+		}
+		if tc.cache != "" && resp.Header.Get("Cache-Control") != tc.cache {
+			t.Errorf("%s: Cache-Control %q, want %q", tc.path, resp.Header.Get("Cache-Control"), tc.cache)
+		}
+	}
+}
+
+func TestPlanRouteWithCoordinates(t *testing.T) {
+	srv, up := newTestApp(t)
+	resp := do(t, srv, http.MethodPost, "/routes", planForm())
+	body := read(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP %d\n%s", resp.StatusCode, body)
+	}
+	for _, want := range []string{
+		`class="route-card"`,
+		`data-route="{&#34;id&#34;`,
+		`Hbf → Königstuhl`,
+		`km · 40 m up`,
+		`<svg viewBox="0 0 960 300"`,
+		`id="chart-cursor"`,
+		`hx-swap-oob="true"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("route card lacks %q", want)
+		}
+	}
+	if strings.Contains(body, "route_error") || strings.Contains(body, `role="alert"`) {
+		t.Errorf("unexpected error in route card:\n%s", body)
+	}
+	// BRouter receives longitude first and the chosen profile.
+	if !strings.Contains(up.brouterQuery, "lonlats=8.675400%2C49.403500%7C8.728600%2C49.403600") {
+		t.Errorf("BRouter query = %q", up.brouterQuery)
+	}
+	if !strings.Contains(up.brouterQuery, "profile=trekking") {
+		t.Errorf("BRouter query lacks the profile: %q", up.brouterQuery)
+	}
+	if atomic.LoadInt32(&up.photonHits) != 0 {
+		t.Error("picked coordinates must not be geocoded again")
+	}
+
+	// The profile JSON is valid and complete.
+	m := regexp.MustCompile(`data-route="([^"]*)"`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("no data-route attribute")
+	}
+	profile := html.UnescapeString(m[1])
+	if !strings.HasPrefix(profile, `{"id":`) {
+		t.Fatalf("route attribute does not start with a JSON object: %.60q", profile)
+	}
+	var p struct {
+		ID     string    `json:"id"`
+		Name   string    `json:"name"`
+		Length float64   `json:"length"`
+		Step   float64   `json:"step"`
+		N      int       `json:"n"`
+		Lat    []float64 `json:"lat"`
+		Lon    []float64 `json:"lon"`
+		Ele    []float64 `json:"ele"`
+		Grade  []float64 `json:"grade"`
+	}
+	if err := json.Unmarshal([]byte(profile), &p); err != nil {
+		t.Fatalf("profile JSON: %v", err)
+	}
+	if p.Name != "Hbf → Königstuhl" || p.N < 10 || len(p.Lat) != p.N || len(p.Lon) != p.N || len(p.Ele) != p.N || len(p.Grade) != p.N {
+		t.Errorf("profile = %+v", p)
+	}
+	// The fake line is about 730 m long.
+	if p.Length < 600 || p.Length > 900 || p.Step <= 0 {
+		t.Errorf("length/step = %v/%v", p.Length, p.Step)
+	}
+
+	// The route is saved and listed.
+	list := read(t, do(t, srv, http.MethodGet, "/partials/routes", nil))
+	if !strings.Contains(list, "Hbf → Königstuhl") || !strings.Contains(list, `id="routes-list"`) {
+		t.Errorf("saved routes:\n%s", list)
+	}
+}
+
+func TestPlanRouteGeocodesTypedText(t *testing.T) {
+	srv, up := newTestApp(t)
+	form := planForm()
+	form.Del("from_lat")
+	form.Del("from_lon")
+	form.Set("from_label", "Heidelberg Hbf")
+	resp := do(t, srv, http.MethodPost, "/routes", form)
+	body := read(t, resp)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "route-card") {
+		t.Fatalf("HTTP %d\n%s", resp.StatusCode, body)
+	}
+	if !strings.Contains(up.photonQuery, "q=Heidelberg+Hbf") {
+		t.Errorf("Photon query = %q", up.photonQuery)
+	}
+	// The name comes from the geocoder result.
+	if !strings.Contains(body, "Heidelberg Hauptbahnhof → Königstuhl") {
+		t.Errorf("route name:\n%s", body)
+	}
+}
+
+func TestPlanRouteViaPoint(t *testing.T) {
+	srv, up := newTestApp(t)
+	form := planForm()
+	form.Set("via_label", "Schloss")
+	form.Set("via_lat", "49.4106")
+	form.Set("via_lon", "8.7153")
+	if body := read(t, do(t, srv, http.MethodPost, "/routes", form)); !strings.Contains(body, "route-card") {
+		t.Fatalf("route not planned:\n%s", body)
+	}
+	if !strings.Contains(up.brouterQuery, "8.715300%2C49.410600") {
+		t.Errorf("BRouter query lacks the via point: %q", up.brouterQuery)
+	}
+}
+
+func TestPlanRouteErrors(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(url.Values, *fakeUpstreams)
+		want   string
+		noSave bool
+	}{
+		{
+			name:   "missing destination",
+			mutate: func(f url.Values, _ *fakeUpstreams) { f.Set("to_label", "") },
+			want:   "Enter a start and a destination",
+		},
+		{
+			name: "place not found",
+			mutate: func(f url.Values, up *fakeUpstreams) {
+				f.Del("from_lat")
+				f.Del("from_lon")
+				up.photonBody = `{"features":[]}`
+			},
+			want: `Could not find &#34;Hbf&#34;`,
+		},
+		{
+			name: "geocoder down",
+			mutate: func(f url.Values, up *fakeUpstreams) {
+				f.Del("to_lat")
+				f.Del("to_lon")
+				up.photonCode = 502
+			},
+			want: "Could not look up",
+		},
+		{
+			name:   "router refuses",
+			mutate: func(_ url.Values, up *fakeUpstreams) { up.brouterCode = 400; up.brouterBody = "no track found" },
+			want:   "no track found",
+		},
+		{
+			name: "router returns no elevation",
+			mutate: func(_ url.Values, up *fakeUpstreams) {
+				up.brouterBody = `{"features":[{"geometry":{"coordinates":[[8.6,49.4],[8.7,49.5]]}}]}`
+			},
+			want: "no elevation data",
+		},
+		{
+			name:   "router returns garbage",
+			mutate: func(_ url.Values, up *fakeUpstreams) { up.brouterBody = "<html>oops</html>" },
+			want:   "unreadable response",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, up := newTestApp(t)
+			form := planForm()
+			tc.mutate(form, up)
+			resp := do(t, srv, http.MethodPost, "/routes", form)
+			body := read(t, resp)
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("HTTP %d, want 200 with an error fragment", resp.StatusCode)
+			}
+			if !strings.Contains(body, `role="alert"`) || !strings.Contains(body, tc.want) {
+				t.Errorf("error fragment lacks %q:\n%s", tc.want, body)
+			}
+			if strings.Contains(body, "route-card") {
+				t.Error("an error must not contain a route card")
+			}
+			if list := read(t, do(t, srv, http.MethodGet, "/partials/routes", nil)); !strings.Contains(list, "No saved routes yet") {
+				t.Errorf("failed planning must not save a route:\n%s", list)
+			}
+		})
+	}
+}
+
+func TestRouteGetAndDelete(t *testing.T) {
+	srv, _ := newTestApp(t)
+	id := createRoute(t, srv)
+
+	body := read(t, do(t, srv, http.MethodGet, "/routes/"+id, nil))
+	if !strings.Contains(body, "route-card") || !strings.Contains(body, "Hbf → Königstuhl") {
+		t.Errorf("load route:\n%s", body)
+	}
+	if strings.Contains(body, "hx-swap-oob") {
+		t.Error("loading a route must not trigger an out-of-band swap")
+	}
+
+	resp := do(t, srv, http.MethodGet, "/routes/20200101-000000-abcd", nil)
+	read(t, resp)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("unknown route: HTTP %d", resp.StatusCode)
+	}
+	for _, bad := range []string{"..%2F..%2Fetc%2Fpasswd", "not-an-id"} {
+		resp = do(t, srv, http.MethodGet, "/routes/"+bad, nil)
+		read(t, resp)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("route id %q: HTTP %d", bad, resp.StatusCode)
+		}
+	}
+
+	body = read(t, do(t, srv, http.MethodDelete, "/routes/"+id, nil))
+	if strings.Contains(body, "Hbf → Königstuhl") || !strings.Contains(body, "No saved routes yet") {
+		t.Errorf("delete route:\n%s", body)
+	}
+	resp = do(t, srv, http.MethodDelete, "/routes/"+id, nil)
+	read(t, resp)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("second delete: HTTP %d", resp.StatusCode)
+	}
+}
+
+func TestGeocode(t *testing.T) {
+	srv, up := newTestApp(t)
+
+	body := read(t, do(t, srv, http.MethodGet, "/geocode?field=from&from_label=Heidel", nil))
+	for _, want := range []string{`data-pick`, `data-field="from"`, `data-label="Heidelberg Hauptbahnhof, Heidelberg, Baden-Württemberg, Deutschland"`, `data-lat="49.4034737"`, `data-lon="8.6754223"`, `<small>Heidelberg, Baden-Württemberg, Deutschland</small>`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("suggestions lack %q:\n%s", want, body)
+		}
+	}
+	if !strings.Contains(up.photonQuery, "q=Heidel") || !strings.Contains(up.photonQuery, "limit=5") {
+		t.Errorf("Photon query = %q", up.photonQuery)
+	}
+
+	// The browser language picks the language of the results.
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/geocode?field=to&to_label=Heidel", nil)
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("Accept-Language", "de-DE,de;q=0.9")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(t, resp)
+	resp.Body.Close()
+	if !strings.Contains(up.photonQuery, "lang=de") {
+		t.Errorf("Photon query lacks lang=de: %q", up.photonQuery)
+	}
+
+	if body = read(t, do(t, srv, http.MethodGet, "/geocode?field=via&via_label=a", nil)); strings.TrimSpace(body) != "" {
+		t.Errorf("short query must yield nothing, got %q", body)
+	}
+	up.photonBody = `{"features":[]}`
+	if body = read(t, do(t, srv, http.MethodGet, "/geocode?field=from&from_label=Atlantis", nil)); !strings.Contains(body, "No matches") {
+		t.Errorf("empty result:\n%s", body)
+	}
+	up.photonCode = 500
+	if body = read(t, do(t, srv, http.MethodGet, "/geocode?field=from&from_label=Heidelberg", nil)); !strings.Contains(body, "could not be looked up") {
+		t.Errorf("geocoder failure:\n%s", body)
+	}
+	resp = do(t, srv, http.MethodGet, "/geocode?field=evil&evil_label=x", nil)
+	read(t, resp)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("unknown field: HTTP %d", resp.StatusCode)
+	}
+}
+
+func ridePayload() map[string]any {
+	var samples []map[string]any
+	for i := 0; i < 10; i++ {
+		power, hr := 200, 140
+		samples = append(samples, map[string]any{
+			"ts": 1765560000000 + i*1000, "lat": 49.41461 + float64(i)*0.0001, "lon": 8.681495,
+			"ele": 100 + float64(i)*0.5, "dist": i * 8.0, "speed": 8.0, "power": power,
+			"cadence": 90, "hr": hr, "grade": 2.0,
+		})
+	}
+	return map[string]any{
+		"name": "Evening ride", "routeId": "20251212-160000-abcd", "routeName": "Hbf → Königstuhl",
+		"timerMs": 9000, "timeZone": "Europe/Berlin", "samples": samples,
+		"events": []map[string]any{{"ts": 1765560000000, "type": "start"}, {"ts": 1765560009000, "type": "stop"}},
+	}
+}
+
+func postRide(t *testing.T, srv *httptest.Server, payload any) (*http.Response, string) {
+	t.Helper()
+	data, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Post(srv.URL+"/api/rides", "application/json", strings.NewReader(string(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp, read(t, resp)
+}
+
+func TestRideLifecycle(t *testing.T) {
+	srv, _ := newTestApp(t)
+	resp, body := postRide(t, srv, ridePayload())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("HTTP %d\n%s", resp.StatusCode, body)
+	}
+	var created struct {
+		ID      string `json:"id"`
+		FITURL  string `json:"fitUrl"`
+		CardURL string `json:"cardUrl"`
+	}
+	if err := json.Unmarshal([]byte(body), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.ID == "" || created.FITURL != "/rides/"+created.ID+"/fit" || created.CardURL != "/rides/"+created.ID+"/card" {
+		t.Fatalf("created = %+v", created)
+	}
+
+	// The FIT file downloads with the right headers and a FIT header.
+	fitResp, err := srv.Client().Get(srv.URL + created.FITURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fit, _ := io.ReadAll(fitResp.Body)
+	fitResp.Body.Close()
+	if fitResp.StatusCode != http.StatusOK {
+		t.Fatalf("fit: HTTP %d", fitResp.StatusCode)
+	}
+	if got := fitResp.Header.Get("Content-Disposition"); got != `attachment; filename="niemandsland-`+created.ID+`.fit"` {
+		t.Errorf("Content-Disposition = %q", got)
+	}
+	if len(fit) < 100 || string(fit[8:12]) != ".FIT" {
+		t.Fatalf("not a FIT file: %d bytes", len(fit))
+	}
+
+	card := read(t, do(t, srv, http.MethodGet, created.CardURL, nil))
+	if !strings.Contains(card, "Ride saved.") || !strings.Contains(card, created.FITURL) || !strings.Contains(card, "0.1 km") {
+		t.Errorf("ride card:\n%s", card)
+	}
+
+	list := read(t, do(t, srv, http.MethodGet, "/partials/rides", nil))
+	for _, want := range []string{"Evening ride", "0.1 km", "0:09", "200 W", "140 bpm", created.FITURL} {
+		if !strings.Contains(list, want) {
+			t.Errorf("rides list lacks %q:\n%s", want, list)
+		}
+	}
+	index := read(t, do(t, srv, http.MethodGet, "/", nil))
+	if !strings.Contains(index, "Evening ride") {
+		t.Error("index must list the ride")
+	}
+
+	after := read(t, do(t, srv, http.MethodDelete, "/rides/"+created.ID, nil))
+	if strings.Contains(after, "Evening ride") || !strings.Contains(after, "No rides yet") {
+		t.Errorf("delete ride:\n%s", after)
+	}
+	fitResp, _ = srv.Client().Get(srv.URL + created.FITURL)
+	io.Copy(io.Discard, fitResp.Body)
+	fitResp.Body.Close()
+	if fitResp.StatusCode != http.StatusNotFound {
+		t.Errorf("fit after delete: HTTP %d", fitResp.StatusCode)
+	}
+}
+
+func TestRideCreateInvalid(t *testing.T) {
+	srv, _ := newTestApp(t)
+	noSamples := ridePayload()
+	noSamples["samples"] = []any{}
+	backwards := ridePayload()
+	backwards["samples"] = []map[string]any{
+		{"ts": 1765560000000, "dist": 10.0}, {"ts": 1765560001000, "dist": 5.0},
+	}
+	for name, payload := range map[string]any{"no samples": noSamples, "distance backwards": backwards} {
+		resp, body := postRide(t, srv, payload)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Errorf("%s: HTTP %d\n%s", name, resp.StatusCode, body)
+		}
+		var e struct {
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(body), &e); err != nil || e.Error == "" {
+			t.Errorf("%s: error body = %q", name, body)
+		}
+	}
+
+	resp, err := srv.Client().Post(srv.URL+"/api/rides", "application/json", strings.NewReader("{not json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(t, resp)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("malformed JSON: HTTP %d", resp.StatusCode)
+	}
+	if list := read(t, do(t, srv, http.MethodGet, "/partials/rides", nil)); !strings.Contains(list, "No rides yet") {
+		t.Error("rejected rides must not be stored")
+	}
+}
+
+func TestSettings(t *testing.T) {
+	srv, up := newTestApp(t)
+
+	body := read(t, do(t, srv, http.MethodGet, "/settings", nil))
+	for _, want := range []string{`id="settings-form"`, `name="riderKg"`, `value="75"`, `name="brouterUrl"`, `value="` + up.brouter.URL + `/brouter"`, `0.37 kg/m`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("settings form lacks %q:\n%s", want, body)
+		}
+	}
+
+	saved := read(t, do(t, srv, http.MethodPost, "/settings", url.Values{
+		"riderKg": {"80"}, "bikeKg": {"9"}, "maxGrade": {"8"}, "crr": {"0.0045"},
+		"estPowerW": {"200"}, "brouterUrl": {"http://localhost:17777/brouter"},
+	}))
+	for _, want := range []string{"Settings saved.", `hx-swap-oob="true"`, `value="80"`, `&#34;cw&#34;:0.3916`, `&#34;estPowerW&#34;:200`, `&#34;mapTileUrl&#34;:&#34;https://{s}.basemaps.cartocdn.com`} {
+		if !strings.Contains(saved, want) {
+			t.Errorf("saved form lacks %q:\n%s", want, saved)
+		}
+	}
+	body = read(t, do(t, srv, http.MethodGet, "/settings", nil))
+	if !strings.Contains(body, `value="80"`) || !strings.Contains(body, "localhost:17777") {
+		t.Errorf("settings were not persisted:\n%s", body)
+	}
+	index := read(t, do(t, srv, http.MethodGet, "/", nil))
+	if !strings.Contains(index, `data-boot="{&#34;riderKg&#34;:80,`) {
+		t.Error("index must carry the saved settings")
+	}
+
+	// A keyed tile server, then back to the default.
+	keyed := url.Values{
+		"riderKg": {"80"}, "bikeKg": {"9"}, "maxGrade": {"8"}, "crr": {"0.0045"},
+		"estPowerW": {"200"}, "brouterUrl": {"http://localhost:17777/brouter"},
+		"mapTileUrl":     {"https://api.maptiler.com/maps/darkmatter/256/{z}/{x}/{y}.png?key={key}"},
+		"mapApiKey":      {"secret-key"},
+		"mapAttribution": {"© MapTiler, © OpenStreetMap contributors"},
+	}
+	saved = read(t, do(t, srv, http.MethodPost, "/settings", keyed))
+	if !strings.Contains(saved, "Settings saved.") || !strings.Contains(saved, `value="secret-key"`) {
+		t.Errorf("map settings were not saved:\n%s", saved)
+	}
+	index = read(t, do(t, srv, http.MethodGet, "/", nil))
+	if !strings.Contains(index, "&#34;mapApiKey&#34;:&#34;secret-key&#34;") || !strings.Contains(index, "darkmatter") {
+		t.Error("the page must carry the map settings")
+	}
+	plain := url.Values{
+		"riderKg": {"80"}, "bikeKg": {"9"}, "maxGrade": {"8"}, "crr": {"0.0045"},
+		"estPowerW": {"200"}, "brouterUrl": {"http://localhost:17777/brouter"},
+		"mapTileUrl": {"http://tiles.example/{z}/{x}/{y}.png"},
+	}
+	saved = read(t, do(t, srv, http.MethodPost, "/settings", plain))
+	if !strings.Contains(saved, "must start with https://") || strings.Contains(saved, "Settings saved.") {
+		t.Errorf("a plain HTTP tile URL must be refused:\n%s", saved)
+	}
+
+	bad := read(t, do(t, srv, http.MethodPost, "/settings", url.Values{
+		"riderKg": {"5"}, "bikeKg": {"9"}, "maxGrade": {"8"}, "crr": {"0.004"},
+		"estPowerW": {"150"}, "brouterUrl": {"file:///etc/passwd"},
+	}))
+	for _, want := range []string{"between 20 and 250", `aria-invalid="true"`, "http:// or https://", `value="5"`} {
+		if !strings.Contains(bad, want) {
+			t.Errorf("invalid form lacks %q:\n%s", want, bad)
+		}
+	}
+	if strings.Contains(bad, "Settings saved.") {
+		t.Error("invalid settings must not be reported as saved")
+	}
+	body = read(t, do(t, srv, http.MethodGet, "/settings", nil))
+	if !strings.Contains(body, `value="80"`) {
+		t.Error("invalid settings must not overwrite the stored ones")
+	}
+
+	nan := read(t, do(t, srv, http.MethodPost, "/settings", url.Values{
+		"riderKg": {"NaN"}, "bikeKg": {"9"}, "maxGrade": {"8"}, "crr": {"0.004"},
+		"estPowerW": {"150"}, "brouterUrl": {"https://brouter.de/brouter"},
+	}))
+	if !strings.Contains(nan, "Enter a number.") {
+		t.Errorf("NaN weight:\n%s", nan)
+	}
+}
+
+func TestPlanRouteUsesSavedBRouterAddress(t *testing.T) {
+	srv, up := newTestApp(t)
+	form := url.Values{
+		"riderKg": {"75"}, "bikeKg": {"10"}, "maxGrade": {"10"}, "crr": {"0.004"},
+		"estPowerW": {"150"}, "brouterUrl": {"http://127.0.0.1:1/brouter"},
+	}
+	// An address nothing listens on makes planning fail without a round trip.
+	do(t, srv, http.MethodPost, "/settings", form)
+	body := read(t, do(t, srv, http.MethodPost, "/routes", planForm()))
+	if !strings.Contains(body, "could not be planned") || !strings.Contains(body, "Could not reach 127.0.0.1:1.") || strings.Contains(body, "lonlats=") {
+		t.Errorf("the message must name the host without the whole URL")
+		t.Errorf("planning must use the saved address:\n%s", body)
+	}
+	if atomic.LoadInt32(&up.brouterHits) != 0 {
+		t.Error("the fake BRouter must not be called")
+	}
+
+	form.Set("brouterUrl", up.brouter.URL+"/brouter")
+	do(t, srv, http.MethodPost, "/settings", form)
+	if body = read(t, do(t, srv, http.MethodPost, "/routes", planForm())); !strings.Contains(body, "route-card") {
+		t.Fatalf("route not planned:\n%s", body)
+	}
+	if atomic.LoadInt32(&up.brouterHits) != 1 {
+		t.Errorf("BRouter hits = %d, want 1", up.brouterHits)
+	}
+}
+
+func TestCrossSiteRequestsAreRefused(t *testing.T) {
+	srv, _ := newTestApp(t)
+	for _, headers := range []map[string]string{
+		{"Sec-Fetch-Site": "cross-site"},
+		{"Sec-Fetch-Site": "same-site"},
+		{"Origin": "http://evil.example"},
+		{"Origin": "null"},
+	} {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/routes", strings.NewReader(planForm().Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("HX-Request", "true")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read(t, resp)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%v: HTTP %d, want 403", headers, resp.StatusCode)
+		}
+	}
+
+	// Same-origin requests pass.
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/routes", strings.NewReader(planForm().Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("Origin", srv.URL)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := read(t, resp)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "route-card") {
+		t.Errorf("same-origin request: HTTP %d\n%s", resp.StatusCode, body)
+	}
+
+	// A read-only cross-site request is harmless and allowed.
+	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/", nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	resp, err = srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(t, resp)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("cross-site GET: HTTP %d", resp.StatusCode)
+	}
+}
+
+func TestFragmentsRedirectPlainRequests(t *testing.T) {
+	srv, _ := newTestApp(t)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	for _, path := range []string{"/settings", "/partials/rides", "/partials/routes", "/partials/route-empty", "/geocode?field=from&from_label=Heidelberg"} {
+		resp, err := client.Get(srv.URL + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read(t, resp)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+			t.Errorf("%s: HTTP %d, Location %q", path, resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+}
+
+func TestSentence(t *testing.T) {
+	tests := map[string]string{
+		"ride has no samples": "Ride has no samples.",
+		"already done.":       "Already done.",
+		"":                    "Something went wrong.",
+		"   spaced out  ":     "Spaced out.",
+		"über":                "Über.",
+		"what?":               "What?",
+		"no route found!":     "No route found!",
+	}
+	for in, want := range tests {
+		if got := sentence(in); got != want {
+			t.Errorf("sentence(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestShortLabel(t *testing.T) {
+	tests := map[string]string{
+		"Hbf, Heidelberg":               "Hbf",
+		"Königstuhl":                    "Königstuhl",
+		"  Spaced , City":               "Spaced",
+		"":                              "Unnamed place",
+		", leading comma":               "Unnamed place",
+		strings.Repeat("x", 70) + ", y": strings.Repeat("x", 60) + "…",
+	}
+	for in, want := range tests {
+		if got := shortLabel(geo.Place{Label: in}); got != want {
+			t.Errorf("shortLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -1,0 +1,593 @@
+package ride
+
+import (
+	"encoding/json"
+	"errors"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"niemandsland/internal/fit"
+	"niemandsland/internal/fittest"
+)
+
+func fptr(v float64) *float64 { return &v }
+func iptr(v int) *int         { return &v }
+
+const baseMS = 1765560000000 // 2025-12-12T17:20:00Z
+
+// sampleRide builds a ten second ride: 8 m/s, 200 W with one 300 W
+// sample, 140 bpm with one 160 bpm sample, climbing 0.5 m per second.
+func sampleRide() *Ride {
+	r := &Ride{
+		Name:      "Test ride",
+		RouteID:   "20251212-160000-abcd",
+		RouteName: "Hbf → Königstuhl",
+		TimerMS:   9000,
+		TimeZone:  "UTC",
+		Events: []Event{
+			{TS: baseMS, Type: "start"},
+			{TS: baseMS + 4000, Type: "stop"},
+			{TS: baseMS + 6000, Type: "start"},
+			{TS: baseMS + 9000, Type: "stop"},
+		},
+	}
+	for i := 0; i < 10; i++ {
+		power, hr := 200, 140
+		if i == 5 {
+			power, hr = 300, 160
+		}
+		r.Samples = append(r.Samples, Sample{
+			TS:      baseMS + int64(i)*1000,
+			Lat:     fptr(49.41461 + float64(i)*0.0001),
+			Lon:     fptr(8.681495 + float64(i)*0.0001),
+			Ele:     fptr(100 + float64(i)*0.5),
+			Dist:    float64(i) * 8,
+			Speed:   fptr(8),
+			Power:   iptr(power),
+			Cadence: iptr(90),
+			HR:      iptr(hr),
+			Grade:   fptr(2),
+		})
+	}
+	return r
+}
+
+func TestSummarize(t *testing.T) {
+	s, err := Summarize(sampleRide(), "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Name != "Test ride" || s.RouteName != "Hbf → Königstuhl" || s.RouteID != "20251212-160000-abcd" {
+		t.Errorf("names = %q / %q / %q", s.Name, s.RouteName, s.RouteID)
+	}
+	if !s.StartedAt.Equal(time.UnixMilli(baseMS).UTC()) {
+		t.Errorf("started at %v", s.StartedAt)
+	}
+	if s.ElapsedMS != 9000 || s.TimerMS != 9000 {
+		t.Errorf("elapsed/timer = %d/%d", s.ElapsedMS, s.TimerMS)
+	}
+	if s.Distance != 72 {
+		t.Errorf("distance = %v", s.Distance)
+	}
+	if math.Abs(s.Ascent-4.5) > 1e-9 || s.Descent != 0 {
+		t.Errorf("ascent/descent = %v/%v", s.Ascent, s.Descent)
+	}
+	if s.AvgSpeed != 8 || s.MaxSpeed != 8 {
+		t.Errorf("speed avg/max = %v/%v", s.AvgSpeed, s.MaxSpeed)
+	}
+	if s.AvgPower == nil || *s.AvgPower != 210 || s.MaxPower == nil || *s.MaxPower != 300 {
+		t.Errorf("power avg/max = %v/%v", s.AvgPower, s.MaxPower)
+	}
+	if s.AvgHR == nil || *s.AvgHR != 142 || s.MaxHR == nil || *s.MaxHR != 160 {
+		t.Errorf("heart rate avg/max = %v/%v", s.AvgHR, s.MaxHR)
+	}
+	if s.AvgCadence == nil || *s.AvgCadence != 90 || s.MaxCadence == nil || *s.MaxCadence != 90 {
+		t.Errorf("cadence avg/max = %v/%v", s.AvgCadence, s.MaxCadence)
+	}
+	// 210 W for 9 s is about 0.5 kcal.
+	if s.Calories != 1 {
+		t.Errorf("calories = %d, want 1", s.Calories)
+	}
+	if s.Samples != 10 {
+		t.Errorf("samples = %d", s.Samples)
+	}
+}
+
+func TestSummarizeUsesTrainerEnergy(t *testing.T) {
+	r := sampleRide()
+	for i := range r.Samples {
+		r.Samples[i].Energy = iptr(40 + i)
+	}
+	s, err := Summarize(r, "id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Calories != 49 {
+		t.Errorf("calories = %d, want the trainer's last value 49", s.Calories)
+	}
+}
+
+func TestSummarizeWithoutSensors(t *testing.T) {
+	r := sampleRide()
+	for i := range r.Samples {
+		r.Samples[i].Power = nil
+		r.Samples[i].HR = nil
+		r.Samples[i].Cadence = nil
+		r.Samples[i].Ele = nil
+		r.Samples[i].Lat, r.Samples[i].Lon = nil, nil
+	}
+	r.RouteName = ""
+	r.Name = ""
+	s, err := Summarize(r, "id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.AvgPower != nil || s.MaxPower != nil || s.AvgHR != nil || s.AvgCadence != nil {
+		t.Errorf("missing sensors must stay nil: %+v", s)
+	}
+	if s.Ascent != 0 || s.Descent != 0 {
+		t.Errorf("ascent/descent without elevation = %v/%v", s.Ascent, s.Descent)
+	}
+	if s.Calories != 0 {
+		t.Errorf("calories without power = %d", s.Calories)
+	}
+	if s.Name != "Indoor ride" {
+		t.Errorf("default name = %q", s.Name)
+	}
+}
+
+func TestSummarizeSkipsElevationAcrossPauses(t *testing.T) {
+	r := sampleRide()
+	// Jump of 50 m between two samples more than ten seconds apart.
+	r.Samples[5].TS = baseMS + 17_000
+	r.Samples[5].Ele = fptr(500)
+	for i := 6; i < 10; i++ {
+		r.Samples[i].TS += 12_000
+		r.Samples[i].Ele = fptr(500)
+	}
+	r.TimerMS = 20_000
+	r.Events = nil
+	s, err := Summarize(r, "id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Ascent != 2 {
+		t.Errorf("ascent = %v, want only the 2 m before the pause", s.Ascent)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	tests := []struct {
+		name   string
+		mutate func(*Ride)
+		want   string
+	}{
+		{"no samples", func(r *Ride) { r.Samples = nil }, "no samples"},
+		{"clock before 2020", func(r *Ride) { r.Samples[0].TS = 1000 }, "before 2020"},
+		{"timestamps backwards", func(r *Ride) { r.Samples[3].TS = r.Samples[2].TS - 1 }, "backwards"},
+		{"distance backwards", func(r *Ride) { r.Samples[3].Dist = 0 }, "backwards"},
+		{"negative distance", func(r *Ride) { r.Samples[0].Dist = -1 }, "out of range"},
+		{"NaN distance", func(r *Ride) { r.Samples[0].Dist = math.NaN() }, "out of range"},
+		{"latitude alone", func(r *Ride) { r.Samples[0].Lon = nil }, "without longitude"},
+		{"latitude out of range", func(r *Ride) { r.Samples[0].Lat = fptr(91) }, "position out of range"},
+		{"longitude out of range", func(r *Ride) { r.Samples[0].Lon = fptr(-181) }, "position out of range"},
+		{"elevation out of range", func(r *Ride) { r.Samples[0].Ele = fptr(10000) }, "elevation out of range"},
+		{"speed out of range", func(r *Ride) { r.Samples[0].Speed = fptr(200) }, "speed out of range"},
+		{"grade out of range", func(r *Ride) { r.Samples[0].Grade = fptr(200) }, "grade out of range"},
+		{"power out of range", func(r *Ride) { r.Samples[0].Power = iptr(9000) }, "power out of range"},
+		{"cadence out of range", func(r *Ride) { r.Samples[0].Cadence = iptr(400) }, "cadence out of range"},
+		{"heart rate out of range", func(r *Ride) { r.Samples[0].HR = iptr(400) }, "heart rate out of range"},
+		{"energy out of range", func(r *Ride) { r.Samples[0].Energy = iptr(-1) }, "energy out of range"},
+		{"span too long", func(r *Ride) { r.Samples[9].TS = baseMS + MaxSpanMS + 1 }, "the limit is"},
+		{"timer longer than span", func(r *Ride) { r.TimerMS = 20_000 }, "moving time"},
+		{"zero timer", func(r *Ride) { r.TimerMS = 0 }, "no moving time"},
+		{"negative timer", func(r *Ride) { r.TimerMS = -1 }, "moving time"},
+		{"unknown event", func(r *Ride) { r.Events[0].Type = "pause" }, "unknown type"},
+		{"event before ride", func(r *Ride) { r.Events[0].TS = baseMS - 1 }, "outside the ride"},
+		{"event after ride", func(r *Ride) { r.Events[3].TS = baseMS + 10_000 }, "outside the ride"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := sampleRide()
+			tc.mutate(r)
+			_, err := Summarize(r, "id")
+			if err == nil {
+				t.Fatal("expected an error")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("error = %q, want it to mention %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateAcceptsSingleSample(t *testing.T) {
+	r := &Ride{TimerMS: 1000, Samples: []Sample{{TS: baseMS, Dist: 0}}}
+	if err := Validate(r); err != nil {
+		t.Errorf("single sample ride rejected: %v", err)
+	}
+}
+
+func TestEncodeFIT(t *testing.T) {
+	r := sampleRide()
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := EncodeFIT(r, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := fittest.Parse(t, data)
+
+	fid := fittest.Data(msgs, 0)
+	if len(fid) != 1 {
+		t.Fatalf("file_id messages = %d", len(fid))
+	}
+	if got := fid[0].U8(t, 0); got != fit.FileActivity {
+		t.Errorf("file type = %d, want activity", got)
+	}
+	if got, want := fid[0].U32(t, 4), fit.Timestamp(baseMS/1000); got != want {
+		t.Errorf("time_created = %d, want %d", got, want)
+	}
+
+	recs := fittest.Data(msgs, 20)
+	if len(recs) != 10 {
+		t.Fatalf("records = %d, want 10", len(recs))
+	}
+	for i, rec := range recs {
+		if got, want := rec.U32(t, 253), fit.Timestamp(baseMS/1000+int64(i)); got != want {
+			t.Errorf("record %d timestamp = %d, want %d", i, got, want)
+		}
+		if got, want := rec.U32(t, 5), uint32(i*800); got != want {
+			t.Errorf("record %d distance = %d cm, want %d", i, got, want)
+		}
+		if got := rec.U16(t, 7); got != uint16(r.Samples[i].PowerValue()) {
+			t.Errorf("record %d power = %d", i, got)
+		}
+	}
+	// Position and altitude of the first record.
+	if got, want := recs[0].I32(t, 0), int32(math.Round(49.41461*(1<<31)/180)); got != want {
+		t.Errorf("position_lat = %d, want %d", got, want)
+	}
+	if got, want := recs[0].U16(t, 2), uint16(100*5+2500); got != want {
+		t.Errorf("altitude = %d, want %d", got, want)
+	}
+	if got, want := recs[0].I16(t, 9), int16(200); got != want {
+		t.Errorf("grade = %d, want %d", got, want)
+	}
+
+	events := fittest.Data(msgs, 21)
+	if len(events) != 4 {
+		t.Fatalf("events = %d, want 4", len(events))
+	}
+	for i, want := range []struct {
+		ts  uint32
+		typ uint8
+	}{{fit.Timestamp(baseMS / 1000), 0}, {fit.Timestamp(baseMS/1000 + 4), 1}, {fit.Timestamp(baseMS/1000 + 6), 0}, {fit.Timestamp(baseMS/1000 + 9), 1}} {
+		if got := events[i].U32(t, 253); got != want.ts {
+			t.Errorf("event %d timestamp = %d, want %d", i, got, want.ts)
+		}
+		if got := events[i].U8(t, 1); got != want.typ {
+			t.Errorf("event %d type = %d, want %d", i, got, want.typ)
+		}
+		if got := events[i].U8(t, 0); got != fit.EventTimer {
+			t.Errorf("event %d is not a timer event", i)
+		}
+	}
+
+	// The file must open with a start event and close with a stop event.
+	var order []string
+	for _, m := range msgs {
+		if m.IsDef {
+			continue
+		}
+		switch m.Global {
+		case 21:
+			if m.U8(t, 1) == 0 {
+				order = append(order, "start")
+			} else {
+				order = append(order, "stop")
+			}
+		case 20:
+			order = append(order, "record")
+		}
+	}
+	if order[0] != "start" || order[len(order)-1] != "stop" {
+		t.Errorf("message order starts with %q and ends with %q", order[0], order[len(order)-1])
+	}
+
+	laps := fittest.Data(msgs, 19)
+	sessions := fittest.Data(msgs, 18)
+	activities := fittest.Data(msgs, 34)
+	if len(laps) != 1 || len(sessions) != 1 || len(activities) != 1 {
+		t.Fatalf("lap/session/activity = %d/%d/%d", len(laps), len(sessions), len(activities))
+	}
+	for name, m := range map[string]fittest.Msg{"lap": laps[0], "session": sessions[0]} {
+		if got := m.U32(t, 2); got != fit.Timestamp(baseMS/1000) {
+			t.Errorf("%s start_time = %d", name, got)
+		}
+		if got := m.U32(t, 7); got != 9000 {
+			t.Errorf("%s total_elapsed_time = %d", name, got)
+		}
+		if got := m.U32(t, 8); got != 9000 {
+			t.Errorf("%s total_timer_time = %d", name, got)
+		}
+		if got := m.U32(t, 9); got != 7200 {
+			t.Errorf("%s total_distance = %d cm", name, got)
+		}
+		if got := m.U16(t, 11); got != 1 {
+			t.Errorf("%s total_calories = %d", name, got)
+		}
+	}
+	// The lap message numbers the statistics one lower than the session.
+	for name, tc := range map[string]struct {
+		m                        fittest.Msg
+		speed, power, hr, ascent uint8
+	}{
+		"lap":     {laps[0], 13, 19, 15, 21},
+		"session": {sessions[0], 14, 20, 16, 22},
+	} {
+		if got := tc.m.U16(t, tc.speed); got != 8000 {
+			t.Errorf("%s avg_speed = %d mm/s", name, got)
+		}
+		if got := tc.m.U16(t, tc.power); got != 210 {
+			t.Errorf("%s avg_power = %d", name, got)
+		}
+		if got := tc.m.U16(t, tc.power+1); got != 300 {
+			t.Errorf("%s max_power = %d", name, got)
+		}
+		if got := tc.m.U8(t, tc.hr); got != 142 {
+			t.Errorf("%s avg_heart_rate = %d", name, got)
+		}
+		if got := tc.m.U16(t, tc.ascent); got != 5 {
+			t.Errorf("%s total_ascent = %d, want 5 (4.5 rounded)", name, got)
+		}
+	}
+	if got := laps[0].U8(t, 25); got != fit.SportCycling {
+		t.Errorf("lap sport = %d", got)
+	}
+	if got := sessions[0].U16(t, 26); got != 1 {
+		t.Errorf("num_laps = %d", got)
+	}
+	if got := activities[0].U32(t, 0); got != 9000 {
+		t.Errorf("activity total_timer_time = %d", got)
+	}
+	if got, want := activities[0].U32(t, 5), fit.Timestamp(baseMS/1000+9); got != want {
+		t.Errorf("local_timestamp = %d, want %d for UTC", got, want)
+	}
+}
+
+func TestEncodeFITLocalTimestamp(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/Berlin")
+	if err != nil {
+		t.Skip("time zone database not available")
+	}
+	r := sampleRide()
+	r.TimeZone = "Europe/Berlin"
+	s, _ := Summarize(r, "id")
+	data, err := EncodeFIT(r, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	act := fittest.Data(fittest.Parse(t, data), 34)[0]
+	_, offset := time.UnixMilli(baseMS + 9000).In(loc).Zone()
+	if got, want := act.U32(t, 5), fit.Timestamp(baseMS/1000+9)+uint32(offset); got != want {
+		t.Errorf("local_timestamp = %d, want %d (offset %d s)", got, want, offset)
+	}
+
+	// An unknown zone must not break the file.
+	r.TimeZone = "Mars/Olympus"
+	data, err = EncodeFIT(r, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	act = fittest.Data(fittest.Parse(t, data), 34)[0]
+	if got, want := act.U32(t, 5), fit.Timestamp(baseMS/1000+9); got != want {
+		t.Errorf("local_timestamp with unknown zone = %d, want %d", got, want)
+	}
+}
+
+func TestEncodeFITAddsMissingTimerEvents(t *testing.T) {
+	r := sampleRide()
+	r.Events = nil
+	s, _ := Summarize(r, "id")
+	data, _ := EncodeFIT(r, s)
+	events := fittest.Data(fittest.Parse(t, data), 21)
+	if len(events) != 2 {
+		t.Fatalf("events = %d, want a start and a stop", len(events))
+	}
+	if events[0].U8(t, 1) != 0 || events[1].U8(t, 1) != 1 {
+		t.Errorf("events are not start then stop")
+	}
+	if got, want := events[0].U32(t, 253), fit.Timestamp(baseMS/1000); got != want {
+		t.Errorf("start event at %d, want the first sample at %d", got, want)
+	}
+	if got, want := events[1].U32(t, 253), fit.Timestamp(baseMS/1000+9); got != want {
+		t.Errorf("stop event at %d, want the last sample at %d", got, want)
+	}
+}
+
+func TestEncodeFITClampsOutOfRangeStats(t *testing.T) {
+	r := sampleRide()
+	s, _ := Summarize(r, "id")
+	s.Calories = 100000
+	s.Ascent = 70000
+	s.MaxSpeed = 500
+	data, err := EncodeFIT(r, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := fittest.Data(fittest.Parse(t, data), 18)[0]
+	if got := sess.U16(t, 11); got != 65534 {
+		t.Errorf("calories = %d, want clamp", got)
+	}
+	if got := sess.U16(t, 22); got != 65534 {
+		t.Errorf("ascent = %d, want clamp", got)
+	}
+	if got := sess.U16(t, 15); got != 65534 {
+		t.Errorf("max_speed = %d, want clamp", got)
+	}
+}
+
+func TestStore(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if rides, err := st.List(); err != nil || len(rides) != 0 {
+		t.Fatalf("empty store: %v, %v", rides, err)
+	}
+
+	first, err := st.Save(sampleRide())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(first.ID, "20251212-172000-") || !ValidID(first.ID) {
+		t.Errorf("ID = %q, want a UTC start-time prefix", first.ID)
+	}
+	if first.FITFile != first.ID+".fit" {
+		t.Errorf("FIT file = %q", first.FITFile)
+	}
+
+	fitPath, err := st.FITPath(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(fitPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(fittest.Data(fittest.Parse(t, data), 20)); got != 10 {
+		t.Errorf("stored FIT has %d records, want 10", got)
+	}
+
+	// A second, earlier ride.
+	second := sampleRide()
+	second.Samples = second.Samples[:5]
+	second.TimerMS = 4000
+	second.Events = nil
+	for i := range second.Samples {
+		second.Samples[i].TS = baseMS - 3600_000 + int64(i)*1000
+	}
+	secondSum, err := st.Save(second)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := st.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("list = %d rides, want 2", len(list))
+	}
+	if list[0].ID != first.ID || list[1].ID != secondSum.ID {
+		t.Errorf("list must be newest first, got %s then %s", list[0].ID, list[1].ID)
+	}
+
+	got, err := st.Get(first.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Distance != first.Distance || got.AvgPower == nil || *got.AvgPower != 210 {
+		t.Errorf("round trip = %+v", got)
+	}
+
+	// Unreadable files are skipped, not fatal.
+	if err := os.WriteFile(filepath.Join(dir, "20251212-160000-ffff.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "notes.json"), []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if list, err = st.List(); err != nil || len(list) != 2 {
+		t.Errorf("list with junk files = %d, %v", len(list), err)
+	}
+
+	if err := st.Delete(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Get(first.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get after delete: %v", err)
+	}
+	if _, err := st.FITPath(first.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("FITPath after delete: %v", err)
+	}
+	if err := st.Delete(first.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("second delete: %v", err)
+	}
+	// The second ride (summary + FIT) plus the two junk files.
+	if entries, _ := os.ReadDir(dir); len(entries) != 4 {
+		t.Errorf("directory holds %d entries after delete, want 4", len(entries))
+	}
+}
+
+func TestStoreRejectsBadInput(t *testing.T) {
+	dir := t.TempDir()
+	st, _ := NewStore(dir)
+
+	if _, err := st.Save(&Ride{}); err == nil {
+		t.Error("empty ride accepted")
+	}
+	bad := sampleRide()
+	bad.Samples[2].Dist = -5
+	if _, err := st.Save(bad); err == nil {
+		t.Error("invalid ride accepted")
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("rejected rides must leave no files, found %d", len(entries))
+	}
+
+	for _, id := range []string{"", "../../etc/passwd", "20251212-160000", "20251212-160000-ABCD", "20251212-160000-abcd.json"} {
+		if ValidID(id) {
+			t.Errorf("ValidID(%q) = true", id)
+		}
+		if _, err := st.Get(id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Get(%q) = %v", id, err)
+		}
+		if _, err := st.FITPath(id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("FITPath(%q) = %v", id, err)
+		}
+		if err := st.Delete(id); !errors.Is(err, ErrNotFound) {
+			t.Errorf("Delete(%q) = %v", id, err)
+		}
+	}
+}
+
+func TestRideJSONShape(t *testing.T) {
+	// The browser sends exactly these field names.
+	data, err := json.Marshal(sampleRide())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(data, &m); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"name", "routeId", "routeName", "timerMs", "timeZone", "samples", "events"} {
+		if _, ok := m[key]; !ok {
+			t.Errorf("payload lacks %q", key)
+		}
+	}
+	sample := m["samples"].([]any)[0].(map[string]any)
+	for _, key := range []string{"ts", "lat", "lon", "ele", "dist", "speed", "power", "cadence", "hr", "grade"} {
+		if _, ok := sample[key]; !ok {
+			t.Errorf("sample lacks %q", key)
+		}
+	}
+}
+
+// PowerValue is a tiny helper for the test table above.
+func (s Sample) PowerValue() int {
+	if s.Power == nil {
+		return 0
+	}
+	return *s.Power
+}

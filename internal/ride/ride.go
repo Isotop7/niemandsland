@@ -1,0 +1,255 @@
+// Package ride turns recorded ride samples into summaries and FIT files
+// and stores them on disk.
+package ride
+
+import (
+	"fmt"
+	"math"
+	"time"
+)
+
+// Limits applied to an uploaded ride.
+const (
+	MaxSamples = 200_000
+	MaxSpanMS  = 7 * 24 * 3600 * 1000
+	// minStartMS is 2020-01-01T00:00:00Z; anything older is a broken clock.
+	minStartMS = 1577836800000
+)
+
+// Sample is one recorded second of a ride. Pointer fields are nil when
+// the sensor did not provide a value.
+type Sample struct {
+	TS      int64    `json:"ts"`                // Unix milliseconds
+	Lat     *float64 `json:"lat,omitempty"`     // degrees
+	Lon     *float64 `json:"lon,omitempty"`     // degrees
+	Ele     *float64 `json:"ele,omitempty"`     // metres
+	Dist    float64  `json:"dist"`              // metres from the start
+	Speed   *float64 `json:"speed,omitempty"`   // metres per second
+	Power   *int     `json:"power,omitempty"`   // watts
+	Cadence *int     `json:"cadence,omitempty"` // revolutions per minute
+	HR      *int     `json:"hr,omitempty"`      // beats per minute
+	Grade   *float64 `json:"grade,omitempty"`   // percent
+	Energy  *int     `json:"energy,omitempty"`  // kilocalories, cumulative
+}
+
+// Event marks the timer starting or stopping.
+type Event struct {
+	TS   int64  `json:"ts"`
+	Type string `json:"type"` // "start" or "stop"
+}
+
+// Ride is the payload the browser sends when a ride ends.
+type Ride struct {
+	Name      string   `json:"name"`
+	RouteID   string   `json:"routeId"`
+	RouteName string   `json:"routeName"`
+	TimerMS   int64    `json:"timerMs"` // moving time
+	TimeZone  string   `json:"timeZone"`
+	Samples   []Sample `json:"samples"`
+	Events    []Event  `json:"events"`
+}
+
+// Summary is the stored description of a ride.
+type Summary struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	StartedAt  time.Time `json:"startedAt"`
+	ElapsedMS  int64     `json:"elapsedMs"`
+	TimerMS    int64     `json:"timerMs"`
+	Distance   float64   `json:"distance"`
+	Ascent     float64   `json:"ascent"`
+	Descent    float64   `json:"descent"`
+	AvgSpeed   float64   `json:"avgSpeed"`
+	MaxSpeed   float64   `json:"maxSpeed"`
+	AvgPower   *int      `json:"avgPower,omitempty"`
+	MaxPower   *int      `json:"maxPower,omitempty"`
+	AvgHR      *int      `json:"avgHr,omitempty"`
+	MaxHR      *int      `json:"maxHr,omitempty"`
+	AvgCadence *int      `json:"avgCadence,omitempty"`
+	MaxCadence *int      `json:"maxCadence,omitempty"`
+	Calories   int       `json:"calories"`
+	RouteID    string    `json:"routeId,omitempty"`
+	RouteName  string    `json:"routeName,omitempty"`
+	Samples    int       `json:"samples"`
+	FITFile    string    `json:"fitFile"`
+}
+
+// Validate checks a ride for anything that would produce a corrupt file.
+func Validate(r *Ride) error {
+	n := len(r.Samples)
+	if n == 0 {
+		return fmt.Errorf("ride has no samples")
+	}
+	if n > MaxSamples {
+		return fmt.Errorf("ride has %d samples, the limit is %d", n, MaxSamples)
+	}
+	first := r.Samples[0]
+	last := r.Samples[n-1]
+	if first.TS < minStartMS {
+		return fmt.Errorf("sample timestamp %d is before 2020", first.TS)
+	}
+	span := last.TS - first.TS
+	if span < 0 {
+		return fmt.Errorf("sample timestamps go backwards")
+	}
+	if span > MaxSpanMS {
+		return fmt.Errorf("ride spans %d hours, the limit is %d", span/3600000, MaxSpanMS/3600000)
+	}
+	if r.TimerMS < 0 || r.TimerMS > span+1000 {
+		return fmt.Errorf("moving time %d ms does not fit the recorded span of %d ms", r.TimerMS, span)
+	}
+	if r.TimerMS == 0 {
+		return fmt.Errorf("ride has no moving time")
+	}
+
+	for i, s := range r.Samples {
+		where := fmt.Sprintf("sample %d", i)
+		if s.TS < minStartMS {
+			return fmt.Errorf("%s: timestamp %d is before 2020", where, s.TS)
+		}
+		if i > 0 {
+			prev := r.Samples[i-1]
+			if s.TS < prev.TS {
+				return fmt.Errorf("%s: timestamp goes backwards", where)
+			}
+			if s.Dist < prev.Dist {
+				return fmt.Errorf("%s: distance goes backwards", where)
+			}
+		}
+		if math.IsNaN(s.Dist) || math.IsInf(s.Dist, 0) || s.Dist < 0 || s.Dist > 1e7 {
+			return fmt.Errorf("%s: distance out of range", where)
+		}
+		if (s.Lat == nil) != (s.Lon == nil) {
+			return fmt.Errorf("%s: latitude without longitude", where)
+		}
+		if s.Lat != nil {
+			if !inRange(*s.Lat, -90, 90) || !inRange(*s.Lon, -180, 180) {
+				return fmt.Errorf("%s: position out of range", where)
+			}
+		}
+		if s.Ele != nil && !inRange(*s.Ele, -500, 9500) {
+			return fmt.Errorf("%s: elevation out of range", where)
+		}
+		if s.Speed != nil && !inRange(*s.Speed, 0, 150) {
+			return fmt.Errorf("%s: speed out of range", where)
+		}
+		if s.Grade != nil && !inRange(*s.Grade, -100, 100) {
+			return fmt.Errorf("%s: grade out of range", where)
+		}
+		if s.Power != nil && (*s.Power < -1000 || *s.Power > 5000) {
+			return fmt.Errorf("%s: power out of range", where)
+		}
+		if s.Cadence != nil && (*s.Cadence < 0 || *s.Cadence > 300) {
+			return fmt.Errorf("%s: cadence out of range", where)
+		}
+		if s.HR != nil && (*s.HR < 0 || *s.HR > 300) {
+			return fmt.Errorf("%s: heart rate out of range", where)
+		}
+		if s.Energy != nil && (*s.Energy < 0 || *s.Energy > 100000) {
+			return fmt.Errorf("%s: energy out of range", where)
+		}
+	}
+	for i, ev := range r.Events {
+		if ev.Type != "start" && ev.Type != "stop" {
+			return fmt.Errorf("event %d: unknown type %q", i, ev.Type)
+		}
+		if ev.TS < first.TS || ev.TS > last.TS {
+			return fmt.Errorf("event %d: timestamp outside the ride", i)
+		}
+	}
+	return nil
+}
+
+func inRange(v, lo, hi float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= lo && v <= hi
+}
+
+// Summarize validates the ride and derives its statistics.
+func Summarize(r *Ride, id string) (Summary, error) {
+	if err := Validate(r); err != nil {
+		return Summary{}, err
+	}
+	samples := r.Samples
+	first, last := samples[0], samples[len(samples)-1]
+	elapsed := last.TS - first.TS
+	timer := r.TimerMS
+
+	s := Summary{
+		ID:        id,
+		Name:      r.Name,
+		StartedAt: time.UnixMilli(first.TS).UTC(),
+		ElapsedMS: elapsed,
+		TimerMS:   timer,
+		Distance:  last.Dist,
+		RouteID:   r.RouteID,
+		RouteName: r.RouteName,
+		Samples:   len(samples),
+	}
+	if s.Name == "" {
+		s.Name = defaultName(r)
+	}
+
+	var pw, hr, cad stat
+	for i, smp := range samples {
+		pw.add(smp.Power)
+		hr.add(smp.HR)
+		cad.add(smp.Cadence)
+		if smp.Speed != nil && *smp.Speed > s.MaxSpeed {
+			s.MaxSpeed = *smp.Speed
+		}
+		if smp.Energy != nil {
+			s.Calories = *smp.Energy
+		}
+		if i > 0 && smp.Ele != nil && samples[i-1].Ele != nil && smp.TS-samples[i-1].TS <= 10_000 {
+			d := *smp.Ele - *samples[i-1].Ele
+			if d > 0 {
+				s.Ascent += d
+			} else {
+				s.Descent -= d
+			}
+		}
+	}
+	s.AvgPower, s.MaxPower = pw.result()
+	s.AvgHR, s.MaxHR = hr.result()
+	s.AvgCadence, s.MaxCadence = cad.result()
+	if timer > 0 {
+		s.AvgSpeed = s.Distance / (float64(timer) / 1000)
+	}
+	if s.Calories == 0 && s.AvgPower != nil {
+		// Mechanical work divided by a human efficiency of about 24 %:
+		// roughly one kilocalorie per watt-hour.
+		s.Calories = int(math.Round(float64(*s.AvgPower) * float64(timer) / 3600000))
+	}
+	return s, nil
+}
+
+func defaultName(r *Ride) string {
+	if r.RouteName != "" {
+		return r.RouteName
+	}
+	return "Indoor ride"
+}
+
+type stat struct {
+	sum, max, n int
+}
+
+func (s *stat) add(v *int) {
+	if v == nil {
+		return
+	}
+	if s.n == 0 || *v > s.max {
+		s.max = *v
+	}
+	s.sum += *v
+	s.n++
+}
+
+func (s *stat) result() (avg, max *int) {
+	if s.n == 0 {
+		return nil, nil
+	}
+	a := int(math.Round(float64(s.sum) / float64(s.n)))
+	m := s.max
+	return &a, &m
+}

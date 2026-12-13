@@ -1,0 +1,103 @@
+{{define "layout"}}<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0d10">
+  <title>Niemandsland · trainer control</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/vendor/bulma.min.css">
+  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script src="/static/vendor/htmx.min.js" defer></script>
+  <script src="/static/vendor/leaflet/leaflet.js" defer></script>
+  <script src="/static/js/ftms.js" defer></script>
+  <script src="/static/js/sim.js" defer></script>
+  <script src="/static/js/ble.js" defer></script>
+  <script src="/static/js/ride.js" defer></script>
+  <script src="/static/js/chart.js" defer></script>
+  <script src="/static/js/map.js" defer></script>
+  <script src="/static/js/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <span id="boot" data-boot="{{.Boot}}" hidden></span>
+
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-bluetooth" viewBox="0 0 24 24"><path d="m7 7 10 10-5 5V2l5 5L7 17"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/><path d="M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27"/></symbol>
+    <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
+    <symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+    <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></symbol>
+    <symbol id="i-timer" viewBox="0 0 24 24"><line x1="10" x2="14" y1="2" y2="2"/><line x1="12" x2="15" y1="14" y2="11"/><circle cx="12" cy="14" r="8"/></symbol>
+    <symbol id="i-mountain" viewBox="0 0 24 24"><path d="m8 3 4 8 5-5 5 15H2L8 3z"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="/" aria-label="Niemandsland">
+        <svg class="icon brand-mark" aria-hidden="true"><use href="#i-mountain"/></svg>
+        <span class="brand-name">Niemandsland</span>
+      </a>
+
+      <div class="devices" role="group" aria-label="Bluetooth devices">
+        <div class="device" id="dev-trainer" data-kind="trainer" data-label="trainer" data-state="off">
+          <svg class="icon" aria-hidden="true"><use href="#i-bluetooth"/></svg>
+          <span class="device-name">Trainer</span>
+          <span class="device-state">not connected</span>
+          <button type="button" class="button is-small" data-action="connect">Connect</button>
+          <button type="button" class="device-alt" data-action="scan-trainer" title="For trainers that do not advertise the fitness machine service">Scan all</button>
+        </div>
+        <div class="device" id="dev-hr" data-kind="hr" data-label="heart rate sensor" data-state="off">
+          <svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>
+          <span class="device-name">Heart rate</span>
+          <span class="device-state">not connected</span>
+          <button type="button" class="button is-small" data-action="connect">Connect</button>
+        </div>
+        <div class="device" id="dev-csc" data-kind="csc" data-label="cadence sensor" data-state="off">
+          <svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg>
+          <span class="device-name">Cadence</span>
+          <span class="device-state">not connected</span>
+          <button type="button" class="button is-small" data-action="connect">Connect</button>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="button is-small" data-action="open-settings" aria-haspopup="dialog" aria-controls="settings-modal">
+          <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    {{template "content" .}}
+  </main>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <div id="settings-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+    <div class="modal-background" data-action="close-settings"></div>
+    <div class="modal-card" role="document">
+      <header class="modal-card-head">
+        <h2 class="modal-card-title" id="settings-title">Settings</h2>
+        <button type="button" class="button is-small" data-action="close-settings" aria-label="Close settings">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
+      </header>
+      <section class="modal-card-body" id="settings-body">
+        {{template "settings_form" .SettingsForm}}
+      </section>
+    </div>
+  </div>
+</body>
+</html>
+{{end}}

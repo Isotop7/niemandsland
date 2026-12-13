@@ -1,0 +1,614 @@
+// End-to-end check of the app with a simulated FTMS trainer and heart rate strap.
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const https = require('https');
+const { spawn } = require('child_process');
+const { chromium } = require('playwright');
+
+const BASE = process.env.NL_BASE || 'https://127.0.0.1:8443';
+const SHOTS = process.env.NL_SHOTS || 'e2e/screenshots';
+fs.mkdirSync(SHOTS, { recursive: true });
+
+// With NL_START set to the binary, the test starts and stops the app itself.
+function startServer() {
+  const bin = process.env.NL_START;
+  if (!bin) return Promise.resolve(null);
+  const data = process.env.NL_DATA || '.e2e-data';
+  fs.rmSync(data, { recursive: true, force: true });
+  const child = spawn(bin, ['-addr', new URL(BASE).host, '-data', data], { stdio: ['ignore', 'inherit', 'inherit'] });
+  // The child must not outlive this process, whatever happens below.
+  process.on('exit', function () { child.kill(); });
+  const deadline = Date.now() + 20000;
+  return new Promise(function (resolve, reject) {
+    const retry = function () {
+      if (child.exitCode !== null) reject(new Error('the app exited with code ' + child.exitCode));
+      else if (Date.now() > deadline) reject(new Error('the app did not become ready'));
+      else setTimeout(attempt, 200);
+    };
+    const attempt = function () {
+      https.get(BASE + '/healthz', { rejectUnauthorized: false }, function (res) {
+        res.resume();
+        if (res.statusCode === 200) resolve(child);
+        else retry();
+      }).on('error', retry);
+    };
+    attempt();
+  });
+}
+
+function scaleLabel(scale) {
+  if (scale === 'route') return 'Route';
+  return scale < 1000 ? scale + ' m' : scale / 1000 + ' km';
+}
+
+const failures = [];
+function check(cond, what) {
+  if (!cond) { failures.push(what); console.log('  FAIL: ' + what); }
+  else console.log('  ok: ' + what);
+}
+
+// Injected before any page script: a fake Web Bluetooth stack.
+function mockBluetooth() {
+  const SVC = { FTMS: 0x1826, HRS: 0x180d, DIS: 0x180a };
+  const CH = {
+    FEATURE: 0x2acc, BIKE: 0x2ad2, TRAINING: 0x2ad3, INCL: 0x2ad5, POWER_RANGE: 0x2ad8,
+    CP: 0x2ad9, STATUS: 0x2ada, HRM: 0x2a37, MANUF: 0x2a29, MODEL: 0x2a24, FW: 0x2a26,
+  };
+  const state = { writes: [], devices: [], errors: [] };
+  window.__mock = state;
+
+  function dv(bytes) { return new DataView(Uint8Array.from(bytes).buffer); }
+  function text(s) { return new DataView(new TextEncoder().encode(s).buffer); }
+  function u16(v) { return [v & 0xff, (v >> 8) & 0xff]; }
+
+  function makeChar(uuid, opts) {
+    const listeners = [];
+    return {
+      uuid: uuid,
+      value: null,
+      readValue: async function () { return opts.read ? opts.read() : dv([]); },
+      startNotifications: async function () { if (opts.notify) opts.notify(this); },
+      stopNotifications: async function () {},
+      addEventListener: function (type, fn) { if (type === 'characteristicvaluechanged') listeners.push(fn); },
+      removeEventListener: function () {},
+      writeValueWithResponse: async function (bytes) { if (opts.write) opts.write(bytes, this); },
+      writeValue: async function (bytes) { if (opts.write) opts.write(bytes, this); },
+      _emit: function (view) { this.value = view; listeners.forEach(function (fn) { fn({ target: this }); }.bind(this)); },
+    };
+  }
+
+  function trainerDevice() {
+    const t = { grade: 0, crr: 0.004, cw: 0.374, running: false, distance: 0, elapsed: 0, energy: 0, power: 230, timer: null, maxGrade: 10 };
+    const chars = {};
+    chars[CH.FEATURE] = makeChar(CH.FEATURE, { read: function () {
+      const machine = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 7) | (1 << 9) | (1 << 14);
+      const target = (1 << 2) | (1 << 3) | (1 << 13);
+      return dv([].concat(u16(machine), u16(machine >> 16), u16(target), u16(target >> 16)));
+    } });
+    chars[CH.INCL] = makeChar(CH.INCL, { read: function () { return dv([].concat(u16(0xff9c), u16(100), u16(1))); } });
+    chars[CH.POWER_RANGE] = makeChar(CH.POWER_RANGE, { read: function () { return dv([].concat(u16(0), u16(2000), u16(1))); } });
+    chars[CH.BIKE] = makeChar(CH.BIKE, { notify: function (ch) {
+      if (t.timer) return;
+      t.timer = setInterval(function () {
+        if (t.running) {
+          const speed = window.SIM.virtualSpeed(t.power, t.grade, 85, t.crr, t.cw);
+          t.distance += speed * 0.25;
+          t.elapsed += 0.25;
+          t.energy += t.power * 0.25 / 1000;
+          t.speed = speed;
+        } else {
+          t.speed = 0;
+        }
+        const kmh = Math.round((t.speed || 0) * 3.6 * 100);
+        const dist = Math.round(t.distance);
+        const energy = Math.round(t.energy);
+        const packet = [0x74, 0x09]
+          .concat(u16(kmh), u16(172), [dist & 0xff, (dist >> 8) & 0xff, (dist >> 16) & 0xff], [20],
+            u16(t.running ? t.power : 0), u16(energy), u16(700), [12], u16(Math.round(t.elapsed)));
+        ch._emit(dv(packet));
+      }, 250);
+    } });
+    chars[CH.STATUS] = makeChar(CH.STATUS, {});
+    chars[CH.TRAINING] = makeChar(CH.TRAINING, {});
+    chars[CH.CP] = makeChar(CH.CP, { write: function (bytes, ch) {
+      const b = Array.from(bytes);
+      const op = b[0];
+      state.writes.push({ op: op, bytes: b, at: Date.now() });
+      let result = 0x01;
+      if (op === 0x11) {
+        const grade = ((b[3] | (b[4] << 8)) << 16 >> 16) / 100;
+        if (Math.abs(grade) > t.maxGrade) result = 0x03;
+        else { t.grade = grade; t.crr = b[5] / 10000; t.cw = b[6] / 100; }
+      } else if (op === 0x07) { t.running = true; chars[CH.STATUS]._emit(dv([0x04])); }
+      else if (op === 0x08) { t.running = false; chars[CH.STATUS]._emit(dv([0x02, b[1]])); }
+      else if (op === 0x01) { t.running = false; t.grade = 0; }
+      setTimeout(function () { ch._emit(dv([0x80, op, result])); }, 5);
+    } });
+    const dis = {};
+    dis[CH.MANUF] = makeChar(CH.MANUF, { read: function () { return text('Van Rysel'); } });
+    dis[CH.MODEL] = makeChar(CH.MODEL, { read: function () { return text('D100'); } });
+    dis[CH.FW] = makeChar(CH.FW, { read: function () { return text('1.2.3'); } });
+    return makeDevice('VAN RYSEL D100', function (uuid) {
+      if (uuid === SVC.FTMS) return chars;
+      if (uuid === SVC.DIS) return dis;
+      throw new Error('service ' + uuid.toString(16) + ' not found');
+    }, t);
+  }
+
+  function hrDevice() {
+    let timer = null;
+    const chars = {};
+    chars[CH.HRM] = makeChar(CH.HRM, { notify: function (ch) {
+      if (timer) return;
+      let n = 0;
+      timer = setInterval(function () { n++; ch._emit(dv([0x00, Math.round(141 + 8 * Math.sin(n / 9))])); }, 1000);
+    } });
+    return makeDevice('HRM-Dual', function (uuid) {
+      if (uuid === SVC.HRS) return chars;
+      throw new Error('service not found');
+    }, null);
+  }
+
+  function makeDevice(name, services, model) {
+    const handlers = {};
+    const server = {
+      connected: false,
+      connect: async function () { this.connected = true; return this; },
+      disconnect: function () { this.connected = false; (handlers.gattserverdisconnected || []).forEach(function (fn) { fn(); }); },
+      getPrimaryService: async function (uuid) {
+        const chars = services(uuid);
+        return { getCharacteristic: async function (cuuid) {
+          if (!chars[cuuid]) throw new Error('characteristic ' + cuuid.toString(16) + ' not found');
+          return chars[cuuid];
+        } };
+      },
+    };
+    const device = {
+      id: 'mock-' + name,
+      name: name,
+      gatt: server,
+      model: model,
+      addEventListener: function (type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
+      removeEventListener: function () {},
+    };
+    state.devices.push(device);
+    return device;
+  }
+
+  Object.defineProperty(navigator, 'bluetooth', {
+    configurable: true,
+    value: {
+      requestDevice: async function (options) {
+        const service = options.filters && options.filters[0] && options.filters[0].services[0];
+        if (service === SVC.FTMS) return trainerDevice();
+        if (service === SVC.HRS) return hrDevice();
+        throw new DOMException('No device found', 'NotFoundError');
+      },
+    },
+  });
+}
+
+async function layoutAudit(page, label) {
+  const result = await page.evaluate(function () {
+    const out = { small: [], unnamed: [], overflow: document.documentElement.scrollWidth > window.innerWidth + 1, tiny: [] };
+    const els = Array.from(document.querySelectorAll('button, a[href], input:not([type=hidden]), select'))
+      // Map attribution links are credits, not controls, and stay small.
+      .filter(function (el) { return !el.closest('.leaflet-control-attribution'); });
+    for (const el of els) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0 || el.closest('[hidden]')) continue;
+      const labelled = el.labels && el.labels.length ? el.labels[0].textContent : '';
+      const name = (el.getAttribute('aria-label') || labelled || el.textContent || el.getAttribute('title') || '').trim();
+      const id = el.id || el.className || el.tagName;
+      if (!name) out.unnamed.push(id);
+      if (r.height < 43.5 || r.width < 43.5) out.small.push(id + ' ' + Math.round(r.width) + 'x' + Math.round(r.height));
+    }
+    for (const el of document.querySelectorAll('body *')) {
+      const cs = getComputedStyle(el);
+      const size = parseFloat(cs.fontSize);
+      if (size > 0 && size < 12 && el.textContent.trim() && el.children.length === 0 && el.offsetParent !== null) {
+        out.tiny.push((el.className || el.tagName) + ' ' + size + 'px "' + el.textContent.trim().slice(0, 20) + '"');
+      }
+    }
+    // An icon that sits on top of the text next to it.
+    out.overlap = [];
+    for (const btn of document.querySelectorAll('.button')) {
+      const icon = btn.querySelector(':scope > .icon');
+      if (!icon || btn.closest('[hidden]')) continue;
+      const ir = icon.getBoundingClientRect();
+      if (ir.width === 0) continue;
+      const range = document.createRange();
+      range.selectNodeContents(btn);
+      for (const tr of range.getClientRects()) {
+        const isIcon = Math.abs(tr.left - ir.left) < 0.5 && Math.abs(tr.right - ir.right) < 0.5 && Math.abs(tr.top - ir.top) < 0.5;
+        if (isIcon) continue;
+        const x = Math.min(tr.right, ir.right) - Math.max(tr.left, ir.left);
+        const y = Math.min(tr.bottom, ir.bottom) - Math.max(tr.top, ir.top);
+        if (x > 0.5 && y > 0.5) out.overlap.push('"' + btn.textContent.trim() + '" ' + x.toFixed(1) + 'px');
+      }
+    }
+    return out;
+  });
+  check(!result.overflow, label + ': no horizontal overflow');
+  check(result.unnamed.length === 0, label + ': every control has a name ' + JSON.stringify(result.unnamed));
+  check(result.small.length === 0, label + ': touch targets >= 44px ' + JSON.stringify(result.small));
+  check(result.tiny.length === 0, label + ': no text below 12px ' + JSON.stringify(result.tiny.slice(0, 5)));
+  check(result.overlap.length === 0, label + ': icons do not cover their labels ' + JSON.stringify(result.overlap));
+}
+
+async function run() {
+  await startServer();
+  const browser = await chromium.launch();
+  // Tiles of the stand-in provider used by the settings test.
+  const tileRequests = [];
+  const blankPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
+  // The app serves a self-signed certificate, which the browser would
+  // otherwise refuse.
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, ignoreHTTPSErrors: true });
+  await context.addInitScript(mockBluetooth);
+  const page = await context.newPage();
+  const consoleErrors = [];
+  page.on('console', function (m) { if (m.type() === 'error' || m.type() === 'warning') consoleErrors.push(m.type() + ': ' + m.text()); });
+  page.on('pageerror', function (e) { consoleErrors.push('pageerror: ' + e.message); });
+  page.on('dialog', function (d) { d.accept(); });
+  await page.route('https://tiles.example/**', function (route) {
+    tileRequests.push(route.request().url());
+    route.fulfill({ status: 200, contentType: 'image/png', body: blankPng });
+  });
+
+  console.log('== desktop: first load');
+  await page.goto(BASE, { waitUntil: 'networkidle' });
+  check(await page.locator('#ble-warning').isHidden(), 'Web Bluetooth warning is hidden when supported');
+  check(await page.locator('#dev-trainer .device-state').textContent() === 'not connected', 'trainer starts disconnected');
+  check(await page.locator('#btn-start').isDisabled(), 'Start is disabled without a trainer');
+  check(await page.evaluate(function () { return document.fonts.check('700 16px "Fira Sans"'); }), 'Fira Sans is loaded');
+  await page.screenshot({ path: path.join(SHOTS, '01-desktop-empty.png'), fullPage: true });
+  await layoutAudit(page, 'desktop empty');
+
+  console.log('== devices');
+  await page.click('#dev-trainer button[data-action="connect"]');
+  await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; }, null, { timeout: 10000 });
+  check(await page.locator('#dev-trainer .device-state').textContent() === 'VAN RYSEL D100', 'trainer shows its name');
+  await page.waitForFunction(function () { return document.querySelector('#status-line').textContent.indexOf('control held') >= 0; }, null, { timeout: 10000 });
+  check(true, 'control point granted');
+  await page.click('#dev-hr button[data-action="connect"]');
+  await page.waitForFunction(function () { return document.querySelector('#dev-hr').dataset.state === 'on'; }, null, { timeout: 10000 });
+  check(await page.locator('#dev-hr .device-state').textContent() === 'HRM-Dual', 'heart rate strap shows its name');
+  await page.waitForFunction(function () { return document.querySelector('[data-metric="heartRate"]').textContent !== '–'; }, null, { timeout: 10000 });
+  check(true, 'heart rate value arrives');
+  await page.waitForFunction(function () { return document.querySelector('[data-metric="power"]').textContent !== '–'; }, null, { timeout: 10000 });
+  check(await page.locator('[data-metric="power"]').textContent() === '0', 'power reads 0 while the trainer is stopped');
+  check(await page.locator('#raw-packet').textContent().then(function (t) { return t.indexOf('flags 0x0974') >= 0; }), 'raw view shows the packet flags');
+  check(await page.locator('#btn-start').isEnabled(), 'Start is enabled with a trainer');
+
+  console.log('== route planning');
+  await page.click('#from-label');
+  await page.keyboard.type('Heidelberg Hauptbahnhof');
+  await page.waitForSelector('#from-suggest [data-pick]', { timeout: 20000 });
+  check(await page.evaluate(function () { return document.activeElement && document.activeElement.id === 'from-label'; }), 'the address field keeps focus while suggestions load');
+  const first = page.locator('#from-suggest [data-pick]').first();
+  check((await first.textContent()).indexOf('Heidelberg') >= 0, 'geocoder suggests Heidelberg');
+  await first.click();
+  check(await page.inputValue('#from-lat') !== '', 'picking a suggestion stores coordinates');
+  await page.fill('#to-label', 'Königstuhl Heidelberg');
+  await page.waitForSelector('#to-suggest [data-pick]', { timeout: 20000 });
+  await page.locator('#to-suggest [data-pick]').first().click();
+  await page.selectOption('#profile', 'trekking');
+  await page.click('#route-form button[type=submit]');
+  await page.waitForSelector('#route-result .route-card', { timeout: 60000 });
+  const routeName = await page.locator('.route-name').textContent();
+  check(/Heidelberg.*→.*Königstuhl/.test(routeName), 'route card shows the name: ' + routeName);
+  const chartInfo = await page.evaluate(function () {
+    const svg = document.querySelector('#route-result svg');
+    return {
+      paths: svg.querySelectorAll('path').length,
+      bars: svg.querySelectorAll('.chart-strip path').length,
+      grid: svg.querySelectorAll('.chart-grid line').length,
+      ticks: svg.querySelectorAll('.chart-ticks text').length,
+      desc: svg.querySelector('desc').textContent,
+    };
+  });
+  check(chartInfo.paths > 100 && chartInfo.bars > 50 && chartInfo.grid >= 3 && chartInfo.ticks >= 3, 'chart has line, area and grade strip ' + JSON.stringify(chartInfo));
+  check(await page.locator('#routes-list .route-item').count() === 1, 'route is saved in the list');
+  check(await page.locator('#route-hint, #control-hint').first().textContent().then(function (t) { return t.indexOf('No route loaded') < 0; }), 'hint no longer says no route');
+
+  console.log('== time estimate');
+  await page.waitForFunction(function () { return /\d+:\d\d/.test(document.querySelector('[data-route-estimate]').textContent); }, null, { timeout: 5000 }).catch(function () {});
+  const estimate = await page.locator('[data-route-estimate]').textContent();
+  check(/^\d+:\d\d(:\d\d)?$/.test(estimate), 'the route card shows a time estimate: ' + estimate);
+  check(await page.locator('[data-route-power]').textContent() === '150', 'the estimate names the assumed power');
+
+  console.log('== map');
+  await page.waitForSelector('#map-panel:not([hidden]) .leaflet-container', { timeout: 10000 });
+  check(await page.locator('#map-panel').isVisible(), 'the map appears with the route');
+  check(await page.locator('#route-map .map-line').count() === 2 && await page.locator('#route-map .map-pos').count() === 1 && await page.locator('#route-map .map-pin').count() === 2, 'route line, start, finish and position are drawn');
+  const mapState = function () { return page.evaluate(function () { return window.RouteMap.current(); }); };
+  const shownScale = async function () {
+    // The zoom is animated; the level only counts once it has settled.
+    await page.waitForTimeout(450);
+    const c = await mapState();
+    const measured = await page.evaluate(function (a) {
+      const el = document.getElementById('route-map');
+      return window.RouteMap.scaleForZoom(a.zoom, a.lat, Math.min(el.clientWidth, el.clientHeight));
+    }, { zoom: c.zoom, lat: c.lat });
+    return { scale: c.scale, label: await page.locator('#map-scale').textContent(), measured: measured };
+  };
+  check((await mapState()).scale === 'route' && await page.locator('#map-scale').textContent() === 'Route', 'the map starts with the whole route');
+  check(await page.locator('[data-action="map-zoom-out"]').isDisabled(), 'zooming out is off at the whole route');
+  const fitted = (await shownScale()).measured;
+  const steps = [100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000];
+  const below = steps.filter(function (s) { return s < fitted; }).pop() || steps[0];
+  await page.click('[data-action="map-zoom-in"]');
+  const firstStep = await shownScale();
+  check(firstStep.scale !== 'route' && firstStep.label === scaleLabel(firstStep.scale), 'zooming in leaves the whole-route view: ' + firstStep.label);
+  check(firstStep.scale === below, 'the first step is the next one below the route view (' + Math.round(fitted) + ' m): ' + firstStep.label);
+  // Step to 500 m: the shorter side of the map must span that distance.
+  for (let i = 0; i < 9 && (await mapState()).scale !== 500; i++) await page.click('[data-action="map-zoom-in"]');
+  const at500 = await shownScale();
+  check(at500.scale === 500 && at500.label === '500 m', 'the step is shown: ' + at500.label);
+  check(Math.abs(at500.measured - 500) < 1, 'the map really spans 500 m: ' + at500.measured.toFixed(1) + ' m');
+  for (let i = 0; i < 9 && !(await page.locator('[data-action="map-zoom-in"]').isDisabled()); i++) await page.click('[data-action="map-zoom-in"]');
+  const at100 = await shownScale();
+  check(at100.scale === 100 && at100.label === '100 m', 'the closest step is 100 m');
+  check(Math.abs(at100.measured - 100) < 0.5, 'the map really spans 100 m: ' + at100.measured.toFixed(1) + ' m');
+  await page.click('[data-action="map-zoom-out"]');
+  await page.click('[data-action="map-zoom-out"]');
+  check((await mapState()).scale === 500, 'zooming out goes back to 500 m');
+  await page.waitForTimeout(450);
+  // Looking around stops the follow; Recentre brings it back.
+  await page.locator('#route-map').scrollIntoViewIfNeeded();
+  const mapBox = await page.locator('#route-map').boundingBox();
+  await page.mouse.move(mapBox.x + mapBox.width / 2, mapBox.y + mapBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(mapBox.x + mapBox.width / 2 + 90, mapBox.y + mapBox.height / 2 + 50, { steps: 6 });
+  await page.mouse.up();
+  check((await mapState()).follow === false && await page.locator('#map-recenter').isVisible(), 'dragging the map stops the follow and offers Recentre');
+  await page.click('#map-recenter');
+  check((await mapState()).follow === true && await page.locator('#map-recenter').isHidden(), 'Recentre follows again');
+  for (let i = 0; i < 10 && (await mapState()).scale !== 'route'; i++) await page.click('[data-action="map-zoom-out"]');
+  const whole = await shownScale();
+  check(whole.scale === 'route' && whole.label === 'Route', 'zooming out step by step reaches the whole route');
+  check(Math.abs(whole.measured - fitted) < 1, 'the whole-route view is back at the same scale: ' + whole.measured.toFixed(1) + ' m');
+  // The Route button does that from any step, and is always there.
+  check(await page.locator('[data-action="map-route"]').isVisible() && await page.locator('[data-action="map-route"]').getAttribute('aria-pressed') === 'true', 'the Route button shows as active in the whole-route view');
+  for (const want of [50000, 5000, 1000, 200, 100]) {
+    for (let i = 0; i < 12 && (await mapState()).scale !== want; i++) {
+      await page.click((await mapState()).scale === 'route' ? '[data-action="map-zoom-in"]' : ((await mapState()).scale > want ? '[data-action="map-zoom-in"]' : '[data-action="map-zoom-out"]'));
+    }
+    check((await mapState()).scale === want && await page.locator('[data-action="map-route"]').getAttribute('aria-pressed') === 'false', 'the Route button is offered at ' + scaleLabel(want));
+    await page.click('[data-action="map-route"]');
+    const back = await shownScale();
+    check(back.scale === 'route' && Math.abs(back.measured - fitted) < 1, 'the Route button shows the whole route from ' + scaleLabel(want) + ': ' + back.measured.toFixed(1) + ' m');
+  }
+  for (let i = 0; i < 9 && (await mapState()).scale !== 500; i++) await page.click('[data-action="map-zoom-in"]');
+  check((await mapState()).scale === 500, 'back at 500 m for the ride');
+  // Quick successive steps must end at the last one.
+  await page.click('[data-action="map-zoom-out"]');
+  await page.click('[data-action="map-zoom-out"]');
+  await page.click('[data-action="map-zoom-in"]');
+  await page.click('[data-action="map-zoom-in"]');
+  const rapid = await shownScale();
+  check(rapid.scale === 500 && Math.abs(rapid.measured - 500) < 1, 'quick successive steps end at 500 m: ' + rapid.measured.toFixed(1) + ' m');
+  await page.evaluate(function () { window.scrollTo(0, 0); });
+
+  // Tooltip by pointer and keyboard.
+  const box = await page.locator('#route-result svg').boundingBox();
+  await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5);
+  check(await page.locator('.chart-tip').isVisible(), 'pointer shows the chart tooltip');
+  const tip = await page.locator('.chart-tip').textContent();
+  check(/km · \d+ m · [-+]\d+\.\d %/.test(tip), 'tooltip format: ' + tip);
+  await page.locator('#route-result svg').focus();
+  await page.keyboard.press('ArrowRight');
+  check((await page.locator('.chart-tip').textContent()) !== tip, 'arrow keys move the tooltip');
+
+  console.log('== ride');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  check(await page.locator('#btn-pause').isEnabled() && await page.locator('#btn-start').isDisabled(), 'running: Pause enabled, Start disabled');
+  await page.waitForFunction(function () { return Number(document.querySelector('[data-metric="distance"]').textContent) > 0.05; }, null, { timeout: 15000 });
+  const metrics = await page.evaluate(function () {
+    const g = function (n) { return document.querySelector('[data-metric="' + n + '"]').textContent; };
+    return { power: g('power'), hr: g('heartRate'), cadence: g('cadence'), speed: g('speed'), distance: g('distance'), time: g('time'), grade: g('grade'), ele: g('ele'), remaining: g('remaining'), climb: g('climbLeft'), progress: g('progress') };
+  });
+  console.log('  metrics', JSON.stringify(metrics));
+  check(Number(metrics.power) > 150, 'power is live');
+  check(Number(metrics.hr) > 120, 'heart rate is live');
+  check(Number(metrics.cadence) > 60, 'cadence is live');
+  check(Number(metrics.speed) > 10, 'speed is live');
+  check(metrics.grade !== '–' && metrics.ele !== '–' && Number(metrics.remaining) > 0 && Number(metrics.climb) > 0, 'route readouts are filled');
+  await page.waitForFunction(function () { return document.querySelector('#chart-cursor').getAttribute('visibility') === 'visible'; });
+  const cursorBefore = await page.locator('#chart-cursor').getAttribute('transform');
+  const simWrites = await page.evaluate(function () { return window.__mock.writes.filter(function (w) { return w.op === 0x11; }).map(function (w) { return ((w.bytes[3] | (w.bytes[4] << 8)) << 16 >> 16) / 100; }); });
+  check(simWrites.length >= 2, 'simulation parameters are sent: ' + simWrites.length);
+  check(simWrites.every(function (g) { return Math.abs(g) <= 10; }), 'grades stay inside the trainer range: ' + JSON.stringify(simWrites));
+  check(await page.evaluate(function () { return window.__mock.writes.some(function (w) { return w.op === 0x07; }); }), 'start or resume was sent');
+  await page.waitForTimeout(6000);
+  const cursorAfter = await page.locator('#chart-cursor').getAttribute('transform');
+  check(cursorAfter !== cursorBefore, 'chart cursor advances');
+  const mapRide = await page.evaluate(function () {
+    const box = document.getElementById('route-map').getBoundingClientRect();
+    const pos = document.querySelector('#route-map .map-pos').getBoundingClientRect();
+    return {
+      dx: pos.left + pos.width / 2 - (box.left + box.width / 2),
+      dy: pos.top + pos.height / 2 - (box.top + box.height / 2),
+      done: document.querySelector('#route-map .map-line.is-done').getAttribute('d'),
+    };
+  });
+  check(mapRide.done && mapRide.done.length > 20, 'the ridden part of the route is drawn');
+  check(Math.abs(mapRide.dx) < 20 && Math.abs(mapRide.dy) < 20, 'the map keeps the rider near the centre: ' + mapRide.dx.toFixed(0) + ', ' + mapRide.dy.toFixed(0) + ' px');
+  check((await mapState()).scale === 500, 'the zoom step stays at 500 m while the map follows');
+  check(await page.locator('#raw-log').textContent().then(function (t) { return t.indexOf('simulation: grade') >= 0; }), 'control log lists simulation writes');
+  await page.screenshot({ path: path.join(SHOTS, '02-desktop-riding.png'), fullPage: true });
+  await layoutAudit(page, 'desktop riding');
+
+  await page.click('#btn-pause');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
+  check(await page.locator('#btn-start').textContent() === 'Resume', 'paused: Start becomes Resume');
+  const gradeAtPause = await page.evaluate(function () { return window.__mock.devices[0].model.grade; });
+  await page.waitForTimeout(1500);
+  check(await page.evaluate(function () { return window.__mock.devices[0].model.running === false; }), 'trainer paused');
+  console.log('  grade at pause', gradeAtPause);
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(2500);
+  await page.click('#btn-finish');
+  await page.waitForSelector('#ride-result .ride-saved', { timeout: 15000 });
+  check(true, 'ride is saved and the card appears');
+  await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 1; }, null, { timeout: 10000 }).then(function () { check(true, 'ride appears in the list'); }, function () { check(false, 'ride appears in the list (count ' + document.querySelectorAll('#rides-list .ride-item').length + ')'); });
+  const fitHref = await page.locator('#ride-result a[download]').getAttribute('href');
+  const fit = await page.request.get(BASE + fitHref);
+  const fitBody = await fit.body();
+  check(fit.status() === 200 && fitBody.slice(8, 12).toString() === '.FIT', 'FIT file downloads');
+  const fitChecks = await page.evaluate(function () { return window.__mock.writes.map(function (w) { return w.op; }); });
+  check(fitChecks.indexOf(0x08) >= 0 && fitChecks.indexOf(0x01) >= 0, 'stop and reset were sent on finish');
+  await page.screenshot({ path: path.join(SHOTS, '03-desktop-saved.png'), fullPage: true });
+
+  console.log('== modes');
+  await page.click('#tab-erg');
+  check(await page.locator('#pane-erg').isVisible() && await page.locator('#pane-route').isHidden(), 'ERG pane shows');
+  await page.click('[data-action="erg-plus"]');
+  check(await page.locator('[data-metric="ergTarget"]').textContent() === '160', 'ERG target steps by 10 W');
+  await page.click('#tab-free');
+  check(await page.locator('#pane-free').isVisible(), 'Free pane shows');
+
+  console.log('== settings');
+  const bootBefore = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });
+  await page.click('[data-action="open-settings"]');
+  await page.waitForSelector('#settings-modal.is-active #settings-form');
+  check(await page.locator('#settings-form').isVisible(), 'settings dialog opens');
+  await page.fill('#set-rider', '5');
+  await page.click('#settings-form button[type=submit]');
+  await page.waitForTimeout(300);
+  check(await page.locator('#set-rider:invalid').count() === 1, 'the browser blocks an out-of-range weight');
+  check(await page.locator('#settings-body .notice.is-success').count() === 0, 'nothing was saved');
+  // Bypass the browser check to exercise the server-side message.
+  await page.evaluate(function () { document.querySelector('#set-rider').removeAttribute('min'); });
+  await page.click('#settings-form button[type=submit]');
+  await page.waitForSelector('#set-rider-error');
+  check(await page.locator('#set-rider').getAttribute('aria-invalid') === 'true', 'invalid weight is flagged by the server');
+  check(await page.evaluate(function () { return document.activeElement && document.activeElement.id === 'set-rider'; }), 'focus moves to the invalid field');
+  await page.fill('#set-rider', '82');
+  await page.fill('#set-bike', '9');
+  await page.click('#settings-form button[type=submit]');
+  await page.waitForSelector('#settings-body .notice.is-success');
+  check(await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot).riderKg === 82; }), 'saved settings reach the page');
+
+  // The how-to popover for the map key.
+  await page.click('[popovertarget="map-help"]');
+  check(await page.locator('#map-help').isVisible() && (await page.locator('#map-help').textContent()).indexOf('{key}') >= 0, 'the map help popover opens and shows a tile URL');
+  await page.keyboard.press('Escape');
+  check(await page.locator('#map-help').isHidden() && await page.locator('#settings-modal').isVisible(), 'Escape closes the popover and leaves the dialog open');
+
+  // Map tiles from a provider that needs a key. The requests are answered
+  // here, so the test does not depend on that provider.
+  const tileURL = 'https://tiles.example/{z}/{x}/{y}.png?key={key}';
+  await page.fill('#set-tiles', tileURL);
+  await page.fill('#set-map-credit', '© Example');
+  await page.click('#settings-form button[type=submit]');
+  await page.waitForSelector('#settings-body .notice.is-success');
+  let bootNow = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });
+  check(bootNow.mapTileUrl === tileURL && bootNow.mapApiKey === '' && bootNow.mapAttribution === '© Example', 'map settings reach the page');
+  check(await page.locator('#map-hint').isVisible() && (await page.locator('#map-hint').textContent()).indexOf('API key') >= 0, 'without a key the map asks for one');
+  check(tileRequests.length === 0 && await page.locator('#route-map .leaflet-tile-pane img').count() === 0, 'without a key no tiles are requested');
+  await page.fill('#set-map-key', 'secret key/1');
+  await page.click('#settings-form button[type=submit]');
+  await page.waitForSelector('#settings-body .notice.is-success');
+  bootNow = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });
+  check(bootNow.mapApiKey === 'secret key/1', 'the API key is saved');
+  await page.waitForSelector('#route-map .leaflet-tile-loaded', { timeout: 10000 }).catch(function () {});
+  check(tileRequests.length > 0 && tileRequests.every(function (u) { return u.indexOf('key=secret%20key%2F1') >= 0; }), 'tiles are requested with the key: ' + tileRequests.length);
+  check(await page.locator('#map-hint').isHidden(), 'with a key the map stops asking for one');
+  check((await page.locator('#route-map .leaflet-control-attribution').textContent()).indexOf('© Example') >= 0, 'the map shows the saved attribution');
+  // Back to the default map.
+  await page.fill('#set-tiles', bootBefore.mapTileUrl);
+  await page.fill('#set-map-credit', bootBefore.mapAttribution);
+  await page.fill('#set-map-key', '');
+  await page.click('#settings-form button[type=submit]');
+  await page.waitForSelector('#settings-body .notice.is-success');
+  await page.waitForSelector('#route-map .leaflet-tile-loaded', { timeout: 10000 }).catch(function () {});
+  bootNow = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });
+  check(bootNow.mapTileUrl === bootBefore.mapTileUrl && bootNow.mapApiKey === '' && bootNow.mapAttribution === bootBefore.mapAttribution, 'the default map is restored');
+  check((await page.locator('#route-map .leaflet-control-attribution').textContent()).indexOf('CARTO') >= 0, 'the default attribution is shown again');
+
+  await page.keyboard.press('Escape');
+  check(await page.locator('#settings-modal').isHidden(), 'Escape closes the dialog');
+
+  // The form was replaced by htmx, so its Close button must still work.
+  await page.click('[data-action="open-settings"]');
+  await page.waitForSelector('#settings-modal.is-active #settings-form');
+  await page.click('#settings-form [data-action="close-settings"]');
+  check(await page.locator('#settings-modal').isHidden(), 'the Close button in the form closes the dialog');
+  await page.click('[data-action="open-settings"]');
+  await page.waitForSelector('#settings-modal.is-active #settings-form');
+  await page.click('#settings-modal .modal-card-head [data-action="close-settings"]');
+  check(await page.locator('#settings-modal').isHidden(), 'the header close button closes the dialog');
+  check(await page.evaluate(function () { return document.activeElement && document.activeElement.dataset.action === 'open-settings'; }), 'focus returns to the Settings button');
+
+  console.log('== grade tracking');
+  // Let the simulated rider fly along the route so the grade changes.
+  await page.evaluate(function () {
+    window.__realSpeed = window.SIM.virtualSpeed;
+    window.__mock.writes.length = 0;
+    window.SIM.virtualSpeed = function () { return 90; };
+  });
+  await page.click('#tab-route');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return Number(document.querySelector('[data-metric="distance"]').textContent) > 2.5; }, null, { timeout: 60000 });
+  const tracking = await page.evaluate(function () {
+    const card = document.querySelector('#route-result .route-card');
+    const route = JSON.parse(card.dataset.route);
+    const dist = Number(document.querySelector('[data-metric="distance"]').textContent) * 1000;
+    const wanted = window.SIM.at(route, dist).grade;
+    const grades = window.__mock.writes.filter(function (w) { return w.op === 0x11; }).map(function (w) { return ((w.bytes[3] | (w.bytes[4] << 8)) << 16 >> 16) / 100; });
+    const max = JSON.parse(document.querySelector('#boot').dataset.boot).maxGrade;
+    return { dist: dist, wanted: wanted, limit: max, sent: grades[grades.length - 1], n: grades.length, shown: document.querySelector('[data-metric="grade"]').textContent };
+  });
+  console.log('  tracking', JSON.stringify(tracking));
+  const expected = Math.max(-tracking.limit, Math.min(tracking.limit, tracking.wanted));
+  check(tracking.n >= 10 && Math.abs(tracking.sent - expected) < 1.0, 'the sent grade follows the route profile, clamped to the limit');
+  check(Math.abs(parseFloat(tracking.shown) - tracking.wanted) <= 0.15, 'the grade readout matches the profile: ' + tracking.shown + ' vs ' + tracking.wanted.toFixed(2));
+  await page.evaluate(function () { window.SIM.virtualSpeed = window.__realSpeed; });
+  await page.click('#btn-finish');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
+
+  console.log('== reload keeps the route');
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
+  check(true, 'active route is restored after a reload');
+  await page.waitForSelector('#map-panel:not([hidden]) .leaflet-container', { timeout: 10000 });
+  check((await mapState()).scale === 500 && await page.locator('#map-scale').textContent() === '500 m', 'the zoom step is the same after a reload');
+  check(/\d+:\d\d/.test(await page.locator('[data-route-estimate]').textContent()), 'the time estimate is shown after a reload');
+
+  for (const vp of [{ name: 'tablet', width: 768, height: 1024 }, { name: 'mobile', width: 375, height: 812 }, { name: 'phone-landscape', width: 812, height: 375 }]) {
+    console.log('== ' + vp.name);
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
+    await page.click('#dev-trainer button[data-action="connect"]');
+    await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
+    await page.click('#dev-hr button[data-action="connect"]');
+    await page.waitForFunction(function () { return document.querySelector('#dev-hr').dataset.state === 'on'; });
+    await page.click('#btn-start');
+    await page.waitForFunction(function () { return Number(document.querySelector('[data-metric="distance"]').textContent) > 0.03; }, null, { timeout: 15000 });
+    await page.waitForTimeout(3000);
+    await page.screenshot({ path: path.join(SHOTS, '04-' + vp.name + '-riding.png'), fullPage: true });
+    await page.screenshot({ path: path.join(SHOTS, '05-' + vp.name + '-viewport.png') });
+    await layoutAudit(page, vp.name);
+    await page.click('#btn-finish');
+    await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
+    await page.waitForTimeout(500);
+  }
+
+  const unexpected = consoleErrors.filter(function (e) { return !/favicon/.test(e); });
+  check(unexpected.length === 0, 'no console errors or warnings: ' + JSON.stringify(unexpected.slice(0, 6)));
+  await browser.close();
+
+  if (failures.length) {
+    console.log('\n' + failures.length + ' check(s) failed');
+    process.exit(1);
+  }
+  console.log('\nall checks passed');
+}
+
+run().catch(function (err) { console.error(err); process.exit(1); });

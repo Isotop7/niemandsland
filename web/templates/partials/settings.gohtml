@@ -1,0 +1,138 @@
+{{define "settings_form"}}
+<form id="settings-form"
+      hx-post="/settings"
+      hx-target="#settings-body"
+      hx-swap="innerHTML">
+  {{if .Saved}}
+  <div class="notice is-success" role="status">
+    <p>Settings saved.</p>
+  </div>
+  {{end}}
+
+  <div class="field">
+    <label class="label" for="set-rider">Rider weight (kg)</label>
+    <div class="control">
+      <input class="input{{if .Errors.riderKg}} is-danger{{end}}" id="set-rider" name="riderKg" type="number"
+             inputmode="decimal" min="20" max="250" step="any" value="{{.Settings.RiderKG}}" required
+             {{if .Errors.riderKg}}aria-invalid="true" aria-describedby="set-rider-error"{{end}}>
+    </div>
+    {{with .Errors.riderKg}}<p class="help is-danger" id="set-rider-error">{{.}}</p>{{end}}
+  </div>
+
+  <div class="field">
+    <label class="label" for="set-bike">Bike weight (kg)</label>
+    <div class="control">
+      <input class="input{{if .Errors.bikeKg}} is-danger{{end}}" id="set-bike" name="bikeKg" type="number"
+             inputmode="decimal" min="0" max="250" step="any" value="{{.Settings.BikeKG}}" required
+             {{if .Errors.bikeKg}}aria-invalid="true" aria-describedby="set-bike-error"{{end}}>
+    </div>
+    {{with .Errors.bikeKg}}<p class="help is-danger" id="set-bike-error">{{.}}</p>{{end}}
+  </div>
+
+  <div class="field">
+    <label class="label" for="set-grade">Maximum simulated grade (%)</label>
+    <div class="control">
+      <input class="input{{if .Errors.maxGrade}} is-danger{{end}}" id="set-grade" name="maxGrade" type="number"
+             inputmode="decimal" min="0" max="40" step="any" value="{{.Settings.MaxGrade}}" required
+             {{if .Errors.maxGrade}}aria-invalid="true" aria-describedby="set-grade-error"{{end}}>
+    </div>
+    <p class="help">Steeper sections of a route are flattened to this. The trainer's own limit applies too.</p>
+    {{with .Errors.maxGrade}}<p class="help is-danger" id="set-grade-error">{{.}}</p>{{end}}
+  </div>
+
+  <div class="field">
+    <label class="label" for="set-crr">Rolling resistance</label>
+    <div class="control">
+      <input class="input{{if .Errors.crr}} is-danger{{end}}" id="set-crr" name="crr" type="number"
+             inputmode="decimal" min="0" max="0.0255" step="any" value="{{.Settings.Crr}}" required
+             {{if .Errors.crr}}aria-invalid="true" aria-describedby="set-crr-error"{{end}}>
+    </div>
+    <p class="help">0.004 is a road tyre on a trainer. Wind resistance sent to the trainer: {{printf "%.2f" .Settings.Cw}} kg/m.</p>
+    {{with .Errors.crr}}<p class="help is-danger" id="set-crr-error">{{.}}</p>{{end}}
+  </div>
+
+  <div class="field">
+    <label class="label" for="set-power">Power for time estimates (W)</label>
+    <div class="control">
+      <input class="input{{if .Errors.estPowerW}} is-danger{{end}}" id="set-power" name="estPowerW" type="number"
+             inputmode="decimal" min="20" max="1000" step="any" value="{{.Settings.EstPowerW}}" required
+             {{if .Errors.estPowerW}}aria-invalid="true" aria-describedby="set-power-error"{{end}}>
+    </div>
+    <p class="help">Used to estimate how long a route takes. It does not change the trainer.</p>
+    {{with .Errors.estPowerW}}<p class="help is-danger" id="set-power-error">{{.}}</p>{{end}}
+  </div>
+
+  <div class="field">
+    <label class="label" for="set-brouter">BRouter address</label>
+    <div class="control">
+      <input class="input{{if .Errors.brouterUrl}} is-danger{{end}}" id="set-brouter" name="brouterUrl" type="url"
+             value="{{.Settings.BRouterURL}}" required
+             {{if .Errors.brouterUrl}}aria-invalid="true" aria-describedby="set-brouter-error"{{end}}>
+    </div>
+    <p class="help">The public instance, or your own, for example http://localhost:17777/brouter.</p>
+    {{with .Errors.brouterUrl}}<p class="help is-danger" id="set-brouter-error">{{.}}</p>{{end}}
+  </div>
+
+  <fieldset class="map-settings">
+    <legend class="map-legend">
+      Map
+      <button type="button" class="help-trigger" popovertarget="map-help">How to</button>
+    </legend>
+
+    <div id="map-help" class="help-popover" popover>
+      <p><strong>The default map needs no key.</strong> It is the dark CARTO map, free for light, non-commercial use.</p>
+      <p>For a provider that needs one:</p>
+      <ol>
+        <li>Get a key: <a href="https://www.maptiler.com/" target="_blank" rel="noopener">MapTiler</a> (API keys in your account) or <a href="https://stadiamaps.com/" target="_blank" rel="noopener">Stadia Maps</a> (Account, API keys).</li>
+        <li>Paste the tile URL of the style you want, with <code>{key}</code> where the key goes:<br>
+          <code>https://api.maptiler.com/maps/darkmatter/256/{z}/{x}/{y}.png?key={key}</code><br>
+          <code>https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png?api_key={key}</code></li>
+        <li>Paste the key in the field below, and set the attribution the provider asks for.</li>
+        <li>Save. The map reloads with the new tiles.</li>
+      </ol>
+      <p>The key is stored in <code>data/settings.json</code> on this computer. The browser loads the tiles, so it sees the key, as with any web map.</p>
+    </div>
+
+    <div class="field">
+      <label class="label" for="set-tiles">Map tile URL</label>
+      <div class="control">
+        <input class="input{{if .Errors.mapTileUrl}} is-danger{{end}}" id="set-tiles" name="mapTileUrl" type="text"
+               inputmode="url" autocapitalize="off" spellcheck="false" autocomplete="off"
+               value="{{.Settings.MapTileURL}}" required
+               {{if .Errors.mapTileUrl}}aria-invalid="true" aria-describedby="set-tiles-error"{{end}}>
+      </div>
+      <p class="help">A tile URL template with {z}, {x} and {y}. {key} is replaced by the API key.</p>
+      {{with .Errors.mapTileUrl}}<p class="help is-danger" id="set-tiles-error">{{.}}</p>{{end}}
+    </div>
+
+    <div class="field">
+      <label class="label" for="set-map-key">Map API key <span class="optional">(optional)</span></label>
+      <div class="control">
+        <input class="input{{if .Errors.mapApiKey}} is-danger{{end}}" id="set-map-key" name="mapApiKey" type="text"
+               autocapitalize="off" spellcheck="false" autocomplete="off"
+               value="{{.Settings.MapAPIKey}}"
+               {{if .Errors.mapApiKey}}aria-invalid="true" aria-describedby="set-map-key-error"{{end}}>
+      </div>
+      <p class="help">Only needed when the tile URL contains {key}.</p>
+      {{with .Errors.mapApiKey}}<p class="help is-danger" id="set-map-key-error">{{.}}</p>{{end}}
+    </div>
+
+    <div class="field">
+      <label class="label" for="set-map-credit">Map attribution</label>
+      <div class="control">
+        <input class="input{{if .Errors.mapAttribution}} is-danger{{end}}" id="set-map-credit" name="mapAttribution" type="text"
+               value="{{.Settings.MapCredit}}" required maxlength="200"
+               {{if .Errors.mapAttribution}}aria-invalid="true" aria-describedby="set-map-credit-error"{{end}}>
+      </div>
+      <p class="help">Shown in the corner of the map. Use what the tile provider asks for.</p>
+      {{with .Errors.mapAttribution}}<p class="help is-danger" id="set-map-credit-error">{{.}}</p>{{end}}
+    </div>
+  </fieldset>
+
+  <div class="form-actions">
+    <button type="submit" class="button is-primary">Save</button>
+    <button type="button" class="button" data-action="close-settings">Close</button>
+  </div>
+</form>
+{{if .Saved}}<span id="boot" data-boot="{{.Boot}}" hx-swap-oob="true" hidden></span>{{end}}
+{{end}}

@@ -1,0 +1,40 @@
+{{define "rides_list"}}
+<div id="rides-list" class="rides-list">
+  {{if .Rides}}
+  <ul class="ride-items">
+    {{range .Rides}}
+    <li class="ride-item">
+      <div class="ride-info">
+        <time datetime="{{.StartedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{datetime .StartedAt}}</time>
+        <span class="ride-name">{{.Name}}</span>
+        <span class="ride-meta">{{km .Distance}} km · {{duration .TimerMS}} · {{deref .AvgPower}} W · {{deref .AvgHR}} bpm</span>
+      </div>
+      <a class="button is-small" href="/rides/{{.ID}}/fit" download aria-label="Download the FIT file of {{.Name}}">
+        <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>FIT</span>
+      </a>
+      <button type="button" class="icon-button"
+              hx-delete="/rides/{{.ID}}"
+              hx-target="#rides-list"
+              hx-swap="outerHTML"
+              hx-confirm="Delete this ride and its FIT file?"
+              aria-label="Delete ride {{.Name}}">
+        <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
+      </button>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p class="empty">No rides yet. Finished rides appear here with their FIT file.</p>
+  {{end}}
+</div>
+{{end}}
+
+{{define "ride_card"}}
+<article class="ride-saved" role="status">
+  <div><strong>Ride saved.</strong> {{km .Distance}} km in {{duration .TimerMS}}{{if .AvgPower}} at {{deref .AvgPower}} W{{end}}.</div>
+  <a class="button is-primary" href="/rides/{{.ID}}/fit" download>
+    <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download FIT file</span>
+  </a>
+  <p class="hint">Import the file in Strava under My Activities, Upload.</p>
+</article>
+{{end}}

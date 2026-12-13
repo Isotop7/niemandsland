@@ -1,0 +1,108 @@
+{{define "route_card"}}
+<div class="route-card" data-route-id="{{.Route.ID}}" data-route="{{.JSON}}">
+  <header class="route-head">
+    <div>
+      <h3 class="route-name">{{.Route.Name}}</h3>
+      <p class="route-meta">{{km .Route.Length}} km · {{m .Route.Ascent}} m up · {{m .Route.Descent}} m down · steepest {{pct .Route.MaxGrade}} %</p>
+      <p class="route-estimate">Estimated time <b data-route-estimate>–</b> <span>at <span data-route-power>–</span> W</span></p>
+    </div>
+    <button type="button" class="button is-small" data-action="clear-route">Clear</button>
+  </header>
+
+  <div class="chart">
+    <svg viewBox="0 0 960 300" role="img" tabindex="0" aria-labelledby="chart-title chart-desc"
+         data-x0="56" data-x1="944" data-y0="18" data-y1="226"
+         data-lo="{{.Chart.EleLo}}" data-hi="{{.Chart.EleHi}}" data-length="{{.Chart.Length}}">
+      <title id="chart-title">Elevation profile of {{.Route.Name}}</title>
+      <desc id="chart-desc">{{km .Route.Length}} km with {{m .Route.Ascent}} m of climbing. Highest point {{m .Route.MaxEle}} m, steepest gradient {{pct .Route.MaxGrade}} %. Use the arrow keys to read values along the route.</desc>
+      <defs>
+        <clipPath id="chart-progress"><rect id="chart-progress-rect" x="56" y="0" width="0" height="300"/></clipPath>
+      </defs>
+      <g class="chart-grid">
+        {{range .Chart.Grid}}<line x1="56" x2="944" y1="{{.Y}}" y2="{{.Y}}"/><text x="48" y="{{.Y}}" dy="0.32em" text-anchor="end">{{.Label}}</text>
+        {{end}}
+      </g>
+      <path class="chart-area" d="{{.Chart.Area}}"/>
+      <path class="chart-area is-done" d="{{.Chart.Area}}" clip-path="url(#chart-progress)"/>
+      <path class="chart-line" d="{{.Chart.Line}}"/>
+      <line class="chart-strip-baseline" x1="56" x2="944" y1="252" y2="252"/>
+      <g class="chart-strip">
+        {{range .Chart.Strip}}<path class="strip-{{.Class}}" d="{{.D}}"/>
+        {{end}}
+      </g>
+      <g class="chart-ticks">
+        {{range .Chart.Ticks}}<line x1="{{.X}}" x2="{{.X}}" y1="266" y2="272"/><text x="{{.X}}" y="292" text-anchor="{{if .First}}start{{else if .Last}}end{{else}}middle{{end}}">{{.Label}}</text>
+        {{end}}
+      </g>
+      <g id="chart-cursor" class="chart-cursor" transform="translate(56 0)" visibility="hidden">
+        <line x1="0" x2="0" y1="18" y2="263"/>
+        <circle id="chart-dot" cx="0" cy="18" r="5"/>
+      </g>
+    </svg>
+    <div class="chart-tip" hidden></div>
+  </div>
+
+  <ul class="legend" aria-label="Chart legend">
+    <li><span class="swatch is-ele"></span>Elevation</li>
+    <li><span class="swatch is-done"></span>Ridden</li>
+    <li><span class="swatch is-up"></span>Climb</li>
+    <li><span class="swatch is-flat"></span>Flat</li>
+    <li><span class="swatch is-down"></span>Descent</li>
+  </ul>
+</div>
+{{if .OOB}}{{template "routes_list" .RoutesList}}{{end}}
+{{end}}
+
+{{define "route_empty"}}
+<p class="empty">No route loaded. Plan one below or pick a saved route.</p>
+{{end}}
+
+{{define "route_error"}}
+<div class="notice is-danger" role="alert">
+  <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+  <p>{{.Message}}</p>
+</div>
+{{end}}
+
+{{define "routes_list"}}
+<div id="routes-list" class="routes-list"{{if .OOB}} hx-swap-oob="true"{{end}}>
+  {{if .Routes}}
+  <ul class="route-items">
+    {{range .Routes}}
+    <li class="route-item">
+      <button type="button" class="route-load" hx-get="/routes/{{.ID}}" hx-target="#route-result" hx-swap="innerHTML">
+        <span class="route-item-name">{{.Name}}</span>
+        <span class="route-item-meta">{{km .Length}} km · {{m .Ascent}} m up</span>
+      </button>
+      <button type="button" class="icon-button"
+              hx-delete="/routes/{{.ID}}"
+              hx-target="#routes-list"
+              hx-swap="outerHTML"
+              hx-confirm="Delete this route?"
+              aria-label="Delete route {{.Name}}">
+        <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
+      </button>
+    </li>
+    {{end}}
+  </ul>
+  {{else}}
+  <p class="empty">No saved routes yet.</p>
+  {{end}}
+</div>
+{{end}}
+
+{{define "suggestions"}}
+{{if .Results}}
+<ul role="listbox" aria-label="Place suggestions">
+  {{range .Results}}
+  <li role="presentation">
+    <button type="button" role="option" data-pick data-field="{{$.Field}}" data-label="{{.Label}}" data-lat="{{.Lat}}" data-lon="{{.Lon}}">
+      {{.Name}}{{if .Tail}}<small>{{.Tail}}</small>{{end}}
+    </button>
+  </li>
+  {{end}}
+</ul>
+{{else if .Note}}
+<p class="suggest-note">{{.Note}}</p>
+{{end}}
+{{end}}

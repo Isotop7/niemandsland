@@ -1,0 +1,56 @@
+version: '3'
+
+vars:
+  BIN: niemandsland
+  ADDR: '{{.ADDR | default "127.0.0.1:8443"}}'
+  DATA: '{{.DATA | default "data"}}'
+  # The browser test uses its own port and data directory, so it never
+  # touches a running app or real rides.
+  E2E_ADDR: '{{.E2E_ADDR | default "127.0.0.1:8444"}}'
+  E2E_DATA: '{{.E2E_DATA | default ".e2e-data"}}'
+
+tasks:
+  default:
+    desc: List the available tasks
+    silent: true
+    cmds:
+      - task --list
+
+  run:
+    desc: Run the app over HTTPS; the first start creates a self-signed certificate
+    cmds:
+      - go run ./cmd/niemandsland -addr {{.ADDR}} -data {{.DATA}}
+
+  build:
+    desc: Build the binary
+    cmds:
+      - go build -o {{.BIN}} ./cmd/niemandsland
+
+  test:
+    desc: Run the Go tests
+    cmds:
+      - go test ./...
+
+  test:js:
+    desc: Run the JavaScript unit tests (needs Node 18 or newer)
+    cmds:
+      - node --test web/static/js/ftms.test.js web/static/js/sim.test.js web/static/js/map.test.js
+
+  check:
+    desc: Check formatting and run go vet
+    cmds:
+      - gofmt -l .
+      - go vet ./...
+      - echo "format and vet are clean"
+
+  e2e:
+    desc: Browser test with simulated Bluetooth devices (needs Playwright, see README)
+    cmds:
+      - task: build
+      # The test starts the binary, runs against it and stops it again.
+      - NL_START=./{{.BIN}} NL_BASE=https://{{.E2E_ADDR}} NL_DATA={{.E2E_DATA}} node e2e/e2e.js
+
+  clean:
+    desc: Remove the binary and the browser test's data directory
+    cmds:
+      - rm -rf {{.BIN}} {{.E2E_DATA}}
