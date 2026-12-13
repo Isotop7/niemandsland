@@ -561,6 +561,13 @@
     view.tiles = tiles;
   }
 
+  // The map box changed size without the window doing so, for example when a
+  // ride starts and the page rearranges itself. Leaflet 1.9 only watches the
+  // window, so it has to be told; its resize event then refits the view.
+  function refresh() {
+    if (view) view.map.invalidateSize({ animate: false });
+  }
+
   // Move the position marker to a distance along the route.
   function setPosition(dist, riding) {
     if (!view || view.multi) return;
@@ -606,6 +613,7 @@
     setRoutes: setRoutes,
     highlightRoute: highlightRoute,
     setPosition: setPosition,
+    refresh: refresh,
     setTheme: setTheme,
     setHover: setHover,
     onHover: onHover,
