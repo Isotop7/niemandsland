@@ -17,9 +17,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+      # v6 and later detect this repository's SHA-256 object format and
+      # initialise the local clone to match.
+      - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
 
