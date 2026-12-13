@@ -52,6 +52,12 @@ The first start creates a self-signed certificate in `data/tls`, so the
 browser shows a warning once: choose *Advanced*, then *Proceed*. The app
 serves HTTPS only, because Web Bluetooth needs a secure page.
 
+If you would rather not click through the warning, `task trust` adds the
+certificate to the certificate stores of the Chromium-based browsers it
+finds (it needs `certutil` from nss-tools). Restart the browser afterwards;
+`task untrust` removes it again. The handshake errors such a browser logs
+before that are normal for a certificate it does not trust yet.
+
 To build a binary instead:
 
 ```sh
@@ -74,9 +80,9 @@ addresses, and the phone will warn about it. To use a certificate the
 browser already trusts, pass your own with `-cert` and `-key`.
 
 `task` lists everything else: `build`, `test`, `test:js`, `check`, `e2e`,
-`clean`. The run tasks take `ADDR` and `DATA` variables, for example
-`task run ADDR=0.0.0.0:8443`. Without go-task installed, use the `go`
-commands shown here.
+`trust`, `untrust`, `clean`. The run tasks take `ADDR` and `DATA`
+variables, for example `task run ADDR=0.0.0.0:8443`. Without go-task
+installed, use the `go` commands shown here.
 
 ## Use
 

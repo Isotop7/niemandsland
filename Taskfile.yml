@@ -50,6 +50,50 @@ tasks:
       # The test starts the binary, runs against it and stops it again.
       - NL_START=./{{.BIN}} NL_BASE=https://{{.E2E_ADDR}} NL_DATA={{.E2E_DATA}} node e2e/e2e.js
 
+  trust:
+    desc: Let Chromium-based browsers trust the app's certificate (needs nss-tools)
+    cmds:
+      - go run ./cmd/niemandsland -data {{.DATA}} -cert-info
+      - |
+        set -e
+        if ! command -v certutil >/dev/null 2>&1; then
+          echo "certutil is missing. Install nss-tools, or accept the browser warning once." >&2
+          exit 1
+        fi
+        pw=$(mktemp)
+        trap 'rm -f "$pw"' EXIT
+        found=0
+        for db in "$HOME/.pki/nssdb" \
+                  "$HOME/.var/app/com.google.Chrome/.pki/nssdb" \
+                  "$HOME/.var/app/com.brave.Browser/.pki/nssdb" \
+                  "$HOME/snap/chromium/current/.pki/nssdb"; do
+          if [ -d "$db" ]; then
+            certutil -d "sql:$db" -A -f "$pw" -t "C,," -n "Niemandsland" -i {{.DATA}}/tls/cert.pem
+            echo "Trusted in $db"
+            found=1
+          fi
+        done
+        if [ "$found" = 0 ]; then
+          echo "No browser certificate database found. The browser will warn once instead." >&2
+        fi
+        echo "Restart the browser to pick up the certificate."
+
+  untrust:
+    desc: Remove the app's certificate from the browser certificate stores
+    silent: true
+    cmds:
+      - |
+        if command -v certutil >/dev/null 2>&1; then
+          for db in "$HOME/.pki/nssdb" \
+                    "$HOME/.var/app/com.google.Chrome/.pki/nssdb" \
+                    "$HOME/.var/app/com.brave.Browser/.pki/nssdb" \
+                    "$HOME/snap/chromium/current/.pki/nssdb"; do
+            if [ -d "$db" ]; then
+              certutil -d "sql:$db" -D -n "Niemandsland" 2>/dev/null || true
+            fi
+          done
+        fi
+
   clean:
     desc: Remove the binary, the browser test's data directory and the map tile cache
     cmds:
