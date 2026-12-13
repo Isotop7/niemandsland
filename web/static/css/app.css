@@ -112,6 +112,8 @@
   --nl-cyan: #0e7490;
   --nl-overlay: rgba(255, 255, 255, 0.86);
   --nl-highlight: rgba(255, 255, 255, 0.7);
+  /* One tile style serves both themes; the dark theme inverts its pane. */
+  --nl-map-filter: none;
   --nl-radius: 10px;
   --nl-font: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --nl-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -166,6 +168,7 @@
   --nl-cyan: #38bdf8;
   --nl-overlay: rgba(11, 13, 16, 0.82);
   --nl-highlight: rgba(255, 255, 255, 0.04);
+  --nl-map-filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.92) saturate(0.75);
 }
 
 /* Bulma theme overrides. The page is dark: it is a bike computer. */
@@ -2126,6 +2129,12 @@ body[data-ride="running"] #control-title::before {
 .route-map:focus-visible {
   outline: 2px solid var(--nl-blue);
   outline-offset: 2px;
+}
+
+/* Only the tile pane is filtered, so the route line, the pins, the rider
+   and the hover circle keep their own colours. */
+.route-map .leaflet-tile-pane {
+  filter: var(--nl-map-filter);
 }
 
 .leaflet-container {

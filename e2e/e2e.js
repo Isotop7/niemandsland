@@ -316,8 +316,10 @@ async function rideFit(page, label) {
 async function run() {
   const server = await startServer();
   const browser = await chromium.launch();
-  // Every map tile the browser asks for; the app proxies them.
+  // Every map tile the browser asks for; the app proxies them. The status
+  // of each answer decides whether the map really loaded.
   const tileRequests = [];
+  const tileResponses = [];
   // The app serves a self-signed certificate, which the browser would
   // otherwise refuse.
   const context = await browser.newContext({
@@ -334,6 +336,9 @@ async function run() {
   page.on('dialog', function (d) { d.accept(); });
   page.on('request', function (request) {
     if (request.url().indexOf('/tiles/') >= 0) tileRequests.push(request.url());
+  });
+  page.on('response', function (response) {
+    if (response.url().indexOf('/tiles/') >= 0) tileResponses.push({ url: response.url(), status: response.status() });
   });
 
   console.log('== desktop: first load');
@@ -790,22 +795,46 @@ async function run() {
   check(await page.evaluate(function () { return document.activeElement && document.activeElement.dataset.action === 'open-settings'; }), 'focus returns to the Settings button');
 
   console.log('== theme and hover');
-  check((await page.locator('#route-map .leaflet-control-attribution').textContent()).indexOf('Stadia') >= 0, 'the map credits Stadia');
-  check(tileRequests.every(function (u) { return u.indexOf(locationOrigin() + '/tiles/') === 0; }), 'tile URLs stay on this origin: ' + tileRequests.length);
+  check((await page.locator('#route-map .leaflet-control-attribution').textContent()).indexOf('OpenStreetMap') >= 0, 'the map credits OpenStreetMap');
+  check(await page.locator('#route-map .leaflet-control-attribution a[href="https://www.openstreetmap.org/copyright"]').count() === 1, 'the credit links to the OSM copyright page');
+  check(tileRequests.every(function (u) {
+    return u.indexOf(locationOrigin() + '/tiles/') === 0 && /\/tiles\/osm\/\d+\/\d+\/\d+\.png$/.test(u);
+  }), 'tile URLs name the one set on this origin: ' + tileRequests.length);
+  // A tile element alone proves nothing: Leaflet hides a tile that failed
+  // to load. Demand real pixels and no failed answer.
+  await page.waitForFunction(function () {
+    const t = document.querySelector('#route-map .leaflet-tile');
+    return !!t && t.complete && t.naturalWidth > 0;
+  }, null, { timeout: 20000 });
+  check(tileResponses.length > 0 && tileResponses.every(function (r) { return r.status === 200; }), 'every tile answer is 200: ' + JSON.stringify(tileResponses.slice(0, 4)));
+  const tilesLoaded = await page.evaluate(function () {
+    const tiles = Array.prototype.slice.call(document.querySelectorAll('#route-map .leaflet-tile'));
+    return {
+      total: tiles.length,
+      loaded: tiles.filter(function (t) { return t.complete && t.naturalWidth > 0; }).length,
+      broken: tiles.filter(function (t) { return t.complete && t.naturalWidth === 0; }).length,
+    };
+  });
+  check(tilesLoaded.loaded > 0 && tilesLoaded.broken === 0, 'map tiles carry pixels: ' + JSON.stringify(tilesLoaded));
+  // One tile set: the theme changes the filter on the tile pane, not the URLs.
+  const tilesBeforeTheme = tileRequests.length;
   await page.click('[data-action="toggle-theme"]');
   await page.waitForFunction(function () { return document.documentElement.getAttribute('data-theme') === 'light'; });
-  await page.waitForFunction(function () {
-    const t = document.querySelector('#route-map .leaflet-tile');
-    return !!t && t.src.indexOf('/tiles/light/') >= 0;
+  check((await mapState()).theme === 'light', 'the light theme is recorded on the map');
+  const lightFilter = await page.evaluate(function () {
+    return getComputedStyle(document.querySelector('#route-map .leaflet-tile-pane')).filter;
   });
-  check((await mapState()).theme === 'light', 'the light theme shows the light tile set');
+  check(lightFilter === 'none', 'the light theme leaves the tiles unfiltered: ' + lightFilter);
   await page.click('[data-action="toggle-theme"]');
   await page.waitForFunction(function () { return document.documentElement.getAttribute('data-theme') === 'dark'; });
-  await page.waitForFunction(function () {
-    const t = document.querySelector('#route-map .leaflet-tile');
-    return !!t && t.src.indexOf('/tiles/dark/') >= 0;
+  check((await mapState()).theme === 'dark', 'switching back records the dark theme');
+  const darkFilter = await page.evaluate(function () {
+    return getComputedStyle(document.querySelector('#route-map .leaflet-tile-pane')).filter;
   });
-  check((await mapState()).theme === 'dark', 'switching back shows the dark tile set');
+  check(darkFilter.indexOf('invert') >= 0, 'the dark theme inverts the tile pane: ' + darkFilter);
+  check(tileRequests.slice(tilesBeforeTheme).every(function (u) {
+    return /\/tiles\/osm\/\d+\/\d+\/\d+\.png$/.test(u);
+  }), 'the theme does not change the tile set');
 
   // The pointer over the map puts a circle on the route line and moves the
   // circle on the height profile with it. The map is zoomed in on the rider,
@@ -921,10 +950,10 @@ async function run() {
   check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'false', 'debug logging turns off again');
   check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug'); }) === '0', 'the off choice is stored');
 
-  // The provider test above points the map at a host that does not exist;
-  // its tiles answer 502, which the browser logs as a failed resource.
+  // A failed tile is a real problem now: only the tile handler answers 502,
+  // and the checks above demand that every tile loads.
   const unexpected = consoleErrors.filter(function (e) {
-    return !/favicon/.test(e) && !/Failed to load resource: the server responded with a status of 502/.test(e);
+    return !/favicon/.test(e);
   });
   check(unexpected.length === 0, 'no console errors or warnings: ' + JSON.stringify(unexpected.slice(0, 6)));
   await browser.close();

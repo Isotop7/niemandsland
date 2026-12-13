@@ -24,9 +24,14 @@
   const RIDDEN_STEP_M = 10;
 
   // Tiles are fetched by the app, cached on disk and served from here, so
-  // no third-party address reaches the browser. The theme decides the set.
-  const TILE_PREFIX = '/tiles/';
-  const ATTRIBUTION = '© Stadia Maps, © OpenStreetMap contributors';
+  // no third-party address reaches the browser. There is one set; the dark
+  // theme inverts its pane in CSS.
+  const TILE_URL = '/tiles/osm/{z}/{x}/{y}.png';
+  const ATTRIBUTION_TEXT = '© OpenStreetMap contributors';
+  // A literal, never interpolated from data: it goes into Leaflet's HTML.
+  const ATTRIBUTION_URL = 'https://www.openstreetmap.org/copyright';
+  // The hint appears once this many tiles of a layer have failed.
+  const TILE_ERROR_LIMIT = 3;
   const TILE_ERROR_HINT = 'Map tiles could not be loaded. The route line is still shown.';
 
   const POSITION_SVG = '<svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">' +
@@ -112,14 +117,14 @@
     });
   }
 
-  function showHint(text) {
-    const hint = byId('map-hint');
-    hint.textContent = text;
-    hint.hidden = false;
-  }
-
   function byId(id) {
     return document.getElementById(id);
+  }
+
+  // The credit the tile provider asks for, as a link to its copyright page.
+  function attributionHTML() {
+    return '<a href="' + ATTRIBUTION_URL + '" target="_blank" rel="noopener noreferrer">' +
+      escapeHtml(ATTRIBUTION_TEXT) + '</a>';
   }
 
   // The theme the page is showing; the map follows it.
@@ -128,26 +133,31 @@
     return theme === 'light' ? 'light' : 'dark';
   }
 
-  function tileURL(theme) {
-    return TILE_PREFIX + theme + '/{z}/{x}/{y}.png';
+  // Whether a tile layer with this many failures should say so. A few
+  // missing tiles at the map's edge are normal; a provider that is down or
+  // refusing us fails many.
+  function tileHintVisible(errors) {
+    return errors >= TILE_ERROR_LIMIT;
   }
 
-  // A fresh tile layer for a theme, with the error hint wired in. A new
-  // layer rather than setUrl: Leaflet's setUrl leaves a fractional tile
-  // zoom behind, which is not a tile address.
-  function createTiles(map, theme) {
+  // A fresh tile layer with the error hint wired in. A new layer rather
+  // than setUrl: Leaflet's setUrl leaves a fractional tile zoom behind,
+  // which is not a tile address.
+  function createTiles(map) {
     const L = window.L;
-    const tiles = L.tileLayer(tileURL(theme), {
+    const tiles = L.tileLayer(TILE_URL, {
       maxZoom: MAX_ZOOM,
-      attribution: escapeHtml(ATTRIBUTION),
+      attribution: attributionHTML(),
     }).addTo(map);
     let errors = 0;
+    const hint = byId('map-hint');
+    hint.hidden = true;
     tiles.on('tileerror', function () {
-      if (++errors === 6) showHint(TILE_ERROR_HINT);
-    });
-    tiles.on('tileload', function () {
-      errors = 0;
-      byId('map-hint').hidden = true;
+      errors++;
+      if (tileHintVisible(errors)) {
+        hint.textContent = TILE_ERROR_HINT;
+        hint.hidden = false;
+      }
     });
     return tiles;
   }
@@ -326,7 +336,7 @@
     const map = L.map(mapEl, mapOptions());
     // Leaflet only puts layers on the map once it has a view.
     map.setView(points[0], 12);
-    const tiles = createTiles(map, theme);
+    const tiles = createTiles(map);
 
     const line = L.polyline(points, { className: 'map-line', interactive: false }).addTo(map);
     const done = L.polyline([points[0], points[0]], { className: 'map-line is-done', interactive: false }).addTo(map);
@@ -461,7 +471,7 @@
     const map = L.map(mapEl, mapOptions());
     const start = [routes[0].lat[0], routes[0].lon[0]];
     map.setView(start, 12);
-    const tiles = createTiles(map, theme);
+    const tiles = createTiles(map);
 
     const lines = {};
     const group = L.featureGroup().addTo(map);
@@ -551,14 +561,12 @@
     });
   }
 
-  // Switch the tile set when the page changes theme. The route, the rider
-  // and the hover circle stay where they are.
+  // The theme decides only how the one tile set is shown: the dark theme
+  // inverts the tile pane in CSS, so no layer changes and the route, the
+  // rider and the hover circle stay where they are.
   function setTheme(theme) {
     if (!view || theme === view.theme) return;
     view.theme = theme;
-    const tiles = createTiles(view.map, theme);
-    view.map.removeLayer(view.tiles);
-    view.tiles = tiles;
   }
 
   // The map box changed size without the window doing so, for example when a
@@ -609,6 +617,10 @@
     nextScale: nextScale,
     bearing: bearing,
     nearestOnPath: nearestOnPath,
+    // The one tile set and how it reports a failure, for the tests.
+    TILE_URL: TILE_URL,
+    attributionHTML: attributionHTML,
+    tileHintVisible: tileHintVisible,
     setRoute: setRoute,
     setRoutes: setRoutes,
     highlightRoute: highlightRoute,

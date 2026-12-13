@@ -103,7 +103,7 @@ The whole feature is Go plus the existing card pipeline; `internal/suggest` is t
 
 `data/settings.json` holds rider and bike weight, maximum grade, rolling resistance, estimate power and the BRouter URL. The page embeds them as JSON in `#boot` (`data-boot`); `app.js` passes the simulation values to `Ride.setSettings`. The wind coefficient is derived on the server: `0.0044 * (rider + bike)` kg. The BRouter URL is read per request, so a settings change applies to the next route without a restart.
 
-Map tiles never reach the browser from the provider: `internal/tiles` fetches `/tiles/{theme}/{z}/{x}/{y}.png` from fixed Stadia URLs (`light` and `dark`, no key), caches it under `data/tiles/<theme>/`, and serves it; the CSP stays `img-src 'self'`. `map.js` reads `data-theme` from `<html>` and `RouteMap.setTheme` swaps the tile layer when the theme changes. Cached tiles are served when the provider is unreachable.
+Map tiles never reach the browser from the provider: `internal/tiles` fetches `/tiles/osm/{z}/{x}/{y}.png` from a fixed OpenStreetMap URL, caches it under `data/tiles/osm/`, and serves it; the CSP stays `img-src 'self'`. There is one tile set; the dark theme inverts `.leaflet-tile-pane` with the `--nl-map-filter` token in `app.css`, so `map.js` reads `data-theme` from `<html>` and `RouteMap.setTheme` only records it. Cached tiles are served when the provider is unreachable.
 
 ### Light and dark theme
 
