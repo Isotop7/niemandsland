@@ -167,6 +167,138 @@
     rawLog.scrollTop = rawLog.scrollHeight;
   });
 
+  // --- debug Bluetooth log -------------------------------------------------
+
+  const BLELog = window.BLELog;
+  const rawDetails = $('#raw');
+  const logToggle = $('#ble-log-toggle');
+  const logPre = $('#ble-debug-log');
+  const logCount = $('#ble-log-count');
+  const logBadge = $('#ble-log-badge');
+  const logGroup = $('#ble-log-group');
+  const LOG_TAIL = 400;
+  const LOG_RENDER_MS = 250;
+  let logDirty = false;
+  let logQueued = false;
+  let logPaintedAt = 0;
+
+  function logFilter() {
+    return { group: logGroup.value };
+  }
+
+  function renderLog() {
+    const entries = BLELog.tail(logFilter(), LOG_TAIL);
+    const stick = logPre.scrollHeight - logPre.scrollTop - logPre.clientHeight < 8;
+    let prev = null;
+    const lines = entries.map(function (e) {
+      const line = BLELog.format(e, prev);
+      prev = e.t;
+      return line;
+    });
+    logPre.textContent = entries.length ? lines.join('\n') : BLELog.enabled() ? 'No entries yet.' : 'Logging is off.';
+    if (stick) logPre.scrollTop = logPre.scrollHeight;
+
+    const st = BLELog.stats();
+    const dropped = st.droppedStream + st.droppedEvents;
+    logCount.textContent = st.entries + (st.entries === 1 ? ' entry' : ' entries') + (dropped ? ' (' + dropped + ' dropped)' : '');
+    logBadge.hidden = !st.enabled;
+    logToggle.setAttribute('aria-pressed', String(st.enabled));
+    $('span', logToggle).textContent = st.enabled ? 'Logging on' : 'Logging off';
+    logPaintedAt = performance.now();
+    logDirty = false;
+  }
+
+  // Entries arrive about ten times a second; the panel repaints at most four
+  // times a second, and only while it is open and the tab is visible.
+  function scheduleLogRender() {
+    logDirty = true;
+    if (!rawDetails.open || document.hidden || logQueued) return;
+    logQueued = true;
+    requestAnimationFrame(function () {
+      logQueued = false;
+      const wait = LOG_RENDER_MS - (performance.now() - logPaintedAt);
+      if (wait > 0) {
+        setTimeout(scheduleLogRender, wait);
+        return;
+      }
+      if (logDirty) renderLog();
+    });
+  }
+
+  BLELog.on(scheduleLogRender);
+  rawDetails.addEventListener('toggle', renderLog);
+  document.addEventListener('visibilitychange', scheduleLogRender);
+  logGroup.addEventListener('change', renderLog);
+
+  function setLogEnabled(on) {
+    BLELog.setEnabled(on);
+    document.body.dataset.bleLog = BLELog.enabled() ? 'on' : 'off';
+    if (BLELog.enabled()) {
+      BLELog.add('meta', '', null, 'capture started', { userAgent: navigator.userAgent });
+      rawDetails.open = true;
+    }
+    renderLog();
+    toast(BLELog.enabled() ? 'Bluetooth logging on.' : 'Bluetooth logging off.');
+  }
+
+  logToggle.addEventListener('click', function () {
+    setLogEnabled(!BLELog.enabled());
+  });
+
+  $('[data-action="ble-log-clear"]').addEventListener('click', function () {
+    BLELog.clear();
+    renderLog();
+  });
+
+  function copyLog() {
+    const text = BLELog.toText(logFilter());
+    const done = function () {
+      toast('Log copied (' + text.split('\n').length + ' lines).');
+    };
+    const fallback = function () {
+      const field = document.createElement('textarea');
+      field.value = text;
+      field.readOnly = true;
+      field.setAttribute('aria-hidden', 'true');
+      field.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0';
+      document.body.append(field);
+      field.select();
+      let copied = false;
+      try {
+        copied = document.execCommand('copy');
+      } catch (err) {
+        copied = false;
+      }
+      field.remove();
+      if (copied) done();
+      else toast('The browser refused the clipboard. Use Download instead.', 'danger');
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+    else fallback();
+  }
+
+  $('[data-action="ble-log-copy"]').addEventListener('click', copyLog);
+
+  $('[data-action="ble-log-download"]').addEventListener('click', function () {
+    const text = BLELog.toText(logFilter());
+    const stamp = function (n) { return String(n).padStart(2, '0'); };
+    const d = new Date();
+    const name = 'niemandsland-ble-' + d.getFullYear() + stamp(d.getMonth() + 1) + stamp(d.getDate())
+      + '-' + stamp(d.getHours()) + stamp(d.getMinutes()) + stamp(d.getSeconds()) + '.log';
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  });
+
+  document.body.dataset.bleLog = BLELog.enabled() ? 'on' : 'off';
+  renderLog();
+
   // The status line lists what the trainer reported, newest value per item,
   // and leaves out what is not known.
   const statusParts = { trainer: '', training: '', control: '' };
