@@ -1471,6 +1471,12 @@ input[type="range"] {
   line-height: 1;
 }
 
+/* The scale and the Route button keep the size of the other small buttons. */
+.map-scale,
+.map-bar [data-action="map-route"] {
+  font-size: 14px;
+}
+
 .map-scale {
   min-width: 76px;
   text-align: center;
