@@ -354,11 +354,73 @@ func TestEncodeFIT(t *testing.T) {
 	if got := sessions[0].U16(t, 26); got != 1 {
 		t.Errorf("num_laps = %d", got)
 	}
+	// Positions make the file a virtual ride.
+	if got := sessions[0].U8(t, 5); got != fit.SportCycling {
+		t.Errorf("session sport = %d", got)
+	}
+	if got := sessions[0].U8(t, 6); got != fit.SubSportVirtualActivity {
+		t.Errorf("session sub_sport = %d", got)
+	}
 	if got := activities[0].U32(t, 0); got != 9000 {
 		t.Errorf("activity total_timer_time = %d", got)
 	}
 	if got, want := activities[0].U32(t, 5), fit.Timestamp(baseMS/1000+9); got != want {
 		t.Errorf("local_timestamp = %d, want %d for UTC", got, want)
+	}
+}
+
+func encodeSampleRide(t *testing.T, r *Ride) []fittest.Msg {
+	t.Helper()
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := EncodeFIT(r, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fittest.Parse(t, data)
+}
+
+func TestEncodeFITWithoutPositionStaysIndoor(t *testing.T) {
+	r := sampleRide()
+	for i := range r.Samples {
+		r.Samples[i].Lat = nil
+		r.Samples[i].Lon = nil
+		r.Samples[i].Ele = nil
+	}
+	msgs := encodeSampleRide(t, r)
+	sessions := fittest.Data(msgs, 18)
+	if len(sessions) != 1 {
+		t.Fatalf("sessions = %d", len(sessions))
+	}
+	if got := sessions[0].U8(t, 6); got != fit.SubSportIndoorCycling {
+		t.Errorf("session sub_sport = %d, want indoor cycling", got)
+	}
+	recs := fittest.Data(msgs, 20)
+	if got := recs[0].I32(t, 0); got != math.MaxInt32 {
+		t.Errorf("position_lat = %d, want the invalid marker", got)
+	}
+}
+
+func TestEncodeFITMixedPositionIsVirtual(t *testing.T) {
+	r := sampleRide()
+	for i := 2; i < len(r.Samples); i++ {
+		r.Samples[i].Lat = nil
+		r.Samples[i].Lon = nil
+		r.Samples[i].Ele = nil
+	}
+	msgs := encodeSampleRide(t, r)
+	sessions := fittest.Data(msgs, 18)
+	if got := sessions[0].U8(t, 6); got != fit.SubSportVirtualActivity {
+		t.Errorf("session sub_sport = %d, want virtual activity", got)
+	}
+	recs := fittest.Data(msgs, 20)
+	if got := recs[0].I32(t, 0); got == math.MaxInt32 {
+		t.Errorf("first record lost its position")
+	}
+	if got := recs[2].I32(t, 0); got != math.MaxInt32 {
+		t.Errorf("third record position_lat = %d, want the invalid marker", got)
 	}
 }
 

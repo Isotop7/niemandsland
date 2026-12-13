@@ -65,10 +65,12 @@ const (
 	ManufacturerDevelopment uint16 = 255
 )
 
-// Sport and sub-sport.
+// Sport and sub-sport. SubSportVirtualActivity is what makes an upload
+// a virtual ride on Strava; indoor cycling hides the map.
 const (
-	SportCycling          uint8 = 2
-	SubSportIndoorCycling uint8 = 6
+	SportCycling            uint8 = 2
+	SubSportIndoorCycling   uint8 = 6
+	SubSportVirtualActivity uint8 = 58
 )
 
 // Event and event_type values.
@@ -367,17 +369,23 @@ type Session struct {
 	LapStats
 	NumLaps       uint16
 	FirstLapIndex uint16
+	// SubSport must be SubSportIndoorCycling or SubSportVirtualActivity.
+	// Zero is FIT "generic", which is rejected rather than written.
+	SubSport uint8
 }
 
 // WriteSession writes a session message.
 func (e *Encoder) WriteSession(s Session) {
+	if s.SubSport == 0 {
+		panic("fit: session needs a sub-sport")
+	}
 	e.define(localSession, defSession)
 	vals := append(s.LapStats.values(), s.LapStats.stats()...)
 	vals = append(vals,
 		u16(s.FirstLapIndex),
 		u16(s.NumLaps),
 		u8(EventSession), u8(EventTypeStop),
-		u8(SportCycling), u8(SubSportIndoorCycling),
+		u8(SportCycling), u8(s.SubSport),
 		u8(SessionTriggerActivityEnd),
 	)
 	e.data(localSession, defSession, vals...)

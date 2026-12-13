@@ -47,7 +47,14 @@ func EncodeFIT(r *Ride, s Summary) ([]byte, error) {
 
 	stats := lapStats(s, lastTS, firstTS)
 	enc.WriteLap(stats)
-	enc.WriteSession(fit.Session{LapStats: stats, NumLaps: 1, FirstLapIndex: 0})
+	// A ride with a track is a virtual ride: Strava draws its map and
+	// keeps it off the indoor activities. Without a position it is a
+	// plain indoor ride.
+	subSport := fit.SubSportIndoorCycling
+	if hasTrack(samples) {
+		subSport = fit.SubSportVirtualActivity
+	}
+	enc.WriteSession(fit.Session{LapStats: stats, NumLaps: 1, FirstLapIndex: 0, SubSport: subSport})
 	enc.WriteActivity(fit.Activity{
 		Timestamp:      lastTS,
 		TimerMS:        clampU32(s.TimerMS),
@@ -56,6 +63,18 @@ func EncodeFIT(r *Ride, s Summary) ([]byte, error) {
 		LocalTimestamp: lastTS + localOffsetSeconds(r.TimeZone, samples[len(samples)-1].TS),
 	})
 	return enc.Bytes(), nil
+}
+
+// hasTrack reports whether any sample carries a position, that is,
+// whether the ride followed a route. Validate keeps lat and lon
+// together, so testing lat is enough.
+func hasTrack(samples []Sample) bool {
+	for _, s := range samples {
+		if s.Lat != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func record(s Sample) fit.Record {

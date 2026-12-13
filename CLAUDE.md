@@ -96,6 +96,7 @@ The whole feature is Go plus the existing card pipeline; `internal/suggest` is t
 - IDs come from `fsutil.NewID` (`YYYYMMDD-HHMMSS-xxxx`); every store checks `fsutil.ValidID` before touching a path.
 - All writes go through `fsutil.WriteAtomic`.
 - Stores skip unreadable files in listings so one bad file cannot hide the rest.
+- A ride whose samples carry a position is written as a virtual ride (`session.sub_sport = 58`, `virtual_activity`); a ride without one stays `indoor_cycling` (6). The rule is "any sample with a position", read from the samples rather than from `RouteID`, because the browser drops `routeId` when a ride ends in free or ERG mode. Route rides record a position every second, so Strava has a track to draw; indoor cycling would hide it. Old files keep their `sub_sport`.
 - `internal/fittest` is a FIT reader used only by tests; its CRC is deliberately independent of the encoder's.
 
 ### Settings
