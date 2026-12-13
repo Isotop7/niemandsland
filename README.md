@@ -7,6 +7,7 @@ Built for Van Rysel D100, but speaks standard Bluetooth Fitness Machine Service,
 ## What it does
 
 - **Routes**: address search (Photon), bike routing with elevation (BRouter). Both free, no API key. Profile resampled to equal 20 m steps and smoothed, so resistance change gradual.
+- **Suggested loops**: pick a length and easy, moderate or hard. App asks BRouter for loops from the start point, measures how much each one climbs, and shows the three closest. Pick one → normal route card.
 - **Trainer control** over Web Bluetooth (FTMS):
   - *Route*: trainer simulate gradient of route at your position.
   - *ERG*: hold target power.
@@ -76,13 +77,26 @@ GitHub Actions build the image on every pull request to `main` and start it once
 ## Use
 
 1. **Connect** trainer, and heart rate strap if have one. Trainer not show up? Use *Scan all* next to it.
-2. **Plan a route**: type start and destination, pick suggestions, choose bike profile, *Plan route*. Or load saved route.
+2. **Plan a route**: type start and destination, pick suggestions, choose bike profile, *Plan route*. Or load saved route. Only want a loop? Set the From field, choose length and intensity, press *Suggest loops*. The button next to From fills it with your current position.
 3. Pick mode, press **Start**. Trainer follow route. **Pause** and **Resume** hold ride; **Finish** saves it.
 4. Press **Download FIT file**, upload in Strava under *My Activities, Upload*.
 
 Map under elevation profile follow rider and light/dark theme. **−** and **+** change zoom step (100 m, 200 m, 500 m, 1 km, 2 km, 5 km, 10 km, 20 km, 50 km, or whole route); **Route** go straight back to whole route from any step. Dragging map look around; **Recentre** on map follow rider again. Point at map put circle on route line and move circle on height profile; point at profile move circle on map too. Profile colour climbs, flat stretches, descents.
 
 *Bluetooth data* panel show last trainer packet as hex with its flags and parsed fields, plus log of every command sent to trainer. First place look if device behave differently.
+
+## Suggested loops
+
+The planner has two tabs: *Plan a route* and *Suggest a route*. From is shared; each tab has its own fields. Start point comes from the From field (typed, picked, or *current position*). Length presets: 10, 20, 40, 60 km. Intensity: easy, moderate, hard.
+
+- App asks BRouter for up to six loops, one at a time, evenly spread around the compass. BRouter's round-trip engine takes a radius, not a length; radius is target length divided by 6.1, measured in flat terrain.
+- Each loop turns into a normal profile. Loops shorter than 3 km or outside half to twice the target length are dropped.
+- Intensity comes from the profile, not the request: hard if climbing above 25 m/km or more than 15 % of the route steeper than 6 %; easy if below 10 m/km and under 5 % steep; moderate otherwise.
+- Candidates are ranked by how close their level is to the request, then by distance from that level's climbing band, then by length. Loops sharing more than 60 % of their roads with one already kept are dropped.
+- Three cards below the map, each with its real level, length, ascent, steepest grade, a time estimate and a small height profile. Card accent and sparkline colour match the loop's line on the map (blue, orange, cyan); the intensity badge keeps its own green, amber or red. Hover a card to bring its loop forward on the map; the map shows all candidates together. Pick one to load it as the active route; *Dismiss*, or switching back to *Plan a route*, returns the map to the active route.
+- Suggestions are not saved. The picked one is saved exactly like a planned route. Candidate sets live in server memory for 30 minutes, at most 20 sets.
+
+Loop length is a target, not a promise: BRouter places via points on a circle and the roads decide the rest. Cards show the true length. Flat ground cannot produce a hard loop and hills cannot produce an easy one; the label stays honest and the request only sets the order.
 
 ## How the gradient is applied
 
@@ -122,7 +136,8 @@ internal/geo/        profile builder, BRouter and Photon clients
 internal/routes/     route model and store
 internal/ride/       ride model, summary, FIT export, store
 internal/settings/   settings model and store
-internal/chart/      geometry of the elevation chart
+internal/chart/      geometry of the elevation chart, full and mini
+internal/suggest/    loop search, intensity labels, candidate ranking
 internal/tlscert/    self-signed certificate
 internal/tiles/      map tile proxy and disk cache
 internal/server/     HTTP handlers, templates, middleware
@@ -160,7 +175,7 @@ task e2e
 - Keep tab in foreground while riding. Browsers throttle timers in background tabs.
 - Map need internet access first time area shown; app cache tiles in `data/tiles`, so seen area work offline. Without cached tile route line and your position still drawn. Tiles come from Stadia (OpenStreetMap data), need no key on local address.
 - No ANT+ support.
-- Public BRouter and Photon instances meant for fair use. Plan routes at human pace, or run own.
+- Public BRouter and Photon instances meant for fair use. Plan routes at human pace, or run own. One *Suggest loops* press sends up to six rounds of routing, one at a time.
 
 ## Credits
 

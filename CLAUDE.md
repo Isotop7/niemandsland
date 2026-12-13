@@ -38,6 +38,7 @@ Go 1.22, standard library only, no dependencies. `web/embed.go` embeds templates
 - Every response goes through `securityHeaders` and `sameOriginOnly`. The CSP is `script-src 'self'` and `app.js` sets `htmx.config.allowEval = false`, so no inline scripts or event handlers. Inline styles are allowed.
 - Route planning (`POST /routes`): `resolvePlace` uses the hidden `*_lat`/`*_lon` fields when a suggestion was picked, otherwise geocodes the typed text with Photon; then BRouter, then `geo.BuildProfile`, then `routes.Store.Save`. The response is a route card with a server-rendered SVG chart and the profile as JSON in `data-route`.
 - `GET /geocode?field=from|via|to` returns the suggestion list for one field.
+- Loop suggestions: `POST /suggestions` resolves only From, generates loops through `internal/suggest`, and renders candidate cards. `POST /suggestions/{token}/pick/{index}` saves the chosen route and returns the normal route card. Candidate sets live in an in-memory `suggest.Store` (30 min, 20 sets), so a restart expires them.
 
 ### Client: globals loaded in order
 
@@ -47,6 +48,8 @@ Go 1.22, standard library only, no dependencies. `web/embed.go` embeds templates
 - `ble.js` owns GATT connections, reconnection, and the control point write queue: one write at a time, each waiting for the trainer's indication with a 4 s timeout.
 - `ride.js` is the ride engine: state machine (`idle`, `running`, `paused`, `saving`), a 250 ms tick, one recorded sample per second, trainer control once per second, autosave to `localStorage` every 10 s.
 - `chart.js` moves the ride cursor and the hover circle on the server-rendered SVG; `app.js` wires DOM, htmx events, toasts and the settings dialog, and links the profile's hover to the map's (`Chart.onHover` ↔ `RouteMap.onHover`).
+- `map.js` has two views: `setRoute` for the active route (line, pins, rider, hover circle) and `setRoutes` for the candidate overview (one line per loop, start pin only, `highlightRoute` from card hover). `setPosition` and `setHover` are inert in the overview. The active route stays loaded while suggestions are shown; dismiss restores its map.
+- The planner has two tabs, `#tab-plan` and `#tab-suggest`, both inside one `#route-form`. From is shared; the plan pane holds Via, To and the profile, the suggest pane holds length and intensity. `setPlannerTab` toggles `#pane-plan`/`#pane-suggest`, toggles To's `required` and aborts a suggestion request if the rider leaves the tab. The ride-mode tabs share the `.mode-tabs` styling but are scoped to `#control`; never select `.mode-tabs` globally.
 
 ### The route JSON contract
 
@@ -67,6 +70,17 @@ Grade comes from the profile at the current distance, is clamped to the settings
 `internal` knows nothing about them; the whole feature is client-side. `profiles.js` holds the preset catalogue and the pure segment maths: `build(preset, params, maxGrade)` clamps the parameters to their slider ranges and the maximum-grade setting, then returns timed segments with a target grade. *Rolling hills* alternates flat and climb blocks until its duration; *staged intervals* place an optional warm-up, the rounds (flat, rising or pyramid grades) and an optional cool-down.
 
 `ride.js` drives the same grade path as the route: `profileSeconds` advances with moving time only while the ride runs in free mode, so a pause freezes the workout and another mode suspends it. The first block ramps up from 0 %, and the workout auto-finishes and saves when the clock reaches the total. Samples carry the profile's target grade, never a synthetic position. `app.js` owns the Free pane: segmented pickers, the knobs, the `localStorage` copy of the last-used values (`niemandsland.freeProfile.v1`) and the SVG strip that shows grade over time with the current block highlighted. The autosave carries the preset, the values and the segment clock so a restored ride continues the workout.
+
+### Loop suggestions
+
+The whole feature is Go plus the existing card pipeline; `internal/suggest` is the only new package.
+
+- BRouter has no round-trip profile. `geo.BRouter.Loop` uses the round-trip engine: `engineMode=4`, `roundTripDistance` (the circle radius, integer metres), `roundTripPoints=5` and `direction`. Loop length is roughly `6.1 × radius`; the factor was measured in flat terrain.
+- `suggest.Generate` makes up to six sequential calls (parallel calls can make the public instance kill its own thread), each with its own 30 s timeout; the handler stops at 75 s and returns what exists. A failed call is skipped; only an all-call failure is an error, and an all-filtered result is an empty list.
+- Loops under 3 km or outside 0.5×–2× the requested length are dropped. Levels are measured from the finished profile: hard above 25 m/km or 15 % of points over +6 %, easy below 10 m/km and under 5 % steep, moderate otherwise. Ranking is level gap, then metres per kilometre outside the requested band, then length. Dedupe drops a loop sharing more than 60 % of its points on a 44 m grid with one already kept.
+- Keep 3 candidates. Names are `<short start label> loop`; picking saves the route like any other. The browser disables Suggest and Pick while a ride is running or paused.
+- `chart.MiniProfile` draws the card sparkline. Candidate cards carry `data-route` with the normal client JSON, so `app.js` computes the time estimate and feeds `RouteMap.setRoutes` without a second request. Cards sit in `#suggestions` below the map. `ColorIndex` (candidate index mod 3) drives the card accent, swatch and sparkline, matching `.map-line.is-alt-0/1/2` (blue, orange, cyan). The level badge keeps the green/amber/red intensity colours.
+- The bearing of the first loop is random per request (`Config.SuggestBearing` overrides it in tests), and the rest are spaced evenly, so pressing Suggest again explores other sides of the start.
 
 ### Rides and storage
 

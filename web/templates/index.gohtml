@@ -68,10 +68,17 @@
           </div>
           <p class="hint" id="map-hint" hidden>Map tiles could not be loaded. The route line is still shown.</p>
         </div>
+
+        <div id="suggestions" aria-live="polite"></div>
       </section>
 
       <section class="panel planner" id="planner" aria-labelledby="planner-title">
-        <h2 class="panel-title" id="planner-title">Plan a route</h2>
+        <h2 class="panel-title" id="planner-title">Route planner</h2>
+        <div class="mode-tabs planner-tabs is-two" role="tablist" aria-label="Route planner mode">
+          <button type="button" role="tab" id="tab-plan" data-planner="plan" aria-controls="pane-plan" aria-selected="true">Plan a route</button>
+          <button type="button" role="tab" id="tab-suggest" data-planner="suggest" aria-controls="pane-suggest" aria-selected="false" tabindex="-1">Suggest a route</button>
+        </div>
+
         <form id="route-form"
               hx-post="/routes"
               hx-target="#route-result"
@@ -80,7 +87,7 @@
               hx-sync="this:drop">
           <div class="field">
             <label class="label" for="from-label">From</label>
-            <div class="control">
+            <div class="control with-button">
               <input class="input" id="from-label" name="from_label" type="text" required autocomplete="off"
                      placeholder="Address or place" data-place="from"
                      hx-get="/geocode?field=from"
@@ -88,58 +95,96 @@
                      hx-target="#from-suggest"
                      hx-params="from_label"
                      hx-sync="this:replace">
+              <button type="button" class="button is-small location-button" data-action="use-position"
+                      aria-label="Use current position as the start" title="Use current position">
+                <svg class="icon" aria-hidden="true"><use href="#i-locate"/></svg>
+              </button>
             </div>
             <input type="hidden" name="from_lat" id="from-lat">
             <input type="hidden" name="from_lon" id="from-lon">
             <div class="suggest" id="from-suggest"></div>
           </div>
 
-          <div class="field">
-            <label class="label" for="via-label">Via <span class="optional">(optional)</span></label>
-            <div class="control">
-              <input class="input" id="via-label" name="via_label" type="text" autocomplete="off"
-                     placeholder="Waypoint" data-place="via"
-                     hx-get="/geocode?field=via"
-                     hx-trigger="input changed delay:350ms"
-                     hx-target="#via-suggest"
-                     hx-params="via_label"
-                     hx-sync="this:replace">
+          <div class="mode-pane planner-pane" id="pane-plan" role="tabpanel" aria-labelledby="tab-plan">
+            <div class="field">
+              <label class="label" for="via-label">Via <span class="optional">(optional)</span></label>
+              <div class="control">
+                <input class="input" id="via-label" name="via_label" type="text" autocomplete="off"
+                       placeholder="Waypoint" data-place="via"
+                       hx-get="/geocode?field=via"
+                       hx-trigger="input changed delay:350ms"
+                       hx-target="#via-suggest"
+                       hx-params="via_label"
+                       hx-sync="this:replace">
+              </div>
+              <input type="hidden" name="via_lat" id="via-lat">
+              <input type="hidden" name="via_lon" id="via-lon">
+              <div class="suggest" id="via-suggest"></div>
             </div>
-            <input type="hidden" name="via_lat" id="via-lat">
-            <input type="hidden" name="via_lon" id="via-lon">
-            <div class="suggest" id="via-suggest"></div>
-          </div>
 
-          <div class="field">
-            <label class="label" for="to-label">To</label>
-            <div class="control">
-              <input class="input" id="to-label" name="to_label" type="text" required autocomplete="off"
-                     placeholder="Address or place" data-place="to"
-                     hx-get="/geocode?field=to"
-                     hx-trigger="input changed delay:350ms"
-                     hx-target="#to-suggest"
-                     hx-params="to_label"
-                     hx-sync="this:replace">
+            <div class="field">
+              <label class="label" for="to-label">To</label>
+              <div class="control">
+                <input class="input" id="to-label" name="to_label" type="text" required autocomplete="off"
+                       placeholder="Address or place" data-place="to"
+                       hx-get="/geocode?field=to"
+                       hx-trigger="input changed delay:350ms"
+                       hx-target="#to-suggest"
+                       hx-params="to_label"
+                       hx-sync="this:replace">
+              </div>
+              <input type="hidden" name="to_lat" id="to-lat">
+              <input type="hidden" name="to_lon" id="to-lon">
+              <div class="suggest" id="to-suggest"></div>
             </div>
-            <input type="hidden" name="to_lat" id="to-lat">
-            <input type="hidden" name="to_lon" id="to-lon">
-            <div class="suggest" id="to-suggest"></div>
-          </div>
 
-          <div class="field">
-            <label class="label" for="profile">Bike profile</label>
-            <div class="control">
-              <div class="select is-fullwidth">
-                <select id="profile" name="profile">
-                  {{range .Profiles}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
-                </select>
+            <div class="field">
+              <label class="label" for="profile">Bike profile</label>
+              <div class="control">
+                <div class="select is-fullwidth">
+                  <select id="profile" name="profile">
+                    {{range .Profiles}}<option value="{{.Value}}">{{.Label}}</option>{{end}}
+                  </select>
+                </div>
               </div>
             </div>
+
+            <div class="form-actions">
+              <button type="submit" class="button is-primary">Plan route</button>
+              <span id="route-spinner" class="htmx-indicator spinner" aria-hidden="true"></span>
+            </div>
           </div>
 
-          <div class="form-actions">
-            <button type="submit" class="button is-primary">Plan route</button>
-            <span id="route-spinner" class="htmx-indicator spinner" aria-hidden="true"></span>
+          <div class="mode-pane planner-pane" id="pane-suggest" role="tabpanel" aria-labelledby="tab-suggest" hidden>
+            <p class="hint">Loops start and finish at the From point. Via and To are ignored.</p>
+            <div class="field">
+              <span class="label" id="suggest-length-label">Length</span>
+              <div class="seg-picker is-4" role="group" aria-labelledby="suggest-length-label">
+                <button type="button" class="seg-option" data-suggest-length="10000" aria-pressed="false">10 km</button>
+                <button type="button" class="seg-option" data-suggest-length="20000" aria-pressed="true">20 km</button>
+                <button type="button" class="seg-option" data-suggest-length="40000" aria-pressed="false">40 km</button>
+                <button type="button" class="seg-option" data-suggest-length="60000" aria-pressed="false">60 km</button>
+              </div>
+            </div>
+            <div class="field">
+              <span class="label" id="suggest-level-label">Intensity</span>
+              <div class="seg-picker" role="group" aria-labelledby="suggest-level-label">
+                <button type="button" class="seg-option" data-suggest-level="easy" aria-pressed="false">Easy</button>
+                <button type="button" class="seg-option" data-suggest-level="moderate" aria-pressed="true">Moderate</button>
+                <button type="button" class="seg-option" data-suggest-level="hard" aria-pressed="false">Hard</button>
+              </div>
+            </div>
+            <input type="hidden" name="length" id="suggest-length" value="20000">
+            <input type="hidden" name="intensity" id="suggest-intensity" value="moderate">
+            <div class="form-actions">
+              <button type="button" class="button" id="suggest-button"
+                      hx-post="/suggestions"
+                      hx-include="#route-form"
+                      hx-target="#suggestions"
+                      hx-swap="innerHTML"
+                      hx-indicator="#suggest-spinner">Suggest loops</button>
+              <span id="suggest-spinner" class="htmx-indicator spinner" aria-hidden="true"></span>
+            </div>
           </div>
         </form>
 

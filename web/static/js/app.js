@@ -283,7 +283,7 @@
 
   // Mode tabs.
   function renderMode(mode) {
-    $$('.mode-tabs [role="tab"]').forEach(function (tab) {
+    $$('#control .mode-tabs [role="tab"]').forEach(function (tab) {
       const selected = tab.dataset.mode === mode;
       tab.setAttribute('aria-selected', selected ? 'true' : 'false');
       tab.tabIndex = selected ? 0 : -1;
@@ -293,7 +293,7 @@
     });
   }
 
-  $$('.mode-tabs [role="tab"]').forEach(function (tab, index, tabs) {
+  $$('#control .mode-tabs [role="tab"]').forEach(function (tab, index, tabs) {
     tab.addEventListener('click', function () {
       Ride.setMode(tab.dataset.mode);
     });
@@ -599,6 +599,12 @@
     document.body.dataset.mode = s.mode;
     renderControls(s);
     updateProfile(s);
+    updateSuggestAvailability(s);
+    // A ride owns the map: candidate loops give way when one starts.
+    if (s.status !== 'idle') {
+      const box = $('#suggestions');
+      if (box && box.children.length) dismissSuggestions();
+    }
   }
 
   setInterval(render, REFRESH_MS);
@@ -685,7 +691,165 @@
     if (fromRouteForm(event)) planButton.disabled = false;
   });
 
+  // --- loop suggestions ----------------------------------------------------
+
+  const plannerTabs = $$('#planner .planner-tabs [role="tab"]');
+
+  // Plan and Suggest are separate panes of one form: From is shared, the
+  // rest belongs to a tab.
+  function setPlannerTab(mode) {
+    plannerTabs.forEach(function (tab) {
+      const selected = tab.dataset.planner === mode;
+      tab.setAttribute('aria-selected', selected ? 'true' : 'false');
+      tab.tabIndex = selected ? 0 : -1;
+    });
+    const plan = mode !== 'suggest';
+    $('#pane-plan').hidden = !plan;
+    $('#pane-suggest').hidden = plan;
+    const to = $('#to-label');
+    if (to) to.required = plan;
+    if (plan) {
+      // A suggestion request started in the other tab must not paint its
+      // cards over the planner after the switch.
+      if (suggestPending) {
+        suggestPending = false;
+        if (suggestButton) window.htmx.trigger(suggestButton, 'htmx:abort');
+        updateSuggestAvailability(Ride.getState());
+      }
+      dismissSuggestions();
+    }
+  }
+
+  plannerTabs.forEach(function (tab, index, tabs) {
+    tab.addEventListener('click', function () {
+      setPlannerTab(tab.dataset.planner);
+    });
+    tab.addEventListener('keydown', function (event) {
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return;
+      event.preventDefault();
+      const next = tabs[(index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+      next.focus();
+      setPlannerTab(next.dataset.planner);
+    });
+  });
+
+  const suggestButton = $('#suggest-button');
+  const suggestLengthInput = $('#suggest-length');
+  const suggestLevelInput = $('#suggest-intensity');
+  const suggestLengthButtons = $$('[data-suggest-length]');
+  const suggestLevelButtons = $$('[data-suggest-level]');
+  let suggestPending = false;
+
+  function rideBusy(s) {
+    return s.status === 'running' || s.status === 'paused' || s.status === 'saving';
+  }
+
+  // A ride must not have its route swapped underneath it.
+  function updateSuggestAvailability(s) {
+    const busy = rideBusy(s) || suggestPending;
+    if (suggestButton) suggestButton.disabled = busy;
+    suggestLengthButtons.forEach(function (button) { button.disabled = busy; });
+    suggestLevelButtons.forEach(function (button) { button.disabled = busy; });
+    $$('#suggestions .suggestion-pick').forEach(function (button) { button.disabled = busy; });
+  }
+
+  function syncSegPicker(buttons, attr, value) {
+    buttons.forEach(function (button) {
+      button.setAttribute('aria-pressed', button.dataset[attr] === value ? 'true' : 'false');
+    });
+  }
+
+  suggestLengthButtons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      suggestLengthInput.value = button.dataset.suggestLength;
+      syncSegPicker(suggestLengthButtons, 'suggestLength', suggestLengthInput.value);
+    });
+  });
+  suggestLevelButtons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      suggestLevelInput.value = button.dataset.suggestLevel;
+      syncSegPicker(suggestLevelButtons, 'suggestLevel', suggestLevelInput.value);
+    });
+  });
+
+  if (suggestButton) {
+    suggestButton.addEventListener('htmx:beforeRequest', function () {
+      suggestPending = true;
+      updateSuggestAvailability(Ride.getState());
+    });
+    suggestButton.addEventListener('htmx:afterRequest', function () {
+      suggestPending = false;
+      updateSuggestAvailability(Ride.getState());
+    });
+  }
+
+  // Put the active route back on the map and drop the candidate cards.
+  function dismissSuggestions() {
+    const box = $('#suggestions');
+    if (box) box.replaceChildren();
+    RouteMap.setRoute(activeProfile || null);
+  }
+
+  function parseCardRoute(card) {
+    try {
+      return JSON.parse(card.dataset.route);
+    } catch (err) {
+      toast('The route data could not be read.', 'danger');
+      return null;
+    }
+  }
+
+  // Candidate cards carry their full route JSON, so the map can draw all
+  // of them and the time estimate can be computed here.
+  function onSuggestionsSwapped(container) {
+    const cards = $$('.suggestion-card', container);
+    if (!cards.length) {
+      // An error replaced the candidates: go back to the active route.
+      RouteMap.setRoute(activeProfile || null);
+      return;
+    }
+    const profiles = [];
+    cards.forEach(function (card) {
+      const profile = parseCardRoute(card);
+      if (!profile) return;
+      profiles.push(profile);
+      const est = $('[data-route-estimate]', card);
+      if (est) {
+        const seconds = SIM.estimateTime(profile, estimate.powerW, estimate.massKg, estimate.crr, estimate.cw);
+        est.textContent = seconds == null ? '–' : SIM.formatDuration(seconds * 1000);
+      }
+    });
+    if (profiles.length) RouteMap.setRoutes(profiles);
+  }
+
+  const positionButton = $('[data-action="use-position"]');
+  if (positionButton) {
+    positionButton.addEventListener('click', function () {
+      if (!navigator.geolocation) {
+        toast('This browser has no location service.', 'danger');
+        return;
+      }
+      positionButton.disabled = true;
+      navigator.geolocation.getCurrentPosition(function (pos) {
+        positionButton.disabled = false;
+        $('#from-label').value = 'Current position';
+        $('#from-lat').value = pos.coords.latitude.toFixed(6);
+        $('#from-lon').value = pos.coords.longitude.toFixed(6);
+        $('#from-suggest').replaceChildren();
+        toast('Start point set to your current position.');
+      }, function (err) {
+        positionButton.disabled = false;
+        toast(err && err.message ? 'Location unavailable: ' + err.message : 'Location unavailable.', 'danger');
+      }, { timeout: 15000, maximumAge: 60000 });
+    });
+  }
+
   function onRouteSwapped(container) {
+    // A picked suggestion becomes the active route; the candidate list has
+    // done its job. Planning a normal route clears it the same way.
+    const pickBox = $('#suggestions');
+    if (pickBox) pickBox.replaceChildren();
+    suggestPending = false;
     const card = $('.route-card', container);
     if (!card) {
       activeProfile = null;
@@ -699,13 +863,8 @@
       }
       return;
     }
-    let profile;
-    try {
-      profile = JSON.parse(card.dataset.route);
-    } catch (err) {
-      toast('The route data could not be read.', 'danger');
-      return;
-    }
+    const profile = parseCardRoute(card);
+    if (!profile) return;
     activeProfile = profile;
     Ride.setRoute(profile);
     Chart.attach(card, profile);
@@ -721,6 +880,7 @@
   document.body.addEventListener('htmx:afterSwap', function (event) {
     const target = event.detail.target;
     if (target.id === 'route-result') onRouteSwapped(target);
+    if (target.id === 'suggestions') onSuggestionsSwapped(target);
     if (target.id === 'rides-list' || target.id === 'ride-result') localTime();
     if (target.id === 'settings-body') {
       // The server rejected the form: put the cursor on the first problem.
@@ -752,6 +912,11 @@
       window.htmx.ajax('GET', '/partials/route-empty', { target: '#route-result', swap: 'innerHTML' });
       return;
     }
+    const dismiss = event.target.closest('[data-action="dismiss-suggestions"]');
+    if (dismiss) {
+      dismissSuggestions();
+      return;
+    }
     const pick = event.target.closest('[data-pick]');
     if (pick) {
       const field = pick.dataset.field;
@@ -764,6 +929,18 @@
     }
     // The list stays open while the field that owns it has the cursor.
     if (!event.target.closest('.suggest') && !event.target.closest('[data-place]')) closeSuggestions();
+  });
+
+  // Hovering a candidate card brings its loop forward on the shared map.
+  document.addEventListener('pointerover', function (event) {
+    const card = event.target.closest('.suggestion-card');
+    if (card) RouteMap.highlightRoute(card.dataset.suggestId);
+  });
+  document.addEventListener('pointerout', function (event) {
+    const card = event.target.closest('.suggestion-card');
+    if (!card) return;
+    if (event.relatedTarget && card.contains(event.relatedTarget)) return;
+    RouteMap.highlightRoute(null);
   });
 
   // Typing after picking a suggestion invalidates the stored coordinates.

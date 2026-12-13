@@ -11,6 +11,7 @@ import (
 	"html/template"
 	"io/fs"
 	"log"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -25,6 +26,7 @@ import (
 	"niemandsland/internal/ride"
 	"niemandsland/internal/routes"
 	"niemandsland/internal/settings"
+	"niemandsland/internal/suggest"
 	"niemandsland/internal/tiles"
 	"niemandsland/web"
 )
@@ -38,19 +40,25 @@ type Config struct {
 	// HTTPClient is used for the routing and geocoding services.
 	HTTPClient *http.Client
 	Logger     *log.Logger
+	// SuggestBearing returns the direction of the first suggested loop in
+	// degrees. Tests set it to keep the request reproducible; nil means a
+	// random bearing, so pressing the button again explores other sides.
+	SuggestBearing func() float64
 }
 
 // Server wires the stores, the upstream services and the templates.
 type Server struct {
-	cfg      Config
-	tpl      *template.Template
-	routes   *routes.Store
-	rides    *ride.Store
-	settings *settings.Store
-	brouter  *geo.BRouter
-	photon   *geo.Photon
-	handler  http.Handler
-	log      *log.Logger
+	cfg         Config
+	tpl         *template.Template
+	routes      *routes.Store
+	rides       *ride.Store
+	settings    *settings.Store
+	suggestions *suggest.Store
+	brouter     *geo.BRouter
+	photon      *geo.Photon
+	bearing     func() float64
+	handler     http.Handler
+	log         *log.Logger
 }
 
 // New builds a Server.
@@ -80,15 +88,21 @@ func New(cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("static files: %w", err)
 	}
 
+	bearing := cfg.SuggestBearing
+	if bearing == nil {
+		bearing = func() float64 { return float64(rand.Intn(360)) }
+	}
 	s := &Server{
-		cfg:      cfg,
-		tpl:      tpl,
-		routes:   routeStore,
-		rides:    rideStore,
-		settings: settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
-		brouter:  &geo.BRouter{Client: cfg.HTTPClient},
-		photon:   &geo.Photon{BaseURL: cfg.PhotonURL, Client: cfg.HTTPClient},
-		log:      logger,
+		cfg:         cfg,
+		tpl:         tpl,
+		routes:      routeStore,
+		rides:       rideStore,
+		settings:    settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
+		suggestions: suggest.NewStore(20, 30*time.Minute),
+		brouter:     &geo.BRouter{Client: cfg.HTTPClient},
+		photon:      &geo.Photon{BaseURL: cfg.PhotonURL, Client: cfg.HTTPClient},
+		bearing:     bearing,
+		log:         logger,
 	}
 
 	mux := http.NewServeMux()
@@ -105,6 +119,9 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("POST /routes", s.handleRouteCreate)
 	mux.HandleFunc("GET /routes/{id}", s.handleRouteGet)
 	mux.HandleFunc("DELETE /routes/{id}", s.handleRouteDelete)
+
+	mux.HandleFunc("POST /suggestions", s.handleSuggest)
+	mux.HandleFunc("POST /suggestions/{token}/pick/{index}", s.handleSuggestPick)
 
 	mux.HandleFunc("GET /partials/rides", s.handleRidesList)
 	mux.HandleFunc("POST /api/rides", s.handleRideCreate)
@@ -175,6 +192,24 @@ type routeCardData struct {
 	JSON       string
 	OOB        bool
 	RoutesList routesListData
+}
+
+type suggestionCard struct {
+	Index      int
+	ColorIndex int
+	Route      *routes.Route
+	JSON       string
+	Chart      chart.Mini
+	LevelLabel string
+	LevelClass string
+}
+
+type suggestionsListData struct {
+	Token          string
+	Cards          []suggestionCard
+	StartLabel     string
+	LengthKM       string
+	RequestedLabel string
 }
 
 type errorData struct {
@@ -445,6 +480,145 @@ func (s *Server) handleRouteCreate(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "route_card", routeCardData{
 		Route:      route,
 		Chart:      chart.New(profilePoints),
+		JSON:       route.ClientJSON(),
+		OOB:        true,
+		RoutesList: routesListData{OOB: true, Routes: list},
+	})
+}
+
+// suggestLengths are the loop lengths the interface offers, in metres.
+var suggestLengths = []float64{10000, 20000, 40000, 60000}
+
+// parseSuggestLength accepts one of the offered lengths; anything else
+// falls back to 20 km.
+func parseSuggestLength(s string) float64 {
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err == nil {
+		for _, l := range suggestLengths {
+			if v == l {
+				return l
+			}
+		}
+	}
+	return 20000
+}
+
+func (s *Server) suggestError(w http.ResponseWriter, message string) {
+	s.render(w, "suggestions_error", errorData{Message: message})
+}
+
+// handleSuggest generates loops around the start point and renders them as
+// cards. Each candidate carries its route JSON, so the browser can draw all
+// of them on the map at once.
+func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
+	if !requireHTMX(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	if err := r.ParseForm(); err != nil {
+		s.suggestError(w, "The form could not be read.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 75*time.Second)
+	defer cancel()
+
+	if strings.TrimSpace(r.FormValue("from_label")) == "" {
+		s.suggestError(w, "Enter a start point for the loops.")
+		return
+	}
+	from, err := s.resolvePlace(ctx, r, "from")
+	if err != nil {
+		s.suggestError(w, sentence(err.Error()))
+		return
+	}
+	profile := r.FormValue("profile")
+	if !geo.ValidProfile(profile) {
+		profile = "trekking"
+	}
+	length := parseSuggestLength(r.FormValue("length"))
+	level := suggest.ParseLevel(r.FormValue("intensity"))
+
+	brouter := *s.brouter
+	brouter.BaseURL = s.loadSettings().BRouterURL
+	candidates, err := suggest.Generate(ctx, &brouter, suggest.Options{
+		Start:        from,
+		Profile:      profile,
+		LengthM:      length,
+		Level:        level,
+		Name:         shortLabel(from) + " loop",
+		StartBearing: s.bearing(),
+		Calls:        suggest.Calls,
+		CallTimeout:  30 * time.Second,
+	})
+	if err != nil {
+		s.log.Printf("suggest loops: %s", errorChain(err))
+		s.suggestError(w, "Loops could not be suggested. "+sentence(err.Error()))
+		return
+	}
+	if len(candidates) == 0 {
+		s.suggestError(w, "No loops matched near "+shortLabel(from)+". Try another length or intensity.")
+		return
+	}
+
+	set := &suggest.Set{Start: from, Profile: profile, LengthM: length, Level: level, Candidates: candidates}
+	token := s.suggestions.Put(set)
+	cards := make([]suggestionCard, len(candidates))
+	for i, c := range candidates {
+		cards[i] = suggestionCard{
+			Index:      i,
+			ColorIndex: i % 3,
+			Route:      c.Route,
+			JSON:       c.Route.ClientJSON(),
+			Chart:      chart.MiniProfile(c.Route.GeoProfile()),
+			LevelLabel: c.Level.Label(),
+			LevelClass: c.Level.Class(),
+		}
+	}
+	s.render(w, "suggestions_list", suggestionsListData{
+		Token:          token,
+		Cards:          cards,
+		StartLabel:     shortLabel(from),
+		LengthKM:       strconv.FormatFloat(length/1000, 'f', 0, 64),
+		RequestedLabel: level.Label(),
+	})
+}
+
+// suggestPickError keeps a failed pick inside the suggestion block. The
+// active route card must survive a stale token.
+func (s *Server) suggestPickError(w http.ResponseWriter, message string) {
+	w.Header().Set("HX-Retarget", "#suggestions")
+	s.suggestError(w, message)
+}
+
+// handleSuggestPick saves the chosen candidate exactly like a planned
+// route, so the normal route card and saved-routes list take over.
+func (s *Server) handleSuggestPick(w http.ResponseWriter, r *http.Request) {
+	if !requireHTMX(w, r) {
+		return
+	}
+	set, ok := s.suggestions.Get(r.PathValue("token"))
+	if !ok {
+		s.suggestPickError(w, "These suggestions have expired. Generate new loops.")
+		return
+	}
+	idx, err := strconv.Atoi(r.PathValue("index"))
+	if err != nil || idx < 0 || idx >= len(set.Candidates) {
+		s.suggestPickError(w, "These suggestions have expired. Generate new loops.")
+		return
+	}
+	route := set.Candidates[idx].Route
+	if err := s.routes.Save(route); err != nil {
+		s.log.Printf("save suggested route: %v", err)
+		s.suggestPickError(w, "The route could not be saved.")
+		return
+	}
+	list, err := s.routes.List()
+	if err != nil {
+		s.log.Printf("list routes: %v", err)
+	}
+	s.render(w, "route_card", routeCardData{
+		Route:      route,
+		Chart:      chart.New(route.GeoProfile()),
 		JSON:       route.ClientJSON(),
 		OOB:        true,
 		RoutesList: routesListData{OOB: true, Routes: list},

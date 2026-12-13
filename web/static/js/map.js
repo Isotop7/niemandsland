@@ -195,7 +195,7 @@
       view.map.fitBounds(view.line.getBounds(), { padding: [40, 40], animate: !!animate });
       view.fitScale = scaleForZoom(view.map.getZoom(), view.map.getCenter().lat, minSide());
     } else {
-      const centre = view.follow ? view.marker.getLatLng() : view.map.getCenter();
+      const centre = view.follow && view.marker ? view.marker.getLatLng() : view.map.getCenter();
       view.map.setView(centre, zoomForScale(view.scale, centre.lat, minSide()), { animate: !!animate });
     }
     updateBar();
@@ -226,7 +226,7 @@
   }
 
   function recenter() {
-    if (!view) return;
+    if (!view || !view.marker) return;
     view.follow = true;
     if (view.animating) {
       view.pending = true;
@@ -277,7 +277,7 @@
   // null. This does not notify the listener, so the chart can drive it
   // without a loop.
   function setHover(dist) {
-    if (!view) return;
+    if (!view || view.multi) return;
     if (dist == null || !Number.isFinite(dist)) {
       clearHover();
       return;
@@ -292,11 +292,26 @@
   // The pointer's position over the map, turned into a distance along the
   // route. Throttled to one update per frame: Leaflet fires moves fast.
   function hoverAt(point) {
-    if (!view || !view.projected || view.projected.length < 2) return;
+    if (!view || view.multi || !view.projected || view.projected.length < 2) return;
     const hit = nearestOnPath(point.x, point.y, view.projected);
     const dist = Math.min(view.route.length, (hit.i + hit.t) * view.route.step);
     placeHover(dist);
     if (hoverListener) hoverListener(dist);
+  }
+
+  function mapOptions() {
+    return {
+      // Zoom levels are fractions of a level, so each step is an exact
+      // distance rather than whatever a whole level happens to show.
+      zoomSnap: 0,
+      zoomControl: false,
+      // The page scrolls past the map; zooming is done with the buttons.
+      scrollWheelZoom: false,
+      doubleClickZoom: false,
+      boxZoom: false,
+      touchZoom: false,
+      keyboard: false,
+    };
   }
 
   function build(route) {
@@ -308,18 +323,7 @@
     const last = points[points.length - 1];
     const theme = currentTheme();
 
-    const map = L.map(mapEl, {
-      // Zoom levels are fractions of a level, so each step is an exact
-      // distance rather than whatever a whole level happens to show.
-      zoomSnap: 0,
-      zoomControl: false,
-      // The page scrolls past the map; zooming is done with the buttons.
-      scrollWheelZoom: false,
-      doubleClickZoom: false,
-      boxZoom: false,
-      touchZoom: false,
-      keyboard: false,
-    });
+    const map = L.map(mapEl, mapOptions());
     // Leaflet only puts layers on the map once it has a view.
     map.setView(points[0], 12);
     const tiles = createTiles(map, theme);
@@ -447,6 +451,106 @@
     }
   }
 
+  // Show several candidate loops at once, each in its own colour. The map
+  // has no rider and no hover circle in this mode: the cards drive the
+  // highlight instead.
+  function buildMany(routes) {
+    const L = window.L;
+    const mapEl = byId('route-map');
+    const theme = currentTheme();
+    const map = L.map(mapEl, mapOptions());
+    const start = [routes[0].lat[0], routes[0].lon[0]];
+    map.setView(start, 12);
+    const tiles = createTiles(map, theme);
+
+    const lines = {};
+    const group = L.featureGroup().addTo(map);
+    routes.forEach(function (route, i) {
+      const points = route.lat.map(function (lat, j) {
+        return [lat, route.lon[j]];
+      });
+      const line = L.polyline(points, {
+        className: 'map-line is-alt is-alt-' + (i % 3),
+        interactive: false,
+      }).addTo(map);
+      group.addLayer(line);
+      if (route.id) lines[route.id] = line;
+    });
+    L.marker(start, {
+      icon: L.divIcon({ className: 'map-pin is-start', html: 'A', iconSize: [24, 24], iconAnchor: [12, 12] }),
+      interactive: false,
+      keyboard: false,
+    }).addTo(map);
+
+    view = {
+      map: map,
+      L: L,
+      route: null,
+      points: [],
+      line: group,
+      done: null,
+      marker: null,
+      hover: null,
+      hoverOn: false,
+      projected: null,
+      arrow: null,
+      scale: ROUTE,
+      fitScale: Infinity,
+      follow: true,
+      riding: false,
+      doneDist: 0,
+      animating: false,
+      pending: false,
+      theme: theme,
+      tiles: tiles,
+      multi: true,
+      lines: lines,
+    };
+
+    map.on('resize', function () {
+      applyView(false);
+    });
+    map.on('zoomanim', function () {
+      view.animating = true;
+    });
+    map.on('zoomend', function () {
+      view.animating = false;
+      if (view.pending) {
+        view.pending = false;
+        applyView(false);
+      }
+    });
+    mapEl.addEventListener('keydown', onMapKey);
+    applyView(false);
+  }
+
+  // Show candidate loops, or hide the map when the list is empty.
+  function setRoutes(routes) {
+    destroy();
+    const usable = (Array.isArray(routes) ? routes : []).filter(function (route) {
+      return route && Array.isArray(route.lat) && route.lat.length > 1 && Array.isArray(route.lon);
+    });
+    const ok = !!window.L && usable.length > 0;
+    byId('map-panel').hidden = !ok;
+    if (!ok) return;
+    try {
+      buildMany(usable);
+    } catch (err) {
+      destroy();
+      byId('map-panel').hidden = true;
+      if (window.console) console.error('map: ' + err.message);
+    }
+  }
+
+  // Emphasise one candidate loop; null restores every line to equal weight.
+  function highlightRoute(id) {
+    if (!view || !view.lines) return;
+    Object.keys(view.lines).forEach(function (key) {
+      const el = view.lines[key].getElement();
+      if (el) el.classList.toggle('is-highlighted', key === id);
+    });
+  }
+
   // Switch the tile set when the page changes theme. The route, the rider
   // and the hover circle stay where they are.
   function setTheme(theme) {
@@ -459,7 +563,7 @@
 
   // Move the position marker to a distance along the route.
   function setPosition(dist, riding) {
-    if (!view) return;
+    if (!view || view.multi) return;
     const wasFollowing = view.follow;
     // A ride that starts is followed again, even after looking around.
     if (riding && !view.riding) view.follow = true;
@@ -499,6 +603,8 @@
     bearing: bearing,
     nearestOnPath: nearestOnPath,
     setRoute: setRoute,
+    setRoutes: setRoutes,
+    highlightRoute: highlightRoute,
     setPosition: setPosition,
     setTheme: setTheme,
     setHover: setHover,

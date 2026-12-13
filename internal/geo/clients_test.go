@@ -50,6 +50,65 @@ func TestBRouterRoute(t *testing.T) {
 	}
 }
 
+func TestBRouterLoop(t *testing.T) {
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"type":"FeatureCollection","features":[{
+			"type":"Feature",
+			"geometry":{"type":"LineString","coordinates":[[8.69,49.41,111.0],[8.68,49.42,120.0],[8.69,49.41,111.0]]},
+			"properties":{"track-length":"9642","filtered ascend":"10","total-time":"1654"}
+		}]}`))
+	}))
+	defer srv.Close()
+
+	b := &BRouter{BaseURL: srv.URL + "/brouter", Client: srv.Client()}
+	res, err := b.Loop(context.Background(), Place{Label: "A", Lat: 49.41, Lon: 8.69}, "trekking", 1600, 270)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"lonlats=8.690000%2C49.410000",
+		"profile=trekking",
+		"engineMode=4",
+		"roundTripDistance=1600",
+		"roundTripPoints=5",
+		"direction=270",
+		"format=geojson",
+	} {
+		if !strings.Contains(gotQuery, want) {
+			t.Errorf("query %q lacks %q", gotQuery, want)
+		}
+	}
+	if res.Length != 9642 || res.Ascent != 10 {
+		t.Errorf("properties = %.0f m, %.0f m", res.Length, res.Ascent)
+	}
+}
+
+func TestBRouterLoopBearingWraps(t *testing.T) {
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"features":[{"geometry":{"coordinates":[[8.69,49.41,100],[8.69,49.41,100]]}}]}`))
+	}))
+	defer srv.Close()
+	b := &BRouter{BaseURL: srv.URL, Client: srv.Client()}
+	if _, err := b.Loop(context.Background(), Place{Lat: 49.41, Lon: 8.69}, "trekking", 100, -10); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(gotQuery, "direction=350") {
+		t.Errorf("query %q lacks a wrapped bearing", gotQuery)
+	}
+	if _, err := b.Loop(context.Background(), Place{Lat: 49.41, Lon: 8.69}, "trekking", 0, 0); err == nil {
+		t.Error("a loop without a radius must fail")
+	}
+	if _, err := b.Loop(context.Background(), Place{Lat: 49.41, Lon: 8.69}, "nope", 100, 0); err == nil {
+		t.Error("an unknown profile must fail")
+	}
+}
+
 func TestBRouterErrors(t *testing.T) {
 	tests := []struct {
 		name    string

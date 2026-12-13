@@ -1,0 +1,48 @@
+{{define "suggestions_list"}}
+<div class="suggestions" data-token="{{.Token}}">
+  <div class="suggestions-head">
+    <div>
+      <h3 class="panel-subtitle">Suggested loops</h3>
+      <p class="hint">{{.LengthKM}} km loops near {{.StartLabel}}, aimed at {{.RequestedLabel}}. Each card shows the intensity the loop actually has.</p>
+    </div>
+    <button type="button" class="button is-small" data-action="dismiss-suggestions">Dismiss</button>
+  </div>
+  <ul class="suggestion-items">
+    {{range .Cards}}
+    <li>
+      <article class="suggestion-card is-color-{{.ColorIndex}}" data-suggest-id="{{.Route.ID}}" data-route="{{.JSON}}">
+        <button type="button" class="suggestion-pick"
+                hx-post="/suggestions/{{$.Token}}/pick/{{.Index}}"
+                hx-target="#route-result"
+                hx-swap="innerHTML"
+                aria-label="Load this {{.LevelLabel}} loop of {{km .Route.Length}} kilometres">
+          <span class="suggestion-top">
+            <span class="suggestion-label">
+              <span class="suggestion-swatch is-color-{{.ColorIndex}}" aria-hidden="true"></span>
+              <span class="suggestion-name">{{.Route.Name}}</span>
+            </span>
+            <span class="level-badge is-{{.LevelClass}}">{{.LevelLabel}}</span>
+          </span>
+          <span class="suggestion-meta">{{km .Route.Length}} km · {{m .Route.Ascent}} m up · steepest {{pct .Route.MaxGrade}} %</span>
+          <span class="suggestion-est">Estimated <b data-route-estimate>–</b> at the settings' power</span>
+          <svg class="mini-chart" viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true">
+            <path class="mini-area" d="{{.Chart.Area}}"/>
+            <path class="mini-line" d="{{.Chart.Line}}"/>
+          </svg>
+        </button>
+      </article>
+    </li>
+    {{end}}
+  </ul>
+</div>
+{{end}}
+
+{{define "suggestions_error"}}
+<div class="suggestions">
+  <div class="notice is-danger" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.Message}}</p>
+  </div>
+  <button type="button" class="button is-small" data-action="dismiss-suggestions">Dismiss</button>
+</div>
+{{end}}

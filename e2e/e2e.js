@@ -433,6 +433,39 @@ async function run() {
   await page.keyboard.press('ArrowRight');
   check((await page.locator('.chart-tip').textContent()) !== tip, 'arrow keys move the tooltip');
 
+  console.log('== suggested loops');
+  check(await page.inputValue('#from-lat') !== '', 'the start point of the suggestions is stored');
+  await page.click('#tab-suggest');
+  check(await page.locator('#pane-suggest').isVisible() && await page.locator('#pane-plan').isHidden(), 'the Suggest tab shows its own controls');
+  check(await page.locator('#tab-suggest').getAttribute('aria-selected') === 'true', 'the Suggest tab is selected');
+  await page.click('[data-suggest-length="10000"]');
+  await page.click('[data-suggest-level="moderate"]');
+  await page.click('#suggest-button');
+  await page.waitForSelector('#suggestions .suggestion-card', { timeout: 150000 });
+  const cardCount = await page.locator('#suggestions .suggestion-card').count();
+  check(cardCount >= 1 && cardCount <= 3, 'loops are suggested: ' + cardCount);
+  check(await page.locator('#suggestions .level-badge').count() === cardCount, 'each loop has an intensity badge');
+  check(await page.locator('#suggestions .mini-chart').count() === cardCount, 'each loop has a height profile');
+  check(await page.locator('#suggestions .suggestion-swatch').count() === cardCount, 'each loop has its map colour');
+  check(await page.locator('#suggestions [data-route-estimate]').first().textContent().then(function (t) { return /\d+:\d\d/.test(t); }), 'each loop shows a time estimate');
+  check(await page.locator('#route-map .map-line.is-alt').count() === cardCount && await page.locator('#route-map .map-pin').count() === 1, 'the map shows the candidate loops');
+  const swatchColors = await page.evaluate(function () {
+    return Array.from(document.querySelectorAll('#suggestions .suggestion-swatch')).map(function (el) { return getComputedStyle(el).backgroundColor; });
+  });
+  const lineStroke = await page.evaluate(function () {
+    return Array.from(document.querySelectorAll('#route-map .map-line.is-alt')).map(function (el) { return getComputedStyle(el).stroke; });
+  });
+  check(swatchColors.length === lineStroke.length && swatchColors.every(function (c, i) { return c === lineStroke[i]; }), 'card colours match the map lines: ' + JSON.stringify(swatchColors) + ' vs ' + JSON.stringify(lineStroke));
+  check(await page.locator('#route-result .route-card').count() === 1, 'the active route stays loaded while suggestions are shown');
+  await page.locator('#suggestions .suggestion-card').first().hover();
+  check(await page.locator('#route-map .map-line.is-highlighted').count() === 1, 'hovering a card highlights its loop');
+  await page.click('[data-action="dismiss-suggestions"]');
+  await page.waitForFunction(function () { return document.querySelectorAll('#route-map .map-line.is-alt').length === 0; });
+  check(await page.locator('#route-map .map-line').count() === 2 && await page.locator('#route-map .map-pin').count() === 2, 'dismiss restores the active route on the map');
+  await page.click('#tab-plan');
+  check(await page.locator('#pane-plan').isVisible() && await page.locator('#pane-suggest').isHidden(), 'the Plan tab shows the destination controls again');
+  check(await page.locator('#to-label').getAttribute('required') !== null, 'To is required again in the Plan tab');
+
   console.log('== ride');
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });

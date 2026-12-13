@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -43,6 +44,42 @@ func routeJSON() string {
 	}
 	b.WriteString(`]},"properties":{"track-length":"1000","filtered ascend":"40","total-time":"200"}}]}`)
 	return b.String()
+}
+
+// loopJSON is a closed loop of lengthM metres climbing ascentM. The line
+// runs east for half the distance and back, which keeps the geometry simple
+// while BuildProfile sees the full length.
+func loopJSON(lengthM, ascentM float64) string {
+	const n = 100
+	var b strings.Builder
+	b.WriteString(`{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"LineString","coordinates":[`)
+	// One degree of longitude at 49.4 degrees latitude is about 73 km.
+	dLon := lengthM / 2 / 73000.0 / n
+	lon := 8.67
+	for i := 0; i <= n*2; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		if i <= n {
+			lon += dLon
+		} else {
+			lon -= dLon
+		}
+		d := math.Min(float64(i), float64(2*n-i)) / float64(n)
+		fmt.Fprintf(&b, "[%.7f,49.4000000,%.2f]", lon, 100+ascentM*d)
+	}
+	fmt.Fprintf(&b, `]},"properties":{"track-length":"%.0f","filtered ascend":"%.0f","total-time":"3600"}}]}`,
+		lengthM, ascentM)
+	return b.String()
+}
+
+var suggestTokenRe = regexp.MustCompile(`data-token="([^"]+)"`)
+
+func suggestForm() url.Values {
+	return url.Values{
+		"from_label": {"Hbf"}, "from_lat": {"49.4035"}, "from_lon": {"8.6754"},
+		"profile": {"trekking"}, "length": {"20000"}, "intensity": {"moderate"},
+	}
 }
 
 const photonJSON = `{"features":[
@@ -326,6 +363,152 @@ func TestPlanRouteWithCoordinates(t *testing.T) {
 	list := read(t, do(t, srv, http.MethodGet, "/partials/routes", nil))
 	if !strings.Contains(list, "Hbf → Königstuhl") || !strings.Contains(list, `id="routes-list"`) {
 		t.Errorf("saved routes:\n%s", list)
+	}
+}
+
+func TestSuggestLoops(t *testing.T) {
+	srv, up := newTestApp(t)
+	up.brouterBody = loopJSON(20000, 100)
+
+	resp := do(t, srv, http.MethodPost, "/suggestions", suggestForm())
+	body := read(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP %d\n%s", resp.StatusCode, body)
+	}
+	for _, want := range []string{
+		`class="suggestions"`,
+		`class="suggestion-card is-color-0"`,
+		`class="suggestion-swatch is-color-0"`,
+		`class="level-badge is-easy"`,
+		`Easy`,
+		`class="mini-chart"`,
+		`data-route="{&#34;id&#34;`,
+		`data-token="`,
+		`Hbf loop`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("suggestions lack %q\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, `class="route-card"`) {
+		t.Error("suggestions must not replace the active route")
+	}
+	// The loop request is the round-trip engine mode around the start.
+	for _, want := range []string{"engineMode=4", "roundTripPoints=5", "profile=trekking", "direction="} {
+		if !strings.Contains(up.brouterQuery, want) {
+			t.Errorf("BRouter query lacks %q: %s", want, up.brouterQuery)
+		}
+	}
+	// 20 km at about 6.1 m of loop per metre of radius.
+	if !strings.Contains(up.brouterQuery, "roundTripDistance=3279") {
+		t.Errorf("BRouter query radius = %q", up.brouterQuery)
+	}
+
+	// Nothing is saved until one loop is picked.
+	if list := read(t, do(t, srv, http.MethodGet, "/partials/routes", nil)); !strings.Contains(list, "No saved routes yet") {
+		t.Errorf("suggestions were saved without a pick:\n%s", list)
+	}
+
+	m := suggestTokenRe.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("no suggestion token")
+	}
+	picked := read(t, do(t, srv, http.MethodPost, "/suggestions/"+m[1]+"/pick/0", nil))
+	for _, want := range []string{`class="route-card"`, `Hbf loop`, `hx-swap-oob="true"`, `Estimated time`} {
+		if !strings.Contains(picked, want) {
+			t.Errorf("picked route lacks %q\n%s", want, picked)
+		}
+	}
+	if list := read(t, do(t, srv, http.MethodGet, "/partials/routes", nil)); !strings.Contains(list, "Hbf loop") {
+		t.Errorf("picked route not saved:\n%s", list)
+	}
+}
+
+func TestSuggestErrors(t *testing.T) {
+	t.Run("missing start", func(t *testing.T) {
+		srv, _ := newTestApp(t)
+		form := suggestForm()
+		form.Set("from_label", "")
+		body := read(t, do(t, srv, http.MethodPost, "/suggestions", form))
+		if !strings.Contains(body, `role="alert"`) || !strings.Contains(body, "Enter a start point") {
+			t.Errorf("body:\n%s", body)
+		}
+	})
+
+	t.Run("router unreachable", func(t *testing.T) {
+		srv, up := newTestApp(t)
+		up.brouterCode = http.StatusInternalServerError
+		up.brouterBody = "boom"
+		body := read(t, do(t, srv, http.MethodPost, "/suggestions", suggestForm()))
+		if !strings.Contains(body, `role="alert"`) || !strings.Contains(body, "could not be suggested") {
+			t.Errorf("body:\n%s", body)
+		}
+	})
+
+	t.Run("no loop in the length band", func(t *testing.T) {
+		srv, up := newTestApp(t)
+		up.brouterBody = loopJSON(5000, 20)
+		body := read(t, do(t, srv, http.MethodPost, "/suggestions", suggestForm()))
+		if !strings.Contains(body, "No loops matched") {
+			t.Errorf("body:\n%s", body)
+		}
+	})
+
+	t.Run("expired token", func(t *testing.T) {
+		srv, _ := newTestApp(t)
+		resp := do(t, srv, http.MethodPost, "/suggestions/does-not-exist/pick/0", nil)
+		body := read(t, resp)
+		if !strings.Contains(body, "expired") {
+			t.Errorf("body:\n%s", body)
+		}
+		// The error must not replace the active route card.
+		if got := resp.Header.Get("HX-Retarget"); got != "#suggestions" {
+			t.Errorf("HX-Retarget = %q, want #suggestions", got)
+		}
+	})
+
+	t.Run("index out of range", func(t *testing.T) {
+		srv, up := newTestApp(t)
+		up.brouterBody = loopJSON(20000, 100)
+		list := read(t, do(t, srv, http.MethodPost, "/suggestions", suggestForm()))
+		m := suggestTokenRe.FindStringSubmatch(list)
+		if m == nil {
+			t.Fatal("no token")
+		}
+		body := read(t, do(t, srv, http.MethodPost, "/suggestions/"+m[1]+"/pick/99", nil))
+		if !strings.Contains(body, "expired") {
+			t.Errorf("body:\n%s", body)
+		}
+	})
+}
+
+func TestSuggestUsesSavedBRouterAddress(t *testing.T) {
+	srv, up := newTestApp(t)
+	form := url.Values{
+		"riderKg": {"75"}, "bikeKg": {"10"}, "maxGrade": {"10"}, "crr": {"0.004"},
+		"estPowerW": {"150"}, "brouterUrl": {"http://127.0.0.1:1/brouter"},
+	}
+	do(t, srv, http.MethodPost, "/settings", form)
+	body := read(t, do(t, srv, http.MethodPost, "/suggestions", suggestForm()))
+	if !strings.Contains(body, "could not be suggested") || !strings.Contains(body, "127.0.0.1:1") {
+		t.Errorf("the suggestion must use the saved address:\n%s", body)
+	}
+	if atomic.LoadInt32(&up.brouterHits) != 0 {
+		t.Error("the fake BRouter must not be called")
+	}
+}
+
+func TestSuggestFragmentRedirectsPlainRequests(t *testing.T) {
+	srv, _ := newTestApp(t)
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.PostForm(srv.URL+"/suggestions", suggestForm())
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(t, resp)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+		t.Errorf("HTTP %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }
 

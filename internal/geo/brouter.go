@@ -54,6 +54,56 @@ func (b *BRouter) Route(ctx context.Context, places []Place, profile string) (*R
 	if !ValidProfile(profile) {
 		return nil, fmt.Errorf("unknown routing profile %q", profile)
 	}
+	parts := make([]string, len(places))
+	for i, p := range places {
+		if err := ValidateCoord(p.Lat, p.Lon); err != nil {
+			return nil, err
+		}
+		parts[i] = formatLonLat(p.Lon, p.Lat)
+	}
+	q := url.Values{}
+	q.Set("lonlats", strings.Join(parts, "|"))
+	q.Set("profile", profile)
+	q.Set("alternativeidx", "0")
+	q.Set("format", "geojson")
+	return b.fetch(ctx, q)
+}
+
+// Loop calculates a round trip that starts and ends at start. radius is the
+// distance in metres from the start to the circle on which BRouter places
+// its via points; the loop itself comes out several times longer. bearing
+// picks the side of the start the loop opens towards.
+func (b *BRouter) Loop(ctx context.Context, start Place, profile string, radius, bearing int) (*RouteResult, error) {
+	if !ValidProfile(profile) {
+		return nil, fmt.Errorf("unknown routing profile %q", profile)
+	}
+	if err := ValidateCoord(start.Lat, start.Lon); err != nil {
+		return nil, err
+	}
+	if radius <= 0 {
+		return nil, fmt.Errorf("a loop needs a positive radius")
+	}
+	bearing %= 360
+	if bearing < 0 {
+		bearing += 360
+	}
+	q := url.Values{}
+	q.Set("lonlats", formatLonLat(start.Lon, start.Lat))
+	q.Set("profile", profile)
+	q.Set("alternativeidx", "0")
+	q.Set("format", "geojson")
+	// Round trips are an engine mode, not a profile. The fixed point count
+	// is what the loop length estimate in the suggest package is calibrated
+	// against.
+	q.Set("engineMode", "4")
+	q.Set("roundTripDistance", strconv.Itoa(radius))
+	q.Set("roundTripPoints", "5")
+	q.Set("direction", strconv.Itoa(bearing))
+	return b.fetch(ctx, q)
+}
+
+// fetch sends a prepared query to BRouter and parses its GeoJSON reply.
+func (b *BRouter) fetch(ctx context.Context, q url.Values) (*RouteResult, error) {
 	base := b.BaseURL
 	if base == "" {
 		base = DefaultBRouterURL
@@ -62,18 +112,6 @@ func (b *BRouter) Route(ctx context.Context, places []Place, profile string) (*R
 	if err != nil {
 		return nil, fmt.Errorf("invalid BRouter URL: %w", err)
 	}
-	parts := make([]string, len(places))
-	for i, p := range places {
-		if err := ValidateCoord(p.Lat, p.Lon); err != nil {
-			return nil, err
-		}
-		parts[i] = formatLonLat(p.Lon, p.Lat)
-	}
-	q := u.Query()
-	q.Set("lonlats", strings.Join(parts, "|"))
-	q.Set("profile", profile)
-	q.Set("alternativeidx", "0")
-	q.Set("format", "geojson")
 	u.RawQuery = q.Encode()
 
 	body, err := get(ctx, b.client(), u.String(), "application/json")
