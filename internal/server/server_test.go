@@ -184,6 +184,43 @@ func TestIndex(t *testing.T) {
 	}
 }
 
+func TestIndexTheme(t *testing.T) {
+	srv, _ := newTestApp(t)
+	tests := []struct {
+		name   string
+		cookie string
+		want   string
+	}{
+		{"default", "", "dark"},
+		{"saved light", "light", "light"},
+		{"saved dark", "dark", "dark"},
+		{"unknown value", "blue", "dark"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, srv.URL+"/", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.cookie != "" {
+				req.AddCookie(&http.Cookie{Name: themeCookie, Value: tc.cookie})
+			}
+			resp, err := srv.Client().Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			body := read(t, resp)
+			if !strings.Contains(body, `<html lang="en" data-theme="`+tc.want+`">`) {
+				t.Errorf("index lacks data-theme=%q:\n%s", tc.want, body[:200])
+			}
+			if !strings.Contains(body, `<meta name="color-scheme" content="`+tc.want+`">`) {
+				t.Errorf("index lacks color-scheme %q", tc.want)
+			}
+		})
+	}
+}
+
 func TestStaticFiles(t *testing.T) {
 	srv, _ := newTestApp(t)
 	tests := []struct {

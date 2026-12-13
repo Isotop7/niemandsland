@@ -167,6 +167,7 @@ type settingsFormData struct {
 
 type pageData struct {
 	Boot         string
+	Theme        string
 	Profiles     []profileOption
 	RoutesList   routesListData
 	RidesList    ridesListData
@@ -335,11 +336,26 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	set := s.loadSettings()
 	s.render(w, "layout", pageData{
 		Boot:         bootJSON(set),
+		Theme:        themeFor(r),
 		Profiles:     profileOptions,
 		RoutesList:   routesListData{Routes: routeList},
 		RidesList:    ridesListData{Rides: rideList},
 		SettingsForm: settingsFormData{Settings: set, Errors: map[string]string{}},
 	})
+}
+
+// themeCookie holds the colour scheme the rider picked in the header.
+const themeCookie = "nl_theme"
+
+// themeFor returns the theme for the request: the saved choice, or the
+// dark cockpit.
+func themeFor(r *http.Request) string {
+	if c, err := r.Cookie(themeCookie); err == nil {
+		if c.Value == "light" || c.Value == "dark" {
+			return c.Value
+		}
+	}
+	return "dark"
 }
 
 // --- routes ----------------------------------------------------------------

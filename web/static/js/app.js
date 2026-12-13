@@ -653,6 +653,34 @@
     resumeBanner.hidden = true;
   });
 
+  // --- theme ----------------------------------------------------------------
+
+  // The server renders the saved theme, so the page never flashes the wrong
+  // colours. The button switches it and stores the choice in a cookie for
+  // the next page load.
+  const themeButton = $('[data-action="toggle-theme"]');
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    const scheme = document.querySelector('meta[name="color-scheme"]');
+    if (scheme) scheme.setAttribute('content', theme);
+    const color = document.querySelector('meta[name="theme-color"]');
+    if (color) color.setAttribute('content', theme === 'light' ? '#f1f4f8' : '#0b0d10');
+    document.cookie = 'nl_theme=' + theme + '; path=/; max-age=31536000; samesite=lax';
+    if (themeButton) {
+      const next = theme === 'light' ? 'dark' : 'light';
+      themeButton.setAttribute('aria-label', 'Switch to ' + next + ' mode');
+      themeButton.setAttribute('title', 'Switch to ' + next + ' mode');
+    }
+  }
+
+  if (themeButton) {
+    themeButton.addEventListener('click', function () {
+      const current = document.documentElement.getAttribute('data-theme');
+      applyTheme(current === 'light' ? 'dark' : 'light');
+    });
+  }
+
   // --- start-up ------------------------------------------------------------
 
   function localTime() {

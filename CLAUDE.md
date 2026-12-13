@@ -77,6 +77,10 @@ Grade comes from the profile at the current distance, is clamped to the settings
 
 Map tiles never reach the browser directly: `internal/tiles` fetches `/tiles/{z}/{x}/{y}.png` from the provider in the settings, caches it under `data/tiles/<provider hash>/`, and serves it; the CSP stays `img-src 'self'`. A tile URL must be HTTPS and contain `{z}`, `{x}` and `{y}`; `{key}` is replaced server-side, so the key never reaches the page. The default is CARTO dark, which needs no key. Cached tiles are served when the provider is unreachable.
 
+### Light and dark theme
+
+The cockpit is dark by default and has a light theme for daylight. The colours are tokens in `web/static/css/app.css`: `:root` holds the light values, `:root[data-theme="dark"]` the dark ones, and the `data-theme` attribute on `<html>` picks the set. The header carries a switch next to the settings button; `app.js` flips the attribute, updates the `color-scheme` and `theme-color` metas and stores the choice in the `nl_theme` cookie. The server reads that cookie when it renders the layout, so a page load never flashes the wrong colours. New colours go into the token blocks, never into a rule, so both themes stay in step.
+
 ## Testing conventions
 
 - Go tests never reach the network. `internal/geo` tests point `BRouter` and `Photon` structs at an `httptest` server. `internal/server` tests build the app with `Config.PhotonURL` and `Config.HTTPClient` from fakes, and save the fake BRouter URL as the `BRouterURL` setting, because that setting decides where routes are planned.

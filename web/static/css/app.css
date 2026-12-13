@@ -1,9 +1,10 @@
 /*
- * Niemandsland: a dark cockpit interface on top of Bulma 1.0.
+ * Niemandsland: a cockpit interface on top of Bulma 1.0.
  *
  * The screen is read from the saddle at one to two metres, so numbers are
- * large and tabular, surfaces are dark, and every control is at least
- * 44 px tall.
+ * large and tabular, and every control is at least 44 px tall. The cockpit
+ * is dark by default; the rider can switch to the light theme, which is
+ * easier to read in daylight.
  */
 
 /* --- fonts (vendored, no network) ---------------------------------------- */
@@ -92,42 +93,30 @@
 /* --- tokens --------------------------------------------------------------- */
 
 :root {
-  --nl-bg: #0b0d10;
-  --nl-surface: #12161b;
-  --nl-surface-2: #181d24;
-  --nl-surface-3: #1f252e;
-  --nl-border: #262d37;
-  --nl-border-strong: #364050;
-  --nl-text: #e8ecf1;
-  --nl-text-muted: #8f9bab;
-  --nl-blue: #3b82f6;
-  --nl-blue-strong: #2563eb;
-  --nl-orange: #f97316;
-  --nl-green: #22c55e;
-  --nl-amber: #f59e0b;
-  --nl-red: #ef4444;
-  --nl-red-text: #f87171;
-  --nl-cyan: #38bdf8;
+  /* Light theme: a bright cockpit for daylight. */
+  --nl-bg: #f1f4f8;
+  --nl-surface: #ffffff;
+  --nl-surface-2: #eef2f7;
+  --nl-surface-3: #e3e9f0;
+  --nl-border: #d9e0e9;
+  --nl-border-strong: #b7c2d0;
+  --nl-text: #131920;
+  --nl-text-muted: #56616f;
+  --nl-blue: #2563eb;
+  --nl-blue-strong: #1d4ed8;
+  --nl-orange: #ea580c;
+  --nl-green: #15803d;
+  --nl-amber: #b45309;
+  --nl-red: #dc2626;
+  --nl-red-text: #b91c1c;
+  --nl-cyan: #0e7490;
+  --nl-overlay: rgba(255, 255, 255, 0.86);
   --nl-radius: 10px;
   --nl-font: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --nl-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
   --nl-ease: cubic-bezier(0.16, 1, 0.3, 1);
-}
 
-/* Bulma theme overrides. The page is always dark: it is a bike computer. */
-:root[data-theme="dark"] {
-  --bulma-scheme-h: 215;
-  --bulma-scheme-s: 16%;
-  --bulma-scheme-main-l: 5.5%;
-  --bulma-scheme-main-bis-l: 8.5%;
-  --bulma-scheme-main-ter-l: 11.5%;
-  --bulma-background-l: 9%;
-  --bulma-border-weak-l: 17%;
-  --bulma-border-l: 21%;
-  --bulma-text-weak-l: 62%;
-  --bulma-text-l: 82%;
-  --bulma-text-strong-l: 94%;
-  --bulma-text-title-l: 100%;
+  /* Bulma adjustments that do not depend on the theme. */
   --bulma-family-primary: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --bulma-family-secondary: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --bulma-family-code: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -154,6 +143,60 @@
   --bulma-danger-h: 0;
   --bulma-danger-s: 84%;
   --bulma-danger-l: 60%;
+}
+
+/* The dark cockpit: the default, because the screen sits on the bars. */
+:root[data-theme="dark"] {
+  --nl-bg: #0b0d10;
+  --nl-surface: #12161b;
+  --nl-surface-2: #181d24;
+  --nl-surface-3: #1f252e;
+  --nl-border: #262d37;
+  --nl-border-strong: #364050;
+  --nl-text: #e8ecf1;
+  --nl-text-muted: #8f9bab;
+  --nl-blue: #3b82f6;
+  --nl-blue-strong: #2563eb;
+  --nl-orange: #f97316;
+  --nl-green: #22c55e;
+  --nl-amber: #f59e0b;
+  --nl-red: #ef4444;
+  --nl-red-text: #f87171;
+  --nl-cyan: #38bdf8;
+  --nl-overlay: rgba(11, 13, 16, 0.82);
+}
+
+/* Bulma theme overrides. The page is dark: it is a bike computer. */
+:root[data-theme="dark"] {
+  --bulma-scheme-h: 215;
+  --bulma-scheme-s: 16%;
+  --bulma-scheme-main-l: 5.5%;
+  --bulma-scheme-main-bis-l: 8.5%;
+  --bulma-scheme-main-ter-l: 11.5%;
+  --bulma-background-l: 9%;
+  --bulma-border-weak-l: 17%;
+  --bulma-border-l: 21%;
+  --bulma-text-weak-l: 62%;
+  --bulma-text-l: 82%;
+  --bulma-text-strong-l: 94%;
+  --bulma-text-title-l: 100%;
+}
+
+/* The light theme: Bulma's own light scheme, pulled a little further
+   apart so that borders and weak text stay visible on a white page. */
+:root[data-theme="light"] {
+  --bulma-scheme-h: 221;
+  --bulma-scheme-s: 14%;
+  --bulma-scheme-main-l: 100%;
+  --bulma-scheme-main-bis-l: 98%;
+  --bulma-scheme-main-ter-l: 96%;
+  --bulma-background-l: 98%;
+  --bulma-border-weak-l: 92%;
+  --bulma-border-l: 86%;
+  --bulma-text-weak-l: 42%;
+  --bulma-text-l: 29%;
+  --bulma-text-strong-l: 21%;
+  --bulma-text-title-l: 21%;
 }
 
 /* --- base ----------------------------------------------------------------- */
@@ -247,8 +290,17 @@ body {
 .button {
   min-height: 44px;
   border-radius: var(--nl-radius);
+  background-color: var(--nl-surface-2);
+  border-color: var(--nl-border-strong);
+  color: var(--nl-text);
   font-weight: 600;
   transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, transform 120ms ease;
+}
+
+.button:hover:not(:disabled) {
+  background-color: var(--nl-surface-3);
+  border-color: var(--nl-border-strong);
+  color: var(--nl-text);
 }
 
 .button.is-small {
@@ -264,6 +316,18 @@ body {
 .button[disabled] {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.button.is-primary {
+  background-color: var(--nl-blue-strong);
+  border-color: transparent;
+  color: #fff;
+}
+
+.button.is-primary:hover:not(:disabled) {
+  background-color: var(--nl-blue);
+  border-color: transparent;
+  color: #fff;
 }
 
 .button.is-cta {
@@ -287,7 +351,7 @@ body {
 
 .button.is-danger.is-outlined:hover:not(:disabled) {
   background: color-mix(in srgb, var(--nl-red) 16%, transparent);
-  color: #fecaca;
+  color: var(--nl-red-text);
 }
 
 /* Bulma pulls an icon that is the only element child into the button padding
@@ -499,6 +563,27 @@ body {
   display: flex;
   gap: 8px;
   margin-left: auto;
+}
+
+/* The theme switch shows the theme it switches to. */
+.button.theme-toggle {
+  width: 44px;
+  padding-inline: 0;
+  justify-content: center;
+}
+
+.theme-icon {
+  display: none;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-theme="dark"] .theme-icon.is-sun {
+  display: inline-flex;
+}
+
+:root[data-theme="light"] .theme-icon.is-moon {
+  display: inline-flex;
 }
 
 /* --- page layout ---------------------------------------------------------- */
@@ -1524,7 +1609,7 @@ input[type="range"] {
 
 .leaflet-control-attribution,
 .leaflet-control-scale-line {
-  background: rgba(11, 13, 16, 0.82);
+  background: var(--nl-overlay);
   color: var(--nl-text);
   font-size: 12px;
 }
