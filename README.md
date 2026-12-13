@@ -22,6 +22,11 @@ Machine Service, so any FTMS trainer should work.
   are one click away.
 - **Recording**: one sample per second. When the ride ends, the server
   writes a FIT file; download it and upload it to Strava.
+- **Map**: the route on a dark map, with start, finish and your position.
+  The zoom is set in metres (100 m up to 50 km, or the whole route) and
+  stays there while the map follows you.
+- **Time estimate**: the route card shows how long the route takes at the
+  power set in the settings.
 - **Extras**: saved routes, ride list, an autosave in the browser so a
   reload does not lose a ride, and a screen wake lock while riding.
 
@@ -29,7 +34,8 @@ Machine Service, so any FTMS trainer should work.
 
 - Go 1.22 or newer. The server uses only the standard library.
 - A Chromium-based browser: Chrome, Edge or Opera on a computer or Android
-  phone. Web Bluetooth does not exist in Firefox or Safari.
+  phone. Web Bluetooth does not exist in Firefox or Safari. On Linux it is
+  still experimental: enable `chrome://flags/#enable-experimental-web-platform-features`.
 - A trainer with Bluetooth FTMS, and a Bluetooth heart rate strap if you
   want heart rate in the recording.
 
@@ -83,6 +89,12 @@ commands shown here.
 4. Press **Download FIT file** and upload it in Strava under *My
    Activities, Upload*.
 
+The map under the elevation profile follows the rider. **−** and **+**
+change the zoom step (100 m, 200 m, 500 m, 1 km, 2 km, 5 km, 10 km,
+20 km, 50 km, or the whole route); **Route** goes straight back to the
+whole route from any step. Dragging the map looks around; **Recentre**
+on the map follows the rider again.
+
 The *Bluetooth data* panel shows the last trainer packet as hex with its
 flags and parsed fields, plus a log of every command sent to the trainer.
 It is the first place to look if a device behaves differently.
@@ -103,18 +115,37 @@ It is the first place to look if a device behaves differently.
   is calculated from power.
 - Reaching the end of the route saves the ride.
 
-Settings (rider and bike weight, maximum simulated grade, rolling
-resistance, BRouter address) are in the *Settings* dialog. The BRouter
-address can point at your own instance, for example
-`http://localhost:17777/brouter`.
+Settings are in the *Settings* dialog: rider and bike weight, maximum
+simulated grade, rolling resistance, the power for time estimates, the
+BRouter address, and the map tiles. The BRouter address can point at your
+own instance, for example `http://localhost:17777/brouter`.
+
+The default map needs no key. For a provider that does, open *How to*
+next to *Map* in the settings: paste the tile URL with `{key}` where the
+key belongs, add the key and the attribution the provider asks for. For
+example:
+
+```
+https://api.maptiler.com/maps/darkmatter/256/{z}/{x}/{y}.png?key={key}
+https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png?api_key={key}
+```
+
+The app fetches the tiles itself and caches them in `data/tiles`, so the
+key stays in `data/settings.json` and never reaches the browser. A tile
+seen once is served from the cache, also without a network. Tile URLs
+must use HTTPS.
+
+Caching what you look at is fine with the public tile services; bulk
+downloading an area is not (see the [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/)).
 
 ## Files on disk
 
 ```
 data/
-  settings.json          rider, bike, limits, BRouter address
+  settings.json          rider, bike, limits, BRouter address, map tiles
   tls/cert.pem           self-signed certificate (created on first start)
   tls/key.pem            its private key, readable by the owner only
+  tiles/                 cached map tiles, one directory per tile provider
   routes/<id>.json       saved routes with their profile
   rides/<id>.json        ride summary
   rides/<id>.fit         FIT file
@@ -133,34 +164,38 @@ internal/ride/       ride model, summary, FIT export, store
 internal/settings/   settings model and store
 internal/chart/      geometry of the elevation chart
 internal/tlscert/    self-signed certificate
+internal/tiles/      map tile proxy and disk cache
 internal/server/     HTTP handlers, templates, middleware
 web/                 templates, CSS, JavaScript, vendored assets
+                     (map.js holds the map and its zoom steps)
 e2e/                 browser test with simulated Bluetooth devices
 Taskfile.yml         task run, build, test, check, e2e, clean
 ```
 
 The server renders HTML and htmx swaps fragments (routes, suggestions,
 rides, settings). JavaScript is only used for what the server cannot do:
-Web Bluetooth, the live readouts, the ride loop and the chart cursor.
+Web Bluetooth, the live readouts, the ride loop, the chart cursor and the
+map.
 
 ## Tests
 
 ```sh
 task test       # go test ./...
-task test:js    # node --test web/static/js/ftms.test.js web/static/js/sim.test.js
+task test:js    # node --test web/static/js/{ftms,sim,map}.test.js
 ```
 
 The Go tests cover the FIT encoder (including a round trip through a small
 reader), the profile builder, both upstream clients against fake servers,
 the stores, the certificate and every HTTP handler. The JavaScript tests
-cover the FTMS packet parser, the control point commands and the simulation
-helpers; they need Node 18 or newer and are not required to run the app.
+cover the FTMS packet parser, the control point commands, the simulation
+helpers and the map zoom maths; they need Node 18 or newer and are not
+required to run the app.
 
 The browser test drives the real app in Chromium with a simulated FTMS
 trainer and heart rate strap. It plans a route against the public services,
-rides, saves, downloads the FIT file and checks layout, touch targets and
-icon placement at four screen sizes. It needs Playwright, which is not a
-dependency of the app:
+rides, saves, downloads the FIT file and checks the map, the time
+estimate, layout, touch targets and icon placement at four screen sizes.
+It needs Playwright, which is not a dependency of the app:
 
 ```sh
 npm i --no-save playwright && npx playwright install chromium
@@ -184,6 +219,11 @@ task e2e
   tests has no Bluetooth API, so real devices are untested.
 - Keep the tab in the foreground while riding. Browsers throttle timers in
   background tabs.
+- The map needs internet access the first time an area is shown; the app
+  caches tiles in `data/tiles`, so seen areas work offline. Without a
+  cached tile the route line and your position are still drawn. The
+  default tiles come from CARTO (OpenStreetMap data); a keyed provider can
+  be set in the settings.
 - There is no ANT+ support.
 - The public BRouter and Photon instances are meant for fair use. Plan
   routes at a human pace, or run your own.
@@ -193,5 +233,7 @@ task e2e
 - Routing and elevation: [BRouter](https://brouter.de), © Arndt Brenschede.
 - Address search: [Photon](https://photon.komoot.io) by Komoot.
 - Both use OpenStreetMap data, © OpenStreetMap contributors (ODbL).
+- Map: [Leaflet](https://leafletjs.com) (BSD-2-Clause); tiles from
+  [CARTO](https://carto.com/) on OpenStreetMap data.
 - [Bulma](https://bulma.io) (MIT), [htmx](https://htmx.org) (0BSD), Fira Sans
   and Fira Code (SIL OFL). Licences are in `web/static/vendor/licenses`.

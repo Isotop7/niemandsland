@@ -22,14 +22,11 @@
   // The ridden part of the line is redrawn every this many metres.
   const RIDDEN_STEP_M = 10;
 
-  // The map that needs no key. The settings can point at another tile server
-  // and add an API key.
-  const DEFAULT_TILE_URL = 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+  // Tiles are fetched by the app, cached on disk and served from here, so
+  // no key or third-party address reaches the browser.
+  const TILE_PREFIX = '/tiles/';
   const DEFAULT_ATTRIBUTION = '© OpenStreetMap contributors, © CARTO';
-  const DEFAULT_ATTRIBUTION_HTML = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> ' +
-    '&copy; <a href="https://carto.com/attributions">CARTO</a>';
   const TILE_ERROR_HINT = 'Map tiles could not be loaded. The route line is still shown.';
-  const KEY_HINT = 'This map needs an API key. Add one in Settings.';
 
   const POSITION_SVG = '<svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">' +
     '<circle class="map-pos-ring" cx="20" cy="20" r="15"/>' +
@@ -83,16 +80,15 @@
   // --- map ------------------------------------------------------------------
 
   let view = null;
-  let config = { tileUrl: DEFAULT_TILE_URL, apiKey: '', attribution: DEFAULT_ATTRIBUTION };
+  let config = { attribution: DEFAULT_ATTRIBUTION, version: '' };
 
-  // Set the tile server, the key for a tile URL that contains {key}, and the
-  // attribution to show.
+  // Set the attribution shown in the corner of the map and the version that
+  // identifies the tile provider, so its tiles get their own URLs.
   function configure(next) {
     if (!next) return;
     config = {
-      tileUrl: next.tileUrl || DEFAULT_TILE_URL,
-      apiKey: next.apiKey || '',
       attribution: next.attribution || DEFAULT_ATTRIBUTION,
+      version: next.version || '',
     };
   }
 
@@ -228,28 +224,19 @@
     });
     // Leaflet only puts layers on the map once it has a view.
     map.setView(points[0], 12);
-    const needsKey = config.tileUrl.indexOf('{key}') >= 0 && !config.apiKey;
-    if (needsKey) {
-      // No point in asking for tiles that would be refused.
-      showHint(KEY_HINT);
-    } else {
-      const attribution = config.tileUrl === DEFAULT_TILE_URL && config.attribution === DEFAULT_ATTRIBUTION
-        ? DEFAULT_ATTRIBUTION_HTML
-        : escapeHtml(config.attribution);
-      const tiles = L.tileLayer(config.tileUrl.split('{key}').join(encodeURIComponent(config.apiKey)), {
-        subdomains: 'abcd',
-        maxZoom: MAX_ZOOM,
-        attribution: attribution,
-      }).addTo(map);
-      let tileErrors = 0;
-      tiles.on('tileerror', function () {
-        if (++tileErrors === 6) showHint(TILE_ERROR_HINT);
-      });
-      tiles.on('tileload', function () {
-        tileErrors = 0;
-        byId('map-hint').hidden = true;
-      });
-    }
+    const tileURL = TILE_PREFIX + encodeURIComponent(config.version) + '/{z}/{x}/{y}.png';
+    const tiles = L.tileLayer(tileURL, {
+      maxZoom: MAX_ZOOM,
+      attribution: escapeHtml(config.attribution),
+    }).addTo(map);
+    let tileErrors = 0;
+    tiles.on('tileerror', function () {
+      if (++tileErrors === 6) showHint(TILE_ERROR_HINT);
+    });
+    tiles.on('tileload', function () {
+      tileErrors = 0;
+      byId('map-hint').hidden = true;
+    });
     L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
 
     const line = L.polyline(points, { className: 'map-line', interactive: false }).addTo(map);

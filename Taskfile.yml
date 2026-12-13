@@ -51,6 +51,6 @@ tasks:
       - NL_START=./{{.BIN}} NL_BASE=https://{{.E2E_ADDR}} NL_DATA={{.E2E_DATA}} node e2e/e2e.js
 
   clean:
-    desc: Remove the binary and the browser test's data directory
+    desc: Remove the binary, the browser test's data directory and the map tile cache
     cmds:
-      - rm -rf {{.BIN}} {{.E2E_DATA}}
+      - rm -rf {{.BIN}} {{.E2E_DATA}} {{.DATA}}/tiles

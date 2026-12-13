@@ -515,11 +515,11 @@
         crr: Number(b.crr),
         cw: Number(b.cw),
       };
-      // Rebuild the map only when its tiles changed.
-      const map = { tileUrl: b.mapTileUrl, apiKey: b.mapApiKey, attribution: b.mapAttribution };
-      const changed = map.tileUrl !== mapConfig.tileUrl || map.apiKey !== mapConfig.apiKey || map.attribution !== mapConfig.attribution;
-      mapConfig = map;
-      RouteMap.configure(map);
+      // A change of provider or attribution needs a new map layer.
+      const next = { attribution: b.mapAttribution, version: b.mapVersion };
+      const changed = next.attribution !== mapConfig.attribution || next.version !== mapConfig.version;
+      mapConfig = next;
+      RouteMap.configure(mapConfig);
       if (changed && activeProfile) RouteMap.setRoute(activeProfile);
     } catch (err) {
       // Defaults stay in place.

@@ -37,6 +37,24 @@ function startServer() {
   });
 }
 
+// Stop the app the test started and wait for it to exit.
+function stopServer(child) {
+  if (!child || child.exitCode !== null) return Promise.resolve();
+  return new Promise(function (resolve) {
+    child.once('exit', function () { resolve(); });
+    child.kill('SIGTERM');
+    setTimeout(function () {
+      if (child.exitCode === null) child.kill('SIGKILL');
+      resolve();
+    }, 5000).unref();
+  });
+}
+
+// The page's own origin, without a trailing slash.
+function locationOrigin() {
+  return BASE.replace(/\/$/, '');
+}
+
 function scaleLabel(scale) {
   if (scale === 'route') return 'Route';
   return scale < 1000 ? scale + ' m' : scale / 1000 + ' km';
@@ -238,11 +256,11 @@ async function layoutAudit(page, label) {
 }
 
 async function run() {
-  await startServer();
+  const server = await startServer();
   const browser = await chromium.launch();
   // Tiles of the stand-in provider used by the settings test.
+  // Every map tile the browser asks for; the app proxies them.
   const tileRequests = [];
-  const blankPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
   // The app serves a self-signed certificate, which the browser would
   // otherwise refuse.
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, ignoreHTTPSErrors: true });
@@ -252,9 +270,8 @@ async function run() {
   page.on('console', function (m) { if (m.type() === 'error' || m.type() === 'warning') consoleErrors.push(m.type() + ': ' + m.text()); });
   page.on('pageerror', function (e) { consoleErrors.push('pageerror: ' + e.message); });
   page.on('dialog', function (d) { d.accept(); });
-  await page.route('https://tiles.example/**', function (route) {
-    tileRequests.push(route.request().url());
-    route.fulfill({ status: 200, contentType: 'image/png', body: blankPng });
+  page.on('request', function (request) {
+    if (request.url().indexOf('/tiles/') >= 0) tileRequests.push(request.url());
   });
 
   console.log('== desktop: first load');
@@ -500,35 +517,38 @@ async function run() {
   await page.keyboard.press('Escape');
   check(await page.locator('#map-help').isHidden() && await page.locator('#settings-modal').isVisible(), 'Escape closes the popover and leaves the dialog open');
 
-  // Map tiles from a provider that needs a key. The requests are answered
-  // here, so the test does not depend on that provider.
-  const tileURL = 'https://tiles.example/{z}/{x}/{y}.png?key={key}';
+  // Map tiles: the app fetches and caches them, so the key stays on the
+  // server and the browser only talks to this origin.
+  const defaults = {
+    tiles: await page.inputValue('#set-tiles'),
+    credit: await page.inputValue('#set-map-credit'),
+  };
+  const tileURL = 'https://tiles.example.invalid/{z}/{x}/{y}.png?key={key}';
   await page.fill('#set-tiles', tileURL);
   await page.fill('#set-map-credit', '© Example');
+  tileRequests.length = 0;
   await page.click('#settings-form button[type=submit]');
   await page.waitForSelector('#settings-body .notice.is-success');
   let bootNow = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });
-  check(bootNow.mapTileUrl === tileURL && bootNow.mapApiKey === '' && bootNow.mapAttribution === '© Example', 'map settings reach the page');
-  check(await page.locator('#map-hint').isVisible() && (await page.locator('#map-hint').textContent()).indexOf('API key') >= 0, 'without a key the map asks for one');
-  check(tileRequests.length === 0 && await page.locator('#route-map .leaflet-tile-pane img').count() === 0, 'without a key no tiles are requested');
+  check(!('mapTileUrl' in bootNow) && !('mapApiKey' in bootNow) && bootNow.mapAttribution === '© Example', 'the page carries only the map attribution');
+  await page.waitForSelector('#map-hint:not([hidden])', { timeout: 20000 });
+  check((await page.locator('#map-hint').textContent()).indexOf('could not be loaded') >= 0, 'the map says when tiles cannot be fetched');
+  check(tileRequests.length > 0, 'the browser asks the app for tiles: ' + tileRequests.length);
+  check(tileRequests.every(function (u) { return u.indexOf(locationOrigin() + '/tiles/') === 0 && /\/tiles\/[0-9a-f]{12}\//.test(u); }), 'tile URLs are same-origin and carry the provider version');
   await page.fill('#set-map-key', 'secret key/1');
   await page.click('#settings-form button[type=submit]');
   await page.waitForSelector('#settings-body .notice.is-success');
   bootNow = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });
-  check(bootNow.mapApiKey === 'secret key/1', 'the API key is saved');
-  await page.waitForSelector('#route-map .leaflet-tile-loaded', { timeout: 10000 }).catch(function () {});
-  check(tileRequests.length > 0 && tileRequests.every(function (u) { return u.indexOf('key=secret%20key%2F1') >= 0; }), 'tiles are requested with the key: ' + tileRequests.length);
-  check(await page.locator('#map-hint').isHidden(), 'with a key the map stops asking for one');
-  check((await page.locator('#route-map .leaflet-control-attribution').textContent()).indexOf('© Example') >= 0, 'the map shows the saved attribution');
+  check(!('mapApiKey' in bootNow) && !('mapTileUrl' in bootNow), 'the API key never reaches the browser');
+  check(await page.inputValue('#set-map-key') === 'secret key/1', 'the key is stored and shown in the settings');
   // Back to the default map.
-  await page.fill('#set-tiles', bootBefore.mapTileUrl);
-  await page.fill('#set-map-credit', bootBefore.mapAttribution);
+  await page.fill('#set-tiles', defaults.tiles);
+  await page.fill('#set-map-credit', defaults.credit);
   await page.fill('#set-map-key', '');
   await page.click('#settings-form button[type=submit]');
   await page.waitForSelector('#settings-body .notice.is-success');
-  await page.waitForSelector('#route-map .leaflet-tile-loaded', { timeout: 10000 }).catch(function () {});
-  bootNow = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });
-  check(bootNow.mapTileUrl === bootBefore.mapTileUrl && bootNow.mapApiKey === '' && bootNow.mapAttribution === bootBefore.mapAttribution, 'the default map is restored');
+  await page.waitForSelector('#route-map .leaflet-tile-loaded', { timeout: 20000 });
+  check(await page.locator('#map-hint').isHidden(), 'the default map loads its tiles');
   check((await page.locator('#route-map .leaflet-control-attribution').textContent()).indexOf('CARTO') >= 0, 'the default attribution is shown again');
 
   await page.keyboard.press('Escape');
@@ -600,9 +620,15 @@ async function run() {
     await page.waitForTimeout(500);
   }
 
-  const unexpected = consoleErrors.filter(function (e) { return !/favicon/.test(e); });
+  // The provider test above points the map at a host that does not exist;
+  // its tiles answer 502, which the browser logs as a failed resource.
+  const unexpected = consoleErrors.filter(function (e) {
+    return !/favicon/.test(e) && !/Failed to load resource: the server responded with a status of 502/.test(e);
+  });
   check(unexpected.length === 0, 'no console errors or warnings: ' + JSON.stringify(unexpected.slice(0, 6)));
   await browser.close();
+  // The app process keeps this script alive; stop it before reporting.
+  await stopServer(server);
 
   if (failures.length) {
     console.log('\n' + failures.length + ' check(s) failed');

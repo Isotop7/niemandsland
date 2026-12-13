@@ -621,7 +621,7 @@ func TestSettings(t *testing.T) {
 		"riderKg": {"80"}, "bikeKg": {"9"}, "maxGrade": {"8"}, "crr": {"0.0045"},
 		"estPowerW": {"200"}, "brouterUrl": {"http://localhost:17777/brouter"},
 	}))
-	for _, want := range []string{"Settings saved.", `hx-swap-oob="true"`, `value="80"`, `&#34;cw&#34;:0.3916`, `&#34;estPowerW&#34;:200`, `&#34;mapTileUrl&#34;:&#34;https://{s}.basemaps.cartocdn.com`} {
+	for _, want := range []string{"Settings saved.", `hx-swap-oob="true"`, `value="80"`, `&#34;cw&#34;:0.3916`, `&#34;estPowerW&#34;:200`, `&#34;mapAttribution&#34;:&#34;© OpenStreetMap`} {
 		if !strings.Contains(saved, want) {
 			t.Errorf("saved form lacks %q:\n%s", want, saved)
 		}
@@ -648,8 +648,16 @@ func TestSettings(t *testing.T) {
 		t.Errorf("map settings were not saved:\n%s", saved)
 	}
 	index = read(t, do(t, srv, http.MethodGet, "/", nil))
-	if !strings.Contains(index, "&#34;mapApiKey&#34;:&#34;secret-key&#34;") || !strings.Contains(index, "darkmatter") {
-		t.Error("the page must carry the map settings")
+	// The key stays on the server: it may appear in the settings form, never
+	// in the data the page hands to the scripts.
+	if !strings.Contains(index, `value="secret-key"`) {
+		t.Error("the settings form must show the saved key")
+	}
+	if strings.Contains(index, "&#34;mapApiKey&#34;") || strings.Contains(index, "&#34;mapTileUrl&#34;") {
+		t.Error("the map key and provider must not reach the browser")
+	}
+	if !strings.Contains(index, `&#34;mapAttribution&#34;:&#34;© MapTiler`) {
+		t.Error("the page must carry the map attribution")
 	}
 	plain := url.Values{
 		"riderKg": {"80"}, "bikeKg": {"9"}, "maxGrade": {"8"}, "crr": {"0.0045"},

@@ -25,6 +25,7 @@ import (
 	"niemandsland/internal/ride"
 	"niemandsland/internal/routes"
 	"niemandsland/internal/settings"
+	"niemandsland/internal/tiles"
 	"niemandsland/web"
 )
 
@@ -113,6 +114,16 @@ func New(cfg Config) (*Server, error) {
 
 	mux.HandleFunc("GET /settings", s.handleSettings)
 	mux.HandleFunc("POST /settings", s.handleSettingsSave)
+
+	// Map tiles come through the app: the key stays on the server, and the
+	// disk cache serves them again without a network.
+	tileHandler := tiles.NewHandler(
+		filepath.Join(cfg.DataDir, "tiles"),
+		cfg.HTTPClient,
+		func() (settings.Settings, error) { return s.loadSettings(), nil },
+		logger,
+	)
+	mux.Handle("GET /tiles/", tileHandler)
 
 	s.handler = securityHeaders(sameOriginOnly(mux))
 	return s, nil
@@ -213,10 +224,10 @@ func bootJSON(set settings.Settings) string {
 		Crr        float64 `json:"crr"`
 		Cw         float64 `json:"cw"`
 		EstPowerW  float64 `json:"estPowerW"`
-		MapTileURL string  `json:"mapTileUrl"`
-		MapAPIKey  string  `json:"mapApiKey"`
 		MapCredit  string  `json:"mapAttribution"`
-	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.MapTileURL, set.MapAPIKey, set.MapCredit})
+		MapVersion string  `json:"mapVersion"`
+	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.MapCredit,
+		tiles.Version(set.MapTileURL, set.MapAPIKey)})
 	if err != nil {
 		return "{}"
 	}
@@ -676,8 +687,7 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 // --- middleware ------------------------------------------------------------
 
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-	// Map tiles come from another origin over HTTPS.
-	"img-src 'self' data: https:; font-src 'self'; connect-src 'self'; object-src 'none'; " +
+	"img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; " +
 	"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 func securityHeaders(next http.Handler) http.Handler {
