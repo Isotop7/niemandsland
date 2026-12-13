@@ -126,10 +126,12 @@ simulated grade, rolling resistance, the power for time estimates, the
 BRouter address, and the map tiles. The BRouter address can point at your
 own instance, for example `http://localhost:17777/brouter`.
 
-The default map needs no key. For a provider that does, open *How to*
-next to *Map* in the settings: paste the tile URL with `{key}` where the
-key belongs, add the key and the attribution the provider asks for. For
-example:
+The default map needs no key: the dark Stadia map, which is served without
+one as long as the app runs on this computer. Reaching the app from
+another computer makes the provider ask for a key. Open *How to* next to
+*Map* in the settings to see how to add one: paste the tile URL with
+`{key}` where the key belongs, add the key and the attribution the
+provider asks for. For example:
 
 ```
 https://api.maptiler.com/maps/darkmatter/256/{z}/{x}/{y}.png?key={key}
@@ -240,6 +242,6 @@ task e2e
 - Address search: [Photon](https://photon.komoot.io) by Komoot.
 - Both use OpenStreetMap data, © OpenStreetMap contributors (ODbL).
 - Map: [Leaflet](https://leafletjs.com) (BSD-2-Clause); tiles from
-  [CARTO](https://carto.com/) on OpenStreetMap data.
+  [Stadia Maps](https://stadiamaps.com/) on OpenStreetMap data.
 - [Bulma](https://bulma.io) (MIT), [htmx](https://htmx.org) (0BSD), Fira Sans
   and Fira Code (SIL OFL). Licences are in `web/static/vendor/licenses`.

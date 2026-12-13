@@ -56,6 +56,22 @@ func NewHandler(dir string, client *http.Client, load func() (settings.Settings,
 	return &Handler{dir: dir, client: client, load: load, log: logger, locks: map[string]*sync.Mutex{}}
 }
 
+// contentType guesses the image type from the bytes, so a provider that
+// answers with JPEG or WebP is served correctly.
+func contentType(data []byte) string {
+	switch {
+	case len(data) > 8 && string(data[1:4]) == "PNG":
+		return "image/png"
+	case len(data) > 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff:
+		return "image/jpeg"
+	case len(data) > 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP":
+		return "image/webp"
+	case len(data) > 3 && string(data[0:3]) == "GIF":
+		return "image/gif"
+	}
+	return "application/octet-stream"
+}
+
 // Version identifies the provider and key. It is part of the tile URL, so
 // changing either makes the browser ask again instead of showing its cache.
 func Version(template, apiKey string) string {
@@ -85,13 +101,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "tile provider changed", http.StatusNotFound)
 		return
 	}
-	body, err := h.tile(set, version, z, x, y)
+	body, err := h.tile(set, version, referer(r), z, x, y)
 	if err != nil {
 		h.logError(err)
 		http.Error(w, "tile not available", http.StatusBadGateway)
 		return
 	}
-	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Content-Type", contentType(body))
 	w.Header().Set("Cache-Control", "public, max-age=604800")
 	w.Write(body)
 }
@@ -141,7 +157,17 @@ func isVersion(v string) bool {
 	return true
 }
 
-func (h *Handler) tile(set settings.Settings, version string, z, x, y int) ([]byte, error) {
+// referer is the address of this app, which is where the tile is used.
+// Providers that serve without a key on a local address look at it.
+func referer(r *http.Request) string {
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host + "/"
+}
+
+func (h *Handler) tile(set settings.Settings, version, ref string, z, x, y int) ([]byte, error) {
 	path := h.path(version, z, x, y)
 	if data, err := os.ReadFile(path); err == nil {
 		return data, nil
@@ -155,7 +181,7 @@ func (h *Handler) tile(set settings.Settings, version string, z, x, y int) ([]by
 	if data, err := os.ReadFile(path); err == nil {
 		return data, nil
 	}
-	data, err := h.fetch(set, z, x, y)
+	data, err := h.fetch(set, ref, z, x, y)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +231,7 @@ func tileURL(template, apiKey string, z, x, y int) (string, error) {
 	return raw, nil
 }
 
-func (h *Handler) fetch(set settings.Settings, z, x, y int) ([]byte, error) {
+func (h *Handler) fetch(set settings.Settings, ref string, z, x, y int) ([]byte, error) {
 	raw, err := tileURL(set.MapTileURL, set.MapAPIKey, z, x, y)
 	if err != nil {
 		return nil, err
@@ -215,6 +241,9 @@ func (h *Handler) fetch(set settings.Settings, z, x, y int) ([]byte, error) {
 		return nil, fmt.Errorf("tile URL: %w", err)
 	}
 	req.Header.Set("User-Agent", Client)
+	if ref != "" {
+		req.Header.Set("Referer", ref)
+	}
 	resp, err := h.client.Do(req)
 	if err != nil {
 		return nil, err

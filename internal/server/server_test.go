@@ -621,7 +621,7 @@ func TestSettings(t *testing.T) {
 		"riderKg": {"80"}, "bikeKg": {"9"}, "maxGrade": {"8"}, "crr": {"0.0045"},
 		"estPowerW": {"200"}, "brouterUrl": {"http://localhost:17777/brouter"},
 	}))
-	for _, want := range []string{"Settings saved.", `hx-swap-oob="true"`, `value="80"`, `&#34;cw&#34;:0.3916`, `&#34;estPowerW&#34;:200`, `&#34;mapAttribution&#34;:&#34;© OpenStreetMap`} {
+	for _, want := range []string{"Settings saved.", `hx-swap-oob="true"`, `value="80"`, `&#34;cw&#34;:0.3916`, `&#34;estPowerW&#34;:200`, `&#34;mapAttribution&#34;:&#34;© Stadia Maps`} {
 		if !strings.Contains(saved, want) {
 			t.Errorf("saved form lacks %q:\n%s", want, saved)
 		}

@@ -549,7 +549,7 @@ async function run() {
   await page.waitForSelector('#settings-body .notice.is-success');
   await page.waitForSelector('#route-map .leaflet-tile-loaded', { timeout: 20000 });
   check(await page.locator('#map-hint').isHidden(), 'the default map loads its tiles');
-  check((await page.locator('#route-map .leaflet-control-attribution').textContent()).indexOf('CARTO') >= 0, 'the default attribution is shown again');
+  check((await page.locator('#route-map .leaflet-control-attribution').textContent()).indexOf('Stadia') >= 0, 'the default attribution is shown again');
 
   await page.keyboard.press('Escape');
   check(await page.locator('#settings-modal').isHidden(), 'Escape closes the dialog');

@@ -41,9 +41,11 @@ const (
 	MinPower  = 20.0
 	MaxPower  = 1000.0
 
-	// DefaultMapTileURL is the dark map that needs no key.
-	DefaultMapTileURL = "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png"
-	DefaultMapCredit  = "© OpenStreetMap contributors, © CARTO"
+	// DefaultMapTileURL is the dark Stadia map. Stadia serves it without a
+	// key as long as the request comes from a local address, which is where
+	// this app runs.
+	DefaultMapTileURL = "https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}{r}.png"
+	DefaultMapCredit  = "© Stadia Maps, © OpenStreetMap contributors"
 
 	// dragPerKg is the wind resistance coefficient per kilogram of rider
 	// and bike, in kg/m.
