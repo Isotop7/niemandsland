@@ -1,6 +1,7 @@
 /*
- * Map view of the route: a slippy map with the rider's position, and a zoom
- * that is set in metres and kept between updates and reloads.
+ * Map view of the route: a slippy map with the rider's position, a zoom
+ * that is set in metres and kept between updates and reloads, and a hover
+ * circle bound to the route line.
  * The maths at the top has no DOM, so the file also runs under Node for tests.
  */
 (function (root, factory) {
@@ -77,6 +78,29 @@
     return (Math.atan2(y, x) / rad + 360) % 360;
   }
 
+  /*
+   * The closest point of a polyline to (px, py), all in pixel or layer
+   * points. Returns the segment index i and the fraction t along it, so a
+   * caller can turn it into a distance along the route.
+   */
+  function nearestOnPath(px, py, pts) {
+    let best = { i: 0, t: 0, dist2: Infinity };
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const len2 = dx * dx + dy * dy;
+      let t = len2 > 0 ? ((px - a.x) * dx + (py - a.y) * dy) / len2 : 0;
+      t = Math.min(1, Math.max(0, t));
+      const qx = a.x + t * dx;
+      const qy = a.y + t * dy;
+      const d2 = (px - qx) * (px - qx) + (py - qy) * (py - qy);
+      if (d2 < best.dist2) best = { i: i, t: t, dist2: d2 };
+    }
+    return best;
+  }
+
   // --- map ------------------------------------------------------------------
 
   let view = null;
@@ -91,6 +115,8 @@
       version: next.version || '',
     };
   }
+
+  let hoverListener = null;
 
   function escapeHtml(text) {
     return String(text).replace(/[&<>"']/g, function (ch) {
@@ -202,6 +228,59 @@
     }
   }
 
+  // Route points in layer pixels, refreshed whenever the map moves: the
+  // projection changes with zoom and pan, but not between two mouse moves.
+  function projectPoints() {
+    if (!view) return;
+    const map = view.map;
+    const L = view.L;
+    view.projected = view.points.map(function (p) {
+      return map.latLngToLayerPoint(L.latLng(p[0], p[1]));
+    });
+  }
+
+  function placeHover(dist) {
+    const pos = window.SIM.at(view.route, dist);
+    const latlng = [pos.lat, pos.lon];
+    view.hover.setLatLng(latlng);
+    if (!view.hoverOn) {
+      view.hover.addTo(view.map);
+      view.hoverOn = true;
+    }
+  }
+
+  function clearHover() {
+    if (!view || !view.hoverOn) return;
+    view.hover.remove();
+    view.hoverOn = false;
+  }
+
+  // Show the hover circle at a distance along the route, or hide it for
+  // null. This does not notify the listener, so the chart can drive it
+  // without a loop.
+  function setHover(dist) {
+    if (!view) return;
+    if (dist == null || !Number.isFinite(dist)) {
+      clearHover();
+      return;
+    }
+    placeHover(Math.max(0, Math.min(view.route.length, dist)));
+  }
+
+  function onHover(fn) {
+    hoverListener = fn;
+  }
+
+  // The pointer's position over the map, turned into a distance along the
+  // route. Throttled to one update per frame: Leaflet fires moves fast.
+  function hoverAt(point) {
+    if (!view || !view.projected || view.projected.length < 2) return;
+    const hit = nearestOnPath(point.x, point.y, view.projected);
+    const dist = Math.min(view.route.length, (hit.i + hit.t) * view.route.step);
+    placeHover(dist);
+    if (hoverListener) hoverListener(dist);
+  }
+
   function build(route) {
     const L = window.L;
     const mapEl = byId('route-map');
@@ -255,14 +334,25 @@
       interactive: false,
       keyboard: false,
     }).addTo(map);
+    // A circle bound to the route line under the pointer.
+    const hover = L.circleMarker(points[0], {
+      radius: 8,
+      className: 'map-hover',
+      interactive: false,
+      keyboard: false,
+    });
 
     view = {
       map: map,
+      L: L,
       route: route,
       points: points,
       line: line,
       done: done,
       marker: marker,
+      hover: hover,
+      hoverOn: false,
+      projected: null,
       arrow: marker.getElement().querySelector('.map-pos-arrow'),
       scale: readStoredScale() || ROUTE,
       fitScale: Infinity,
@@ -287,12 +377,40 @@
     });
     map.on('zoomend', function () {
       view.animating = false;
+      projectPoints();
       if (view.pending) {
         view.pending = false;
         applyView(false);
       }
     });
+    // The layer-point origin moves with every pan, so the projection is
+    // rebuilt then too.
+    map.on('moveend', projectPoints);
 
+    // Hover: one update per frame, aimed at the nearest point of the line.
+    let frame = 0;
+    let pending = null;
+    map.on('mousemove', function (event) {
+      pending = event.layerPoint;
+      if (frame) return;
+      frame = window.requestAnimationFrame(function () {
+        frame = 0;
+        if (pending) hoverAt(pending);
+      });
+    });
+    map.on('mouseout', function () {
+      // A frame may still be waiting with the last point: drop it, or it
+      // would put the hover circle back after the pointer has left.
+      pending = null;
+      if (frame) {
+        window.cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      clearHover();
+      if (hoverListener) hoverListener(null);
+    });
+
+    projectPoints();
     mapEl.addEventListener('keydown', onMapKey);
     applyView(false);
   }
@@ -362,11 +480,22 @@
     nextScale: nextScale,
     bearing: bearing,
     configure: configure,
+    nearestOnPath: nearestOnPath,
     setRoute: setRoute,
     setPosition: setPosition,
+    setHover: setHover,
+    onHover: onHover,
     zoom: zoom,
     showRoute: showRoute,
     recenter: recenter,
+    // Page coordinates of a distance along the route, for tests and tools.
+    pointOf: function (dist) {
+      if (!view) return null;
+      const pos = window.SIM.at(view.route, dist);
+      const p = view.map.latLngToContainerPoint([pos.lat, pos.lon]);
+      const box = view.map.getContainer().getBoundingClientRect();
+      return { x: box.left + p.x, y: box.top + p.y };
+    },
     current: function () {
       return view ? { scale: view.scale, follow: view.follow, zoom: view.map.getZoom(), lat: view.map.getCenter().lat } : null;
     },

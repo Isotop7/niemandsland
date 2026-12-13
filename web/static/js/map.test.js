@@ -62,6 +62,29 @@ test('from the whole route, zooming in picks the step just below the view', () =
   assert.equal(RouteMap.nextScale(RouteMap.ROUTE, 1, 60), 100);
 });
 
+test('nearest point on the path', () => {
+  const path = [{ x: 0, y: 0 }, { x: 100, y: 0 }, { x: 100, y: 100 }];
+  // On a vertex: either side of it is the same point on the line.
+  let hit = RouteMap.nearestOnPath(100, 0, path);
+  assert.equal(hit.i + hit.t, 1);
+  // In the middle of a segment.
+  hit = RouteMap.nearestOnPath(50, 5, path);
+  assert.equal(hit.i, 0);
+  assert.ok(Math.abs(hit.t - 0.5) < 1e-9);
+  // Past the end: the closest point is the last vertex.
+  hit = RouteMap.nearestOnPath(200, 140, path);
+  assert.equal(hit.i, 1);
+  assert.equal(hit.t, 1);
+  // Before the start.
+  hit = RouteMap.nearestOnPath(-20, -20, path);
+  assert.equal(hit.i, 0);
+  assert.equal(hit.t, 0);
+  // A repeated point cannot be divided by zero.
+  hit = RouteMap.nearestOnPath(5, 5, [{ x: 5, y: 5 }, { x: 5, y: 5 }]);
+  assert.equal(hit.t, 0);
+  assert.ok(Number.isFinite(hit.dist2));
+});
+
 test('bearing', () => {
   const a = { lat: 49.4, lon: 8.6 };
   const north = { lat: 49.5, lon: 8.6 };

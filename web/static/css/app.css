@@ -1081,6 +1081,14 @@ input[type="range"] {
   vector-effect: non-scaling-stroke;
 }
 
+/* The pointer's own circle, apart from the ride cursor. */
+.chart-hover circle {
+  fill: var(--nl-surface);
+  stroke: var(--nl-text);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+
 .chart-tip {
   position: absolute;
   transform: translateX(-50%);
@@ -1797,6 +1805,14 @@ input[type="range"] {
 
 .map-pos-arrow {
   fill: var(--nl-blue);
+}
+
+/* The circle that follows the pointer along the route line. */
+.map-hover {
+  fill: var(--nl-surface);
+  stroke: var(--nl-text);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
 }
 
 @media (max-width: 1023px) {

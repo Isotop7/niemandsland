@@ -570,6 +570,19 @@
     toast('Could not save the ride: ' + message + ' Press Finish to try again.', 'danger');
   });
 
+  // --- chart and map hover -------------------------------------------------
+
+  // The two views share one hovered distance: the pointer over either one
+  // puts the circle on both. Neither side notifies the other back, so this
+  // cannot loop.
+  RouteMap.onHover(function (dist) {
+    if (dist == null) Chart.hideHover();
+    else Chart.showHover(dist);
+  });
+  Chart.onHover(function (dist) {
+    RouteMap.setHover(dist);
+  });
+
   // --- routes --------------------------------------------------------------
 
   // The submit button is disabled while a route is being planned. Doing that

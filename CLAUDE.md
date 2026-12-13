@@ -46,7 +46,7 @@ Go 1.22, standard library only, no dependencies. `web/embed.go` embeds templates
 - `ftms.js`, `sim.js`, `profiles.js`, `map.js` are UMD and free of DOM and Bluetooth, which is why they run under `node --test`. Everything protocol-level (UUIDs, packet layouts, control point opcodes) is in `ftms.js`.
 - `ble.js` owns GATT connections, reconnection, and the control point write queue: one write at a time, each waiting for the trainer's indication with a 4 s timeout.
 - `ride.js` is the ride engine: state machine (`idle`, `running`, `paused`, `saving`), a 250 ms tick, one recorded sample per second, trainer control once per second, autosave to `localStorage` every 10 s.
-- `chart.js` moves the cursor on the server-rendered SVG; `app.js` wires DOM, htmx events, toasts and the settings dialog.
+- `chart.js` moves the ride cursor and the hover circle on the server-rendered SVG; `app.js` wires DOM, htmx events, toasts and the settings dialog, and links the profile's hover to the map's (`Chart.onHover` ↔ `RouteMap.onHover`).
 
 ### The route JSON contract
 

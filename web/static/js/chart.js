@@ -1,6 +1,7 @@
 /*
- * Route chart: moves the cursor on the server-rendered SVG profile and
- * shows a tooltip for pointer and keyboard users.
+ * Route chart: moves the cursor on the server-rendered SVG profile, shows a
+ * tooltip and a hover circle for pointer and keyboard users, and reports the
+ * hovered distance so the map can follow.
  */
 (function (root) {
   'use strict';
@@ -15,6 +16,7 @@
   let els = null;
   let scale = null;
   let focusDist = 0;
+  let hoverListener = null;
 
   function x(dist) {
     return scale.x0 + SIM.clamp(dist / scale.length, 0, 1) * (scale.x1 - scale.x0);
@@ -44,14 +46,16 @@
     els = {
       cursor: svg.querySelector('#chart-cursor'),
       dot: svg.querySelector('#chart-dot'),
+      hover: svg.querySelector('#chart-hover'),
+      hoverDot: svg.querySelector('#chart-hover-dot'),
       clip: svg.querySelector('#chart-progress-rect'),
     };
     tip = wrap.querySelector('.chart-tip');
     focusDist = 0;
     svg.addEventListener('pointermove', onPointer);
-    svg.addEventListener('pointerleave', hideTip);
+    svg.addEventListener('pointerleave', onLeave);
     svg.addEventListener('keydown', onKey);
-    svg.addEventListener('blur', hideTip);
+    svg.addEventListener('blur', onLeave);
     setCursor(0, false);
   }
 
@@ -62,6 +66,7 @@
     tip = null;
     els = null;
     scale = null;
+    focusDist = 0;
   }
 
   // Move the cursor and fill the ridden part of the profile.
@@ -73,6 +78,32 @@
     els.cursor.setAttribute('visibility', visible ? 'visible' : 'hidden');
     els.dot.setAttribute('cy', y(ele).toFixed(1));
     els.clip.setAttribute('width', Math.max(0, px - scale.x0).toFixed(1));
+  }
+
+  // Put the hover circle on the line at a distance, with its tooltip.
+  function showHover(dist) {
+    if (!els || !profile) return;
+    const px = x(dist);
+    const ele = SIM.at(profile, dist).ele;
+    els.hover.setAttribute('transform', 'translate(' + px.toFixed(1) + ' 0)');
+    els.hoverDot.setAttribute('cy', y(ele).toFixed(1));
+    els.hover.setAttribute('visibility', 'visible');
+    showTip(dist);
+  }
+
+  function hideHover() {
+    if (els) els.hover.setAttribute('visibility', 'hidden');
+    hideTip();
+  }
+
+  // Report the hovered distance to a listener, or null when the pointer
+  // leaves. The listener is how the map and the chart stay in step.
+  function emitHover(dist) {
+    if (hoverListener) hoverListener(dist);
+  }
+
+  function onHover(fn) {
+    hoverListener = fn;
   }
 
   function hideTip() {
@@ -102,7 +133,13 @@
     const vx = (event.clientX - box.left) / box.width * VIEW_WIDTH;
     const dist = SIM.clamp((vx - scale.x0) / (scale.x1 - scale.x0), 0, 1) * scale.length;
     focusDist = dist;
-    showTip(dist);
+    showHover(dist);
+    emitHover(dist);
+  }
+
+  function onLeave() {
+    hideHover();
+    emitHover(null);
   }
 
   function onKey(event) {
@@ -121,12 +158,16 @@
     }
     event.preventDefault();
     focusDist = SIM.clamp(dist, 0, scale.length);
-    showTip(focusDist);
+    showHover(focusDist);
+    emitHover(focusDist);
   }
 
   root.Chart = {
     attach: attach,
     detach: detach,
     setCursor: setCursor,
+    showHover: showHover,
+    hideHover: hideHover,
+    onHover: onHover,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

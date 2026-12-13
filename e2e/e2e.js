@@ -608,6 +608,46 @@ async function run() {
   check(await page.locator('#settings-modal').isHidden(), 'the header close button closes the dialog');
   check(await page.evaluate(function () { return document.activeElement && document.activeElement.dataset.action === 'open-settings'; }), 'focus returns to the Settings button');
 
+  console.log('== hover');
+  // The pointer over the map puts a circle on the route line and moves the
+  // circle on the height profile with it. The map is zoomed in on the rider,
+  // so look for a stretch of the route that is actually on screen.
+  const onRoute = await page.evaluate(function () {
+    const route = JSON.parse(document.querySelector('#route-result .route-card').dataset.route);
+    const box = document.getElementById('route-map').getBoundingClientRect();
+    const inside = function (p) {
+      return p && p.x > box.left + 40 && p.x < box.right - 40 && p.y > box.top + 40 && p.y < box.bottom - 40;
+    };
+    const step = route.length / 60;
+    for (let d = route.length / 2; d >= 0; d -= step) {
+      const p = window.RouteMap.pointOf(d);
+      if (inside(p)) return p;
+    }
+    for (let d = route.length / 2; d <= route.length; d += step) {
+      const p = window.RouteMap.pointOf(d);
+      if (inside(p)) return p;
+    }
+    return null;
+  });
+  check(!!onRoute, 'a stretch of the route is on screen at the current zoom');
+  await page.mouse.move(onRoute.x, onRoute.y, { steps: 4 });
+  await page.waitForFunction(function () { return document.querySelector('#chart-hover').getAttribute('visibility') === 'visible'; });
+  check(await page.locator('#route-map .map-hover').count() === 1, 'hovering the map draws a circle on the route line');
+  const chartHover = await page.locator('#chart-hover').getAttribute('transform');
+
+  // The pointer over the profile moves the circle on the map too.
+  await page.mouse.move(0, 0);
+  await page.waitForFunction(function () { return document.querySelector('#chart-hover').getAttribute('visibility') === 'hidden'; });
+  await page.locator('#route-result svg').scrollIntoViewIfNeeded();
+  const svgBox = await page.locator('#route-result svg').boundingBox();
+  await page.mouse.move(svgBox.x + svgBox.width * 0.6, svgBox.y + svgBox.height * 0.5);
+  await page.waitForFunction(function () { return !!document.querySelector('#route-map .map-hover'); });
+  const movedChartHover = await page.locator('#chart-hover').getAttribute('transform');
+  check(movedChartHover !== chartHover, 'hovering the profile moves the circle on both views');
+  await page.mouse.move(0, 0);
+  await page.waitForFunction(function () { return !document.querySelector('#route-map .map-hover'); });
+  check(true, 'leaving the profile clears the hover circles');
+
   console.log('== grade tracking');
   // Let the simulated rider fly along the route so the grade changes.
   await page.evaluate(function () {
