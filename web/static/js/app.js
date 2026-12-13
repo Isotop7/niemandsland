@@ -706,6 +706,8 @@
       tab.tabIndex = selected ? 0 : -1;
     });
     const plan = mode !== 'suggest';
+    // The CSS lays the Plan pane out inside the form's own grid.
+    routeForm.dataset.planner = plan ? 'plan' : 'suggest';
     $('#pane-plan').hidden = !plan;
     $('#pane-suggest').hidden = plan;
     const to = $('#to-label');

@@ -289,6 +289,21 @@ async function run() {
   check(await page.evaluate(function () { return document.fonts.check('700 16px "Fira Sans"'); }), 'Fira Sans is loaded');
   await page.screenshot({ path: path.join(SHOTS, '01-desktop-empty.png'), fullPage: true });
   await layoutAudit(page, 'desktop empty');
+  // On desktop the Plan pane is two rows: From beside Via, then To beside
+  // the bike profile and the button.
+  const plannerRows = await page.evaluate(function () {
+    const box = function (sel) { return document.querySelector(sel).getBoundingClientRect(); };
+    const submit = document.querySelector('#route-form button[type=submit]').getBoundingClientRect();
+    return {
+      from: box('#from-label').top,
+      via: box('#via-label').top,
+      to: box('#to-label').top,
+      submitBottom: submit.bottom,
+      toBottom: box('#to-label').bottom,
+    };
+  });
+  check(Math.abs(plannerRows.from - plannerRows.via) < 1, 'From and Via share a row');
+  check(Math.abs(plannerRows.toBottom - plannerRows.submitBottom) < 1, 'Plan route sits in the To row');
 
   console.log('== devices');
   await page.click('#dev-trainer button[data-action="connect"]');
