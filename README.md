@@ -20,6 +20,7 @@ Built for Van Rysel D100, but speaks standard Bluetooth Fitness Machine Service,
 - **Recording**: one sample per second. Ride end → server write FIT file; download it, upload to Strava.
 - **Map**: route in theme's own tiles, with start, finish, your position. Zoom set in metres (100 m up to 50 km, or whole route), stay there while map follow you.
 - **Time estimate**: route card show how long route take at power set in settings.
+- **Favourite places**: star next to From, Via or To saves place in that field; same star later fills any of the three fields with it.
 - **Extras**: saved routes, ride list, autosave in browser so reload not lose ride, screen wake lock while riding.
 
 ## Requirements
@@ -81,7 +82,7 @@ GitHub Actions build the image on every pull request to `main` and start it once
 ## Use
 
 1. **Connect** trainer, and heart rate strap if have one. Trainer not show up? Use *Scan all* next to it.
-2. **Plan a route**: type start and destination, pick suggestions, choose bike profile, *Plan route*. Or load saved route. Only want a loop? Set the From field, choose length and intensity, press *Suggest loops*. The button next to From fills it with your current position.
+2. **Plan a route**: type start and destination, pick suggestions, choose bike profile, *Plan route*. Star next to a field opens favourite places: pick one to fill the field, or give it a name and *Save* to keep what is in the field. Saved places stay on the server, usable in From, Via and To. Or load saved route. Only want a loop? Set the From field, choose length and intensity, press *Suggest loops*. The crosshair button next to From fills it with your current position.
 3. Pick mode, press **Start**. Trainer follow route. **Pause** and **Resume** hold ride; **Finish** saves it.
 4. Press **Download FIT file**, upload in Strava under *My Activities, Upload*.
 
@@ -91,7 +92,7 @@ Map under elevation profile follow rider and light/dark theme. **−** and **+**
 
 ## Suggested loops
 
-The planner has two tabs: *Plan a route* and *Suggest a route*. From is shared; each tab has its own fields. Start point comes from the From field (typed, picked, or *current position*). Length presets: 10, 20, 40, 60 km. Intensity: easy, moderate, hard.
+The planner has two tabs: *Plan a route* and *Suggest a route*. From is shared; each tab has its own fields. Start point comes from the From field (typed, picked, a favourite, or *current position*). Length presets: 10, 20, 40, 60 km. Intensity: easy, moderate, hard.
 
 - App asks BRouter for up to six loops, one at a time, evenly spread around the compass. BRouter's round-trip engine takes a radius, not a length; radius is target length divided by 6.1, measured in flat terrain.
 - Each loop turns into a normal profile. Loops shorter than 3 km or outside half to twice the target length are dropped.
@@ -101,6 +102,15 @@ The planner has two tabs: *Plan a route* and *Suggest a route*. From is shared; 
 - Suggestions are not saved. The picked one is saved exactly like a planned route. Candidate sets live in server memory for 30 minutes, at most 20 sets.
 
 Loop length is a target, not a promise: BRouter places via points on a circle and the roads decide the rest. Cards show the true length. Flat ground cannot produce a hard loop and hills cannot produce an easy one; the label stays honest and the request only sets the order.
+
+## Favourite places
+
+Each of the three place fields has a star button. It opens a list under that field: click an entry to fill the field with its address and coordinates, or use the row at the bottom to save what the field holds right now. A picked suggestion is saved with its coordinates; typed text is looked up with Photon first.
+
+- The name is optional. Without one the place name is used, the part of the address before the first comma.
+- The star is filled while the field holds a saved place. Typing in the field clears the coordinates and the star, so a route is never planned from a place that is no longer meant.
+- The same place is stored once; saving it again under another name keeps the first name. The list holds 50 places, sorted by name, and is kept in `data/favourites.json`.
+- A place saved from one field can be picked in any of the three. Trash icon next to an entry deletes it.
 
 ## How the gradient is applied
 
@@ -121,6 +131,7 @@ Cache what you look at fine with public tile services; bulk download area not (s
 ```
 data/
   settings.json          rider, bike, limits, BRouter address
+  favourites.json        saved places: name, address, coordinates
   tls/cert.pem           self-signed certificate (created on first start)
   tls/key.pem            its private key, readable by the owner only
   tiles/light, tiles/dark  cached map tiles of each theme
@@ -140,6 +151,7 @@ internal/geo/        profile builder, BRouter and Photon clients
 internal/routes/     route model and store
 internal/ride/       ride model, summary, FIT export, store
 internal/settings/   settings model and store
+internal/favourites/ saved places and store
 internal/chart/      geometry of the elevation chart, full and mini
 internal/suggest/    loop search, intensity labels, candidate ranking
 internal/tlscert/    self-signed certificate
@@ -151,7 +163,7 @@ e2e/                 browser test with simulated Bluetooth devices
 Taskfile.yml         task run, build, test, check, e2e, clean
 ```
 
-Server render HTML, htmx swap fragments (routes, suggestions, rides, settings). JavaScript only for what server cannot do: Web Bluetooth, live readouts, ride loop, chart cursor, map.
+Server render HTML, htmx swap fragments (routes, suggestions, rides, settings, favourites). JavaScript only for what server cannot do: Web Bluetooth, live readouts, ride loop, chart cursor, map.
 
 ## Tests
 
