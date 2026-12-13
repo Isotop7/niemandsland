@@ -326,15 +326,22 @@ async function run() {
   check(/Heidelberg.*→.*Königstuhl/.test(routeName), 'route card shows the name: ' + routeName);
   const chartInfo = await page.evaluate(function () {
     const svg = document.querySelector('#route-result svg');
+    const lines = Array.from(svg.querySelectorAll('.chart-line'));
     return {
       paths: svg.querySelectorAll('path').length,
       bars: svg.querySelectorAll('.chart-strip path').length,
       grid: svg.querySelectorAll('.chart-grid line').length,
       ticks: svg.querySelectorAll('.chart-ticks text').length,
       desc: svg.querySelector('desc').textContent,
+      lines: lines.length,
+      up: svg.querySelectorAll('.chart-line.is-up').length,
+      down: svg.querySelectorAll('.chart-line.is-down').length,
+      flat: svg.querySelectorAll('.chart-line.is-flat').length,
     };
   });
   check(chartInfo.paths > 100 && chartInfo.bars > 50 && chartInfo.grid >= 3 && chartInfo.ticks >= 3, 'chart has line, area and grade strip ' + JSON.stringify(chartInfo));
+  check(chartInfo.lines > 0 && chartInfo.lines === chartInfo.up + chartInfo.down + chartInfo.flat, 'every stretch of the profile has a class ' + JSON.stringify(chartInfo));
+  check(chartInfo.up > 0, 'climbs are drawn in the climb colour');
   check(await page.locator('#routes-list .route-item').count() === 1, 'route is saved in the list');
   check(await page.locator('#route-hint, #control-hint').first().textContent().then(function (t) { return t.indexOf('No route loaded') < 0; }), 'hint no longer says no route');
 

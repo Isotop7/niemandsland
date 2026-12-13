@@ -1019,8 +1019,24 @@ input[type="range"] {
   fill: color-mix(in srgb, var(--nl-blue) 14%, transparent);
 }
 
+.chart-area.is-up {
+  fill: color-mix(in srgb, var(--nl-orange) 16%, transparent);
+}
+
+.chart-area.is-down {
+  fill: color-mix(in srgb, var(--nl-cyan) 16%, transparent);
+}
+
 .chart-area.is-done {
   fill: color-mix(in srgb, var(--nl-blue) 40%, transparent);
+}
+
+.chart-area.is-done.is-up {
+  fill: color-mix(in srgb, var(--nl-orange) 40%, transparent);
+}
+
+.chart-area.is-done.is-down {
+  fill: color-mix(in srgb, var(--nl-cyan) 40%, transparent);
 }
 
 .chart-line {
@@ -1028,7 +1044,16 @@ input[type="range"] {
   stroke: var(--nl-blue);
   stroke-width: 2;
   stroke-linejoin: round;
+  stroke-linecap: round;
   vector-effect: non-scaling-stroke;
+}
+
+.chart-line.is-up {
+  stroke: var(--nl-orange);
+}
+
+.chart-line.is-down {
+  stroke: var(--nl-cyan);
 }
 
 .strip-up {

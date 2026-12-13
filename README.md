@@ -102,7 +102,8 @@ The map under the elevation profile follows the rider. **−** and **+**
 change the zoom step (100 m, 200 m, 500 m, 1 km, 2 km, 5 km, 10 km,
 20 km, 50 km, or the whole route); **Route** goes straight back to the
 whole route from any step. Dragging the map looks around; **Recentre**
-on the map follows the rider again.
+on the map follows the rider again. The profile colours climbs, flat
+stretches and descents.
 
 The *Bluetooth data* panel shows the last trainer packet as hex with its
 flags and parsed fields, plus a log of every command sent to the trainer.

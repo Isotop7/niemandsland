@@ -22,9 +22,18 @@
         {{range .Chart.Grid}}<line x1="56" x2="944" y1="{{.Y}}" y2="{{.Y}}"/><text x="48" y="{{.Y}}" dy="0.32em" text-anchor="end">{{.Label}}</text>
         {{end}}
       </g>
-      <path class="chart-area" d="{{.Chart.Area}}"/>
-      <path class="chart-area is-done" d="{{.Chart.Area}}" clip-path="url(#chart-progress)"/>
-      <path class="chart-line" d="{{.Chart.Line}}"/>
+      <g class="chart-areas">
+        {{range .Chart.Segments}}<path class="chart-area is-{{.Class}}" d="{{.Area}}"/>
+        {{end}}
+      </g>
+      <g class="chart-areas is-done">
+        {{range .Chart.Segments}}<path class="chart-area is-done is-{{.Class}}" d="{{.Area}}" clip-path="url(#chart-progress)"/>
+        {{end}}
+      </g>
+      <g class="chart-lines">
+        {{range .Chart.Segments}}<path class="chart-line is-{{.Class}}" d="{{.Line}}"/>
+        {{end}}
+      </g>
       <line class="chart-strip-baseline" x1="56" x2="944" y1="252" y2="252"/>
       <g class="chart-strip">
         {{range .Chart.Strip}}<path class="strip-{{.Class}}" d="{{.D}}"/>

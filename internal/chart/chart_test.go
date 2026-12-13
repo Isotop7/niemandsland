@@ -34,9 +34,19 @@ func parseBar(t *testing.T, d string) (x, mid, y, w, end float64) {
 	return x, mid, y, w, end
 }
 
+// jointLine joins the line data of every segment, so tests can inspect the
+// whole elevation line.
+func jointLine(c Chart) string {
+	var b strings.Builder
+	for _, s := range c.Segments {
+		b.WriteString(s.Line)
+	}
+	return b.String()
+}
+
 func TestNewEmptyProfile(t *testing.T) {
 	c := New(geo.Profile{})
-	if c.Line != "" || c.Area != "" || len(c.Strip) != 0 {
+	if len(c.Segments) != 0 || len(c.Strip) != 0 {
 		t.Errorf("empty profile must yield an empty chart: %+v", c)
 	}
 }
@@ -75,19 +85,46 @@ func TestNewClimb(t *testing.T) {
 	// and ends at the right edge on the last one.
 	firstY := c.eleY(p.Points[0].Ele)
 	lastY := c.eleY(p.Points[len(p.Points)-1].Ele)
+	line := jointLine(c)
 	wantStart := "M" + num(PlotX0) + " " + num(firstY)
-	if !strings.HasPrefix(c.Line, wantStart) {
-		t.Errorf("line starts with %q, want %q", c.Line[:min(len(c.Line), 20)], wantStart)
+	if !strings.HasPrefix(line, wantStart) {
+		t.Errorf("line starts with %q, want %q", line[:min(len(line), 20)], wantStart)
 	}
+	lastSeg := c.Segments[len(c.Segments)-1]
 	wantEnd := "L" + num(PlotX1) + " " + num(lastY)
-	if !strings.HasSuffix(c.Line, wantEnd) {
-		t.Errorf("line ends with %q, want %q", c.Line[max(0, len(c.Line)-20):], wantEnd)
+	if !strings.HasSuffix(lastSeg.Line, wantEnd) {
+		t.Errorf("line ends with %q, want %q", lastSeg.Line[max(0, len(lastSeg.Line)-20):], wantEnd)
 	}
-	if !strings.HasPrefix(c.Area, c.Line) || !strings.HasSuffix(c.Area, "Z") {
+	area := c.Segments[0].Area
+	if !strings.HasPrefix(area, c.Segments[0].Line) || !strings.HasSuffix(area, "Z") {
 		t.Error("area must be the line closed along the baseline")
 	}
-	if strings.Count(c.Line, "L")+1 > maxLinePoints+4 {
-		t.Errorf("line has %d vertices, want at most %d", strings.Count(c.Line, "L")+1, maxLinePoints+4)
+	vertices := len(c.Segments)
+	for _, s := range c.Segments {
+		vertices += strings.Count(s.Line, "L")
+	}
+	if vertices > maxLinePoints+4 {
+		t.Errorf("line has %d vertices, want at most %d", vertices, maxLinePoints+4)
+	}
+
+	// Every stretch of a steady climb is one class, and the segments meet
+	// without a gap.
+	end := 0.0
+	for i, s := range c.Segments {
+		if s.Class != "up" {
+			t.Fatalf("segment %d on a climb is %q", i, s.Class)
+		}
+		if i == 0 && !strings.HasPrefix(s.Line, "M"+num(PlotX0)+" ") {
+			t.Errorf("the climb does not start at x=%.0f: %.30q", PlotX0, s.Line)
+		}
+		if i > 0 && !strings.HasPrefix(s.Line, "M"+num(end)+" ") {
+			t.Errorf("segment %d starts at %.30q, want x=%v", i, s.Line, end)
+		}
+		lastL := s.Line[strings.LastIndex(s.Line, "L")+1:]
+		end, _ = strconv.ParseFloat(strings.Fields(lastL)[0], 64)
+	}
+	if math.Abs(end-PlotX1) > 0.01 {
+		t.Errorf("the climb ends at x=%v, want %.0f", end, PlotX1)
 	}
 
 	// A steady 6 % climb: every bar points up, the strip tiles the width.
@@ -118,11 +155,21 @@ func TestNewDescentAndFlat(t *testing.T) {
 			t.Fatalf("bar = %+v, want a downward bar", b)
 		}
 	}
+	for _, s := range down.Segments {
+		if s.Class != "down" {
+			t.Errorf("segment on a descent is %q", s.Class)
+		}
+	}
 	flat := New(profile(t, 2000, 100, func(d float64) float64 { return 100 }))
 	for _, b := range flat.Strip {
 		_, mid, top, _, _ := parseBar(t, b.D)
 		if b.Class != "flat" || top >= mid || mid-top > 0.15*StripHalf {
 			t.Fatalf("bar = %+v, want a minimal flat bar", b)
+		}
+	}
+	for _, s := range flat.Segments {
+		if s.Class != "flat" {
+			t.Errorf("segment on flat ground is %q", s.Class)
 		}
 	}
 }
@@ -148,6 +195,23 @@ func TestNewMixedProfile(t *testing.T) {
 			t.Errorf("no %q bars in %v", cls, classes)
 		}
 	}
+	// The line is split the same way. Transitions are smoothed, so a class
+	// may last a few points into the next stretch.
+	lineClasses := map[string]int{}
+	for _, s := range c.Segments {
+		lineClasses[s.Class]++
+	}
+	for _, cls := range []string{"up", "flat", "down"} {
+		if lineClasses[cls] == 0 {
+			t.Errorf("no %q segments in %v", cls, lineClasses)
+		}
+	}
+	// Neighbouring segments never repeat a class: runs are merged.
+	for i := 1; i < len(c.Segments); i++ {
+		if c.Segments[i].Class == c.Segments[i-1].Class {
+			t.Errorf("segments %d and %d share the class %q", i-1, i, c.Segments[i].Class)
+		}
+	}
 }
 
 func TestDecimationKeepsExtremes(t *testing.T) {
@@ -163,11 +227,16 @@ func TestDecimationKeepsExtremes(t *testing.T) {
 		t.Fatalf("test profile has no spike: max elevation %.1f", p.MaxEle)
 	}
 	c := New(p)
-	if !strings.Contains(c.Line, num(c.eleY(p.MaxEle))) {
+	line := jointLine(c)
+	if !strings.Contains(line, num(c.eleY(p.MaxEle))) {
 		t.Error("the spike is missing from the decimated line")
 	}
-	if strings.Count(c.Line, "L")+1 > maxLinePoints+4 {
-		t.Errorf("line has %d vertices", strings.Count(c.Line, "L")+1)
+	vertices := len(c.Segments)
+	for _, s := range c.Segments {
+		vertices += strings.Count(s.Line, "L")
+	}
+	if vertices > maxLinePoints+4 {
+		t.Errorf("line has %d vertices", vertices)
 	}
 }
 

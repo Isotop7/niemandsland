@@ -3,7 +3,6 @@
 package chart
 
 import (
-	"fmt"
 	"math"
 	"sort"
 	"strconv"
@@ -58,13 +57,21 @@ type StripBar struct {
 	D     string // path data of the bar
 }
 
+// Segment is one stretch of the elevation line with a single class, so
+// climbs and descents can be coloured. A descent fills downwards to the
+// baseline like the strip below it.
+type Segment struct {
+	Class string // "up", "down" or "flat"
+	Line  string // path data of the stretch of line
+	Area  string // path data of its closed area under the line
+}
+
 // Chart is everything the template needs to draw a profile.
 type Chart struct {
-	Line  string // path data of the elevation line
-	Area  string // path data of the closed area under the line
-	Grid  []GridLine
-	Ticks []Tick
-	Strip []StripBar
+	Segments []Segment // the elevation line, split by class
+	Grid     []GridLine
+	Ticks    []Tick
+	Strip    []StripBar
 
 	// Scale information for the cursor, in SVG user units.
 	EleLo, EleHi float64
@@ -106,20 +113,10 @@ func New(p geo.Profile) Chart {
 	c.Ticks[0].First = true
 	c.Ticks[len(c.Ticks)-1].Last = true
 
-	// Elevation line and area, decimated while keeping every extreme.
+	// Elevation line and area, decimated while keeping every extreme, and
+	// split where the grade crosses between climb, flat and descent.
 	idx := decimate(p.Points, maxLinePoints)
-	var line strings.Builder
-	line.Grow(len(idx) * 14)
-	for i, k := range idx {
-		if i > 0 {
-			line.WriteByte('L')
-		}
-		fmt.Fprintf(&line, "%s %s", num(c.distX(p.Points[k].Dist)), num(c.eleY(p.Points[k].Ele)))
-	}
-	c.Line = "M" + line.String()
-	x0 := num(c.distX(p.Points[idx[0]].Dist))
-	x1 := num(c.distX(p.Points[idx[len(idx)-1]].Dist))
-	c.Area = c.Line + "L" + x1 + " " + num(PlotY1) + "L" + x0 + " " + num(PlotY1) + "Z"
+	c.Segments = c.segments(p.Points, idx)
 
 	// Grade strip.
 	n := len(p.Points)
@@ -163,6 +160,57 @@ func New(p geo.Profile) Chart {
 		})
 	}
 	return c
+}
+
+// segments groups the decimated line into runs of the same class. Every run
+// starts where the one before it ended, so the line stays continuous.
+func (c Chart) segments(pts []geo.Point, idx []int) []Segment {
+	if len(idx) < 2 {
+		return nil
+	}
+	var out []Segment
+	start := 0
+	class := ""
+	for q := 0; q < len(idx)-1; q++ {
+		a, b := idx[q], idx[q+1]
+		g := (pts[a].Grade + pts[b].Grade) / 2
+		next := "flat"
+		switch {
+		case g >= climbGrade:
+			next = "up"
+		case g <= -climbGrade:
+			next = "down"
+		}
+		if q == 0 {
+			class = next
+			continue
+		}
+		if next != class {
+			out = append(out, c.segment(pts, idx[start:q+1], class))
+			start, class = q, next
+		}
+	}
+	return append(out, c.segment(pts, idx[start:], class))
+}
+
+// segment draws the line and area over the decimated points from idx[0] to
+// the last one.
+func (c Chart) segment(pts []geo.Point, idx []int, class string) Segment {
+	var line strings.Builder
+	line.Grow(len(idx) * 14)
+	for i, k := range idx {
+		if i > 0 {
+			line.WriteByte('L')
+		}
+		line.WriteString(num(c.distX(pts[k].Dist)))
+		line.WriteByte(' ')
+		line.WriteString(num(c.eleY(pts[k].Ele)))
+	}
+	d := "M" + line.String()
+	x0 := num(c.distX(pts[idx[0]].Dist))
+	x1 := num(c.distX(pts[idx[len(idx)-1]].Dist))
+	area := d + "L" + x1 + " " + num(PlotY1) + "L" + x0 + " " + num(PlotY1) + "Z"
+	return Segment{Class: class, Line: d, Area: area}
 }
 
 func (c Chart) distX(dist float64) float64 {
