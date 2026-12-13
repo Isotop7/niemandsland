@@ -2251,3 +2251,22 @@ body[data-ride="running"] #control-title::before {
   stroke-width: 6;
   opacity: 1;
 }
+
+/* The Suggest button sits in the same row as the two segment pickers, so
+   it takes their width and height instead of shrinking to its label. The
+   spinner floats over it rather than pushing it off centre. */
+#pane-suggest > .form-actions {
+  position: relative;
+}
+
+#pane-suggest > .form-actions .button {
+  width: 100%;
+  min-height: 54px;
+}
+
+#pane-suggest > .form-actions .spinner {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  margin-top: -10px;
+}
