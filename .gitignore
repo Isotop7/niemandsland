@@ -3,4 +3,5 @@ niemandsland
 *.test
 node_modules/
 e2e/screenshots/
+e2e/preview/
 .e2e-data/

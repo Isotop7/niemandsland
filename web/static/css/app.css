@@ -765,6 +765,10 @@ body {
 
 .mode-tabs [role="tab"] {
   appearance: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: 44px;
   padding: 0 8px;
   border: 0;
@@ -1058,6 +1062,13 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 .ride-actions .button {
   min-height: 52px;
   font-size: 17px;
+}
+
+/* Bulma sizes an icon inside a button at 1.5em, 25.5px at this font size;
+   everywhere else in the cockpit an icon is 20px. */
+.ride-actions .button .icon {
+  width: 20px;
+  height: 20px;
 }
 
 /* A running ride announces itself: a green Pause and a live dot next to
@@ -1690,6 +1701,18 @@ body[data-ride="running"] #control-title::before {
 
   .chart text {
     font-size: 13px;
+  }
+}
+
+/* At phone width Pause and Finish are 96px wide. A 20px icon, the gap and
+   the label need 73px, which only fits with 8px of side padding. */
+@media (max-width: 480px) {
+  .ride-actions .button {
+    padding-inline: 8px;
+  }
+
+  .ride-actions .button > .icon:first-child:not(:last-child) {
+    margin-inline: 0 6px;
   }
 }
 

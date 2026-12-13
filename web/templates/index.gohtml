@@ -198,17 +198,17 @@
         <h2 class="panel-title" id="control-title">Control</h2>
 
         <div class="mode-tabs" role="tablist" aria-label="Ride mode">
-          <button type="button" role="tab" id="tab-route" data-mode="route" aria-controls="pane-route" aria-selected="true">Route</button>
-          <button type="button" role="tab" id="tab-erg" data-mode="erg" aria-controls="pane-erg" aria-selected="false" tabindex="-1">ERG</button>
-          <button type="button" role="tab" id="tab-free" data-mode="free" aria-controls="pane-free" aria-selected="false" tabindex="-1">Free</button>
+          <button type="button" role="tab" id="tab-route" data-mode="route" aria-controls="pane-route" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-route"/></svg><span>Route</span></button>
+          <button type="button" role="tab" id="tab-erg" data-mode="erg" aria-controls="pane-erg" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-gauge"/></svg><span>ERG</span></button>
+          <button type="button" role="tab" id="tab-free" data-mode="free" aria-controls="pane-free" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg><span>Free</span></button>
         </div>
 
         <p class="hint" id="control-hint">Connect a trainer to start.</p>
 
         <div class="ride-actions">
-          <button type="button" class="button is-cta" id="btn-start" disabled>Start</button>
-          <button type="button" class="button" id="btn-pause" disabled>Pause</button>
-          <button type="button" class="button is-danger is-outlined" id="btn-finish" disabled>Finish</button>
+          <button type="button" class="button is-cta" id="btn-start" disabled><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Start</span></button>
+          <button type="button" class="button" id="btn-pause" disabled><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg><span>Pause</span></button>
+          <button type="button" class="button is-danger is-outlined" id="btn-finish" disabled><svg class="icon" aria-hidden="true"><use href="#i-finish"/></svg><span>Finish</span></button>
         </div>
 
         <div class="mode-pane" id="pane-route" role="tabpanel" aria-labelledby="tab-route">
