@@ -1,5 +1,5 @@
 data/
-niemandsland
+/niemandsland
 *.test
 node_modules/
 e2e/screenshots/
