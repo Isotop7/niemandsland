@@ -74,6 +74,20 @@ async function setRange(page, selector, value) {
   }, value);
 }
 
+// The last three control point writes once the reset has gone out. A finished
+// ride must leave the bike at its defaults: flat (0 % grade), stop, reset.
+async function finishTail(page) {
+  await page.waitForFunction(function () {
+    const w = window.__mock.writes;
+    return w.length >= 3 && w[w.length - 1].op === 0x01;
+  }, null, { timeout: 10000 });
+  return page.evaluate(function () {
+    return window.__mock.writes.slice(-3).map(function (w) {
+      return { op: w.op, grade: w.op === 0x11 ? ((w.bytes[3] | (w.bytes[4] << 8)) << 16 >> 16) / 100 : null };
+    });
+  });
+}
+
 // Injected before any page script: a fake Web Bluetooth stack.
 function mockBluetooth() {
   const SVC = { FTMS: 0x1826, HRS: 0x180d, DIS: 0x180a };
@@ -581,8 +595,9 @@ async function run() {
   const fit = await page.request.get(BASE + fitHref);
   const fitBody = await fit.body();
   check(fit.status() === 200 && fitBody.slice(8, 12).toString() === '.FIT', 'FIT file downloads');
-  const fitChecks = await page.evaluate(function () { return window.__mock.writes.map(function (w) { return w.op; }); });
-  check(fitChecks.indexOf(0x08) >= 0 && fitChecks.indexOf(0x01) >= 0, 'stop and reset were sent on finish');
+  const fitChecks = await finishTail(page);
+  check(fitChecks.length === 3 && fitChecks[0].op === 0x11 && fitChecks[0].grade === 0 && fitChecks[1].op === 0x08 && fitChecks[2].op === 0x01,
+    'finish sends flat, stop and reset in that order: ' + JSON.stringify(fitChecks));
   await page.screenshot({ path: path.join(SHOTS, '03-desktop-saved.png'), fullPage: true });
 
   console.log('== modes');
@@ -620,6 +635,9 @@ async function run() {
   await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 2; }, null, { timeout: 100000 });
   const savedWorkout = await page.locator('#rides-list .ride-item .ride-name').first().textContent();
   check(/^Staged intervals · 1 × 0\.5\/0\.5 min · 6 %$/.test(savedWorkout), 'the finished workout saves under its name: ' + savedWorkout);
+  const workoutTail = await finishTail(page);
+  check(workoutTail.length === 3 && workoutTail[0].op === 0x11 && workoutTail[0].grade === 0 && workoutTail[1].op === 0x08 && workoutTail[2].op === 0x01,
+    'a workout that ends by itself resets the bike: ' + JSON.stringify(workoutTail));
 
   console.log('== settings');
   const bootBefore = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });

@@ -201,15 +201,48 @@
     }
   }
 
+  // Flat and free: 0 % grade and no wind, or no resistance on a trainer
+  // without simulation.
+  async function sendNeutral() {
+    const cap = BLE.capabilities();
+    if (cap.simulation && !state.simUnsupported) await BLE.control.setSimulation(0, 0, settings.crr, settings.cw);
+    else if (cap.resistance) await BLE.control.setResistance(0);
+    state.sentGrade = null;
+  }
+
   async function applyNeutral() {
     const cap = BLE.capabilities();
     if (!cap.connected || !cap.controlPoint) return;
     try {
-      if (cap.simulation && !state.simUnsupported) await BLE.control.setSimulation(0, 0, settings.crr, settings.cw);
-      else if (cap.resistance) await BLE.control.setResistance(0);
-      state.sentGrade = null;
+      await sendNeutral();
     } catch (err) {
       reportControlError(err);
+    }
+  }
+
+  /*
+   * Back to the bike's defaults when a ride ends. Flat and free first, while
+   * the trainer still takes targets, then stop and the FTMS reset. Every step
+   * is best effort, so one refusal never keeps the next one from going out,
+   * and a refusal here is not shown: the ride is over either way.
+   */
+  async function resetTrainer() {
+    const cap = BLE.capabilities();
+    if (!cap.connected || !cap.controlPoint) return;
+    try {
+      await sendNeutral();
+    } catch (err) {
+      // The stop and the reset below still apply.
+    }
+    try {
+      await BLE.control.stop();
+    } catch (err) {
+      // Already stopped, or the trainer dropped the control.
+    }
+    try {
+      await BLE.control.reset();
+    } catch (err) {
+      // Nothing left to try.
     }
   }
 
@@ -403,8 +436,9 @@
     emit('change', state.status);
     // A closing sample, also after a pause, so the stop event is covered.
     pushEvent('stop', recordSample());
-    BLE.control.stop().catch(function () {});
-    BLE.control.reset().catch(function () {});
+    // Not awaited: the write queue keeps the order flat, stop, reset while
+    // the ride is being saved.
+    resetTrainer();
 
     try {
       const res = await fetch('/api/rides', {
