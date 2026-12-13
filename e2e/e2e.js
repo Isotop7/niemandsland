@@ -66,6 +66,14 @@ function check(cond, what) {
   else console.log('  ok: ' + what);
 }
 
+// Set a range input and fire the event the page listens for.
+async function setRange(page, selector, value) {
+  await page.locator(selector).evaluate(function (el, v) {
+    el.value = String(v);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  }, value);
+}
+
 // Injected before any page script: a fake Web Bluetooth stack.
 function mockBluetooth() {
   const SVC = { FTMS: 0x1826, HRS: 0x180d, DIS: 0x180a };
@@ -488,6 +496,34 @@ async function run() {
   check(await page.locator('[data-metric="ergTarget"]').textContent() === '160', 'ERG target steps by 10 W');
   await page.click('#tab-free');
   check(await page.locator('#pane-free').isVisible(), 'Free pane shows');
+
+  console.log('== free profile');
+  await page.click('[data-profile="intervals"]');
+  check(await page.locator('#intervals-knobs').isVisible() && await page.locator('#manual-knobs').isHidden(), 'interval knobs replace the resistance slider');
+  await setRange(page, '#pf-intervals-rounds', 1);
+  await setRange(page, '#pf-intervals-on', 30);
+  await setRange(page, '#pf-intervals-off', 30);
+  check(await page.locator('#profile-total').textContent() === 'Total 1:00 · 2 segments', 'the workout totals one minute: ' + await page.locator('#profile-total').textContent());
+  check(await page.locator('#profile-strip .strip-seg').count() === 2, 'the strip draws one block per segment');
+  await page.screenshot({ path: path.join(SHOTS, '06-free-profile.png'), fullPage: true });
+  await layoutAudit(page, 'free profile');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(4000);
+  const sentGrade = await page.evaluate(function () {
+    const w = window.__mock.writes.filter(function (x) { return x.op === 0x11; });
+    if (!w.length) return null;
+    const bytes = w[w.length - 1].bytes;
+    return ((bytes[3] | (bytes[4] << 8)) << 16 >> 16) / 100;
+  });
+  check(sentGrade != null && Math.abs(sentGrade - 6) < 1.5, 'the work block sends its grade: ' + sentGrade);
+  const profileLine = await page.locator('#profile-line').textContent();
+  check(/^On · 6\.0 % · \d+:\d\d left · Round 1 of 1$/.test(profileLine), 'the line names the current block: ' + profileLine);
+  check(await page.locator('#profile-strip .strip-seg.is-current').count() === 1, 'the current block is highlighted');
+  // The workout ends by itself and is saved, without pressing Finish.
+  await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 2; }, null, { timeout: 100000 });
+  const savedWorkout = await page.locator('#rides-list .ride-item .ride-name').first().textContent();
+  check(/^Staged intervals · 1 × 0\.5\/0\.5 min · 6 %$/.test(savedWorkout), 'the finished workout saves under its name: ' + savedWorkout);
 
   console.log('== settings');
   const bootBefore = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });

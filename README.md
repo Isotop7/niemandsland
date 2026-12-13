@@ -16,7 +16,10 @@ Machine Service, so any FTMS trainer should work.
   - *Route*: the trainer simulates the gradient of the route at your
     position.
   - *ERG*: hold a target power.
-  - *Free*: hold a resistance level.
+  - *Free*: hold a resistance level, or follow one of two time-based grade
+    profiles: *Rolling hills* (flat and climb blocks for a set duration) and
+    *Staged intervals* (flat, rising or pyramid, with optional warm-up and
+    cool-down). A workout ends by itself and is saved.
 - **Sensors**: heart rate strap (Bluetooth HRS) and an optional cadence
   sensor (CSC). Every field the trainer sends is shown, and the raw packets
   are one click away.

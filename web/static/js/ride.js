@@ -8,6 +8,7 @@
 
   const BLE = root.BLE;
   const SIM = root.SIM;
+  const PROFILES = root.PROFILES;
 
   const AUTOSAVE_KEY = 'niemandsland.autosave.v1';
   const TICK_MS = 250;
@@ -64,6 +65,13 @@
     sentGrade: null,
     ergTarget: 150,
     resistance: 2,
+    // The free-mode profile: its preset, the rider's parameters and the
+    // built segment list. The segment clock only runs while riding in free
+    // mode, so a pause or another mode suspends the workout.
+    profilePreset: null, // 'hills' | 'intervals' | null
+    profileParams: null,
+    profile: null,
+    profileSeconds: 0,
     simUnsupported: false,
     controlError: '',
     resumeRouteId: null,
@@ -91,13 +99,24 @@
     return 0;
   }
 
+  // The route position, only while the route is the thing being ridden.
   function position() {
-    return state.route ? SIM.at(state.route, state.dist) : null;
+    if (state.mode !== 'route' || !state.route) return null;
+    return SIM.at(state.route, state.dist);
+  }
+
+  // Target grade of a free-mode profile while it is driving the trainer.
+  function profileTarget() {
+    if (state.mode !== 'free' || !state.profile) return null;
+    const at = PROFILES.at(state.profile, state.profileSeconds);
+    return at ? at.segment.grade : null;
   }
 
   function targetGrade() {
-    if (state.mode !== 'route' || !state.route) return null;
-    return SIM.at(state.route, state.dist).grade;
+    if (state.mode === 'route' && state.route) {
+      return SIM.at(state.route, state.dist).grade;
+    }
+    return profileTarget();
   }
 
   // Timer events must fall inside the recorded span, so they share the
@@ -115,6 +134,10 @@
       s.lon = round(pos.lon, 6);
       s.ele = round(pos.ele, 1);
       s.grade = round(pos.grade, 2);
+    } else {
+      // A profile has no geography; the grade it asked for is the record.
+      const grade = profileTarget();
+      if (grade != null) s.grade = round(grade, 2);
     }
     if (live.speed != null || live.power != null) s.speed = round(currentSpeed(), 3);
     if (live.power != null) s.power = Math.round(live.power);
@@ -141,9 +164,11 @@
     if (!cap.connected || !cap.controlPoint) return;
     state.lastControlAt = Date.now();
     try {
-      if (state.mode === 'route' && state.route) {
+      const wantedGrade = targetGrade();
+      if (wantedGrade != null) {
+        // A route and a free-mode profile both drive the trainer by grade.
         const limits = SIM.gradeLimits(settings.maxGrade, cap.ranges.inclination);
-        const wanted = SIM.clamp(targetGrade(), limits.lo, limits.hi);
+        const wanted = SIM.clamp(wantedGrade, limits.lo, limits.hi);
         // Ease towards the target so the resistance never jumps.
         state.sentGrade = state.sentGrade == null ? wanted : state.sentGrade + (wanted - state.sentGrade) * 0.6;
         if (cap.simulation && !state.simUnsupported) {
@@ -201,6 +226,9 @@
     state.elapsedMs += wallDt * 1000;
     state.timerMs += wallDt * 1000;
     state.dist += currentSpeed() * dt;
+    // The workout clock is moving time in free mode: a pause freezes it and
+    // another mode suspends it.
+    if (state.mode === 'free' && state.profile) state.profileSeconds += dt;
 
     if (now - state.lastSampleAt >= SAMPLE_MS) recordSample();
     if (now - state.lastControlAt >= CONTROL_MS) applyControl();
@@ -208,6 +236,11 @@
 
     if (state.mode === 'route' && state.route && state.dist >= state.route.length) {
       emit('route-complete', { route: state.route });
+      finish();
+      return;
+    }
+    if (state.mode === 'free' && state.profile && state.profileSeconds >= state.profile.total) {
+      emit('profile-complete', { profile: state.profile });
       finish();
     }
   }
@@ -225,9 +258,27 @@
   function setMode(mode) {
     if (mode !== 'route' && mode !== 'erg' && mode !== 'free') return;
     state.mode = mode;
-    state.sentGrade = null;
+    // A profile ramps up from the flat once it starts driving.
+    state.sentGrade = mode === 'free' && state.profile ? 0 : null;
     if (state.status === 'running') applyControl();
     emit('mode', mode);
+  }
+
+  /*
+   * Choose the free-mode profile: a preset with the rider's parameters, or
+   * null for manual resistance. Only while idle, so a workout cannot change
+   * under the rider.
+   */
+  function setProfile(preset, params) {
+    if (state.status !== 'idle') return false;
+    if (preset !== 'hills' && preset !== 'intervals') preset = null;
+    state.profilePreset = preset;
+    state.profileParams = preset ? Object.assign({}, params || {}) : null;
+    state.profile = preset ? PROFILES.build(preset, params, settings.maxGrade) : null;
+    state.profileSeconds = 0;
+    state.sentGrade = null;
+    emit('profile', state.profile);
+    return true;
   }
 
   function setErgTarget(watts) {
@@ -251,11 +302,16 @@
       crr: Number(next.crr),
       cw: Number(next.cw),
     };
+    // A lower maximum grade narrows the profile; the clock keeps its place.
+    if (state.profilePreset) {
+      state.profile = PROFILES.build(state.profilePreset, state.profileParams, settings.maxGrade);
+    }
     emit('settings', settings);
   }
 
   function resetRide() {
     state.dist = 0;
+    state.profileSeconds = 0;
     state.elapsedMs = 0;
     state.timerMs = 0;
     state.startedAt = 0;
@@ -279,6 +335,8 @@
       emit('mode', 'free');
     }
     resetRide();
+    // The first block of a profile starts gently: the easing ramps from 0 %.
+    if (state.mode === 'free' && state.profile) state.sentGrade = 0;
     const now = Date.now();
     state.status = 'running';
     state.startedAt = now;
@@ -296,7 +354,7 @@
     state.status = 'paused';
     pushEvent('stop', recordSample());
     BLE.control.pause().catch(reportControlError);
-    if (state.mode === 'route') applyNeutral();
+    if (state.mode === 'route' || (state.mode === 'free' && state.profile)) applyNeutral();
     autosave();
     emit('change', state.status);
   }
@@ -309,6 +367,8 @@
       emit('mode', 'free');
     }
     state.status = 'running';
+    // After a pause the trainer is at the flat again, so ramp back up.
+    if (state.mode === 'free' && state.profile) state.sentGrade = 0;
     const now = Date.now();
     state.lastWall = now;
     state.lastSampleAt = now;
@@ -320,15 +380,16 @@
   }
 
   function rideName() {
-    if (state.route) return state.route.name;
+    if (state.mode === 'route' && state.route) return state.route.name;
+    if (state.mode === 'free' && state.profile) return state.profile.name;
     return state.mode === 'erg' ? 'ERG ride' : 'Free ride';
   }
 
   function payload() {
     return {
       name: rideName(),
-      routeId: state.route ? state.route.id : '',
-      routeName: state.route ? state.route.name : '',
+      routeId: state.mode === 'route' && state.route ? state.route.id : '',
+      routeName: state.mode === 'route' && state.route ? state.route.name : '',
       timerMs: Math.max(MIN_TIMER_MS, Math.round(state.timerMs)),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       samples: state.samples,
@@ -383,6 +444,9 @@
         mode: state.mode,
         routeId: state.route ? state.route.id : state.resumeRouteId,
         routeName: state.route ? state.route.name : '',
+        profilePreset: state.profilePreset,
+        profileParams: state.profileParams,
+        profileSeconds: state.profileSeconds,
         dist: state.dist,
         elapsedMs: state.elapsedMs,
         timerMs: state.timerMs,
@@ -421,6 +485,13 @@
     state.mode = saved.mode === 'erg' || saved.mode === 'free' ? saved.mode : 'route';
     state.route = null;
     state.resumeRouteId = saved.routeId || null;
+    // The workout continues at the segment it had reached.
+    state.profilePreset = saved.profilePreset === 'hills' || saved.profilePreset === 'intervals'
+      ? saved.profilePreset : null;
+    state.profileParams = state.profilePreset ? saved.profileParams || {} : null;
+    state.profile = state.profilePreset
+      ? PROFILES.build(state.profilePreset, state.profileParams, settings.maxGrade) : null;
+    state.profileSeconds = Number(saved.profileSeconds) || 0;
     state.dist = Number(saved.dist) || 0;
     state.elapsedMs = Number(saved.elapsedMs) || 0;
     state.timerMs = Number(saved.timerMs) || 0;
@@ -435,6 +506,29 @@
     emit('mode', state.mode);
     emit('change', state.status);
     return true;
+  }
+
+  // What the UI needs of the running free-mode profile.
+  function profileView() {
+    const p = state.profile;
+    if (!p || state.mode !== 'free') return null;
+    const at = PROFILES.at(p, state.profileSeconds);
+    if (!at) return null;
+    return {
+      preset: state.profilePreset,
+      name: p.name,
+      total: p.total,
+      count: p.segments.length,
+      seconds: Math.min(state.profileSeconds, p.total),
+      index: at.index,
+      kind: at.segment.kind,
+      label: PROFILES.label(at.segment),
+      grade: at.segment.grade,
+      left: at.left,
+      round: at.segment.round || 0,
+      rounds: p.params.rounds || 0,
+      finished: state.profileSeconds >= p.total,
+    };
   }
 
   function getState() {
@@ -476,6 +570,7 @@
       },
       ergTarget: state.ergTarget,
       resistance: state.resistance,
+      profile: profileView(),
       controlError: state.controlError,
       hasControl: BLE.control.hasControl(),
       samples: state.samples.length,
@@ -527,6 +622,7 @@
     setMode: setMode,
     setErgTarget: setErgTarget,
     setResistance: setResistance,
+    setProfile: setProfile,
     setSettings: setSettings,
     start: start,
     pause: pause,

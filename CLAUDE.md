@@ -11,7 +11,7 @@ task run                      # go run ./cmd/niemandsland -addr 127.0.0.1:8443 -
 task run ADDR=0.0.0.0:8443    # run tasks take ADDR and DATA variables
 task build                    # go build -o niemandsland ./cmd/niemandsland
 task test                     # go test ./...
-task test:js                  # node --test web/static/js/{ftms,sim,map}.test.js
+task test:js                  # node --test web/static/js/{ftms,sim,profiles,map}.test.js
 task check                    # gofmt -l . && go vet ./...
 task e2e                      # builds, runs on 127.0.0.1:8444 with .e2e-data, drives e2e/e2e.js
 task clean                    # removes the binary and .e2e-data
@@ -41,9 +41,9 @@ Go 1.22, standard library only, no dependencies. `web/embed.go` embeds templates
 
 ### Client: globals loaded in order
 
-`web/templates/layout.gohtml` loads the scripts with `defer` in dependency order: `ftms.js`, `sim.js`, `ble.js`, `ride.js`, `chart.js`, `map.js`, `app.js`. They attach globals rather than use modules.
+`web/templates/layout.gohtml` loads the scripts with `defer` in dependency order: `ftms.js`, `sim.js`, `profiles.js`, `ble.js`, `ride.js`, `chart.js`, `map.js`, `app.js`. They attach globals rather than use modules.
 
-- `ftms.js`, `sim.js`, `map.js` are UMD and free of DOM and Bluetooth, which is why they run under `node --test`. Everything protocol-level (UUIDs, packet layouts, control point opcodes) is in `ftms.js`.
+- `ftms.js`, `sim.js`, `profiles.js`, `map.js` are UMD and free of DOM and Bluetooth, which is why they run under `node --test`. Everything protocol-level (UUIDs, packet layouts, control point opcodes) is in `ftms.js`.
 - `ble.js` owns GATT connections, reconnection, and the control point write queue: one write at a time, each waiting for the trainer's indication with a 4 s timeout.
 - `ride.js` is the ride engine: state machine (`idle`, `running`, `paused`, `saving`), a 250 ms tick, one recorded sample per second, trainer control once per second, autosave to `localStorage` every 10 s.
 - `chart.js` moves the cursor on the server-rendered SVG; `app.js` wires DOM, htmx events, toasts and the settings dialog.
@@ -61,6 +61,12 @@ Point `i` is at distance `i * step`; the last point sits exactly at `length`. `S
 ### Gradient control
 
 Grade comes from the profile at the current distance, is clamped to the settings' maximum grade and the trainer's inclination range, eased 60 % of the way per control step, then sent with *Set Indoor Bike Simulation Parameters*. If the trainer answers "not supported", the engine remembers that and maps grade linearly onto *Set Target Resistance Level*. Distance integrates the trainer's reported speed; without a speed reading it is derived from power with `SIM.virtualSpeed`.
+
+### Free-mode profiles
+
+`internal` knows nothing about them; the whole feature is client-side. `profiles.js` holds the preset catalogue and the pure segment maths: `build(preset, params, maxGrade)` clamps the parameters to their slider ranges and the maximum-grade setting, then returns timed segments with a target grade. *Rolling hills* alternates flat and climb blocks until its duration; *staged intervals* place an optional warm-up, the rounds (flat, rising or pyramid grades) and an optional cool-down.
+
+`ride.js` drives the same grade path as the route: `profileSeconds` advances with moving time only while the ride runs in free mode, so a pause freezes the workout and another mode suspends it. The first block ramps up from 0 %, and the workout auto-finishes and saves when the clock reaches the total. Samples carry the profile's target grade, never a synthetic position. `app.js` owns the Free pane: segmented pickers, the knobs, the `localStorage` copy of the last-used values (`niemandsland.freeProfile.v1`) and the SVG strip that shows grade over time with the current block highlighted. The autosave carries the preset, the values and the segment clock so a restored ride continues the workout.
 
 ### Rides and storage
 

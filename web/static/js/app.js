@@ -293,6 +293,190 @@
     });
   });
 
+  // --- free ride profiles --------------------------------------------------
+
+  const PROFILE_KEY = 'niemandsland.freeProfile.v1';
+  const PROFILES = window.PROFILES;
+  const profileButtons = $$('#pane-free [data-profile]');
+  const shapeButtons = $$('#shape-picker [data-shape]');
+  const knobInputs = $$('#pane-free input[data-param]');
+  const gradeInputs = knobInputs.filter(function (el) { return el.matches('[data-grade]'); });
+  const hillsKnobs = $('#hills-knobs');
+  const intervalsKnobs = $('#intervals-knobs');
+  const manualKnobs = $('#manual-knobs');
+  const stepKnob = $('#pf-step-knob');
+  const previewBox = $('#profile-preview');
+  const strip = $('#profile-strip');
+
+  // The rider's profile choice and last-used values, kept between visits.
+  let maxGrade = 10;
+  let stripSegs = [];
+  let stripIndex = -1;
+  const free = loadFree();
+
+  function loadFree() {
+    const saved = { preset: 'manual', values: PROFILES.defaults() };
+    try {
+      const raw = JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null');
+      if (raw && raw.values) {
+        if (raw.preset === 'hills' || raw.preset === 'intervals') saved.preset = raw.preset;
+        Object.keys(saved.values).forEach(function (preset) {
+          if (raw.values[preset]) Object.assign(saved.values[preset], raw.values[preset]);
+        });
+      }
+    } catch (err) {
+      // Defaults stay.
+    }
+    return saved;
+  }
+
+  function saveFree() {
+    try {
+      localStorage.setItem(PROFILE_KEY, JSON.stringify(free));
+    } catch (err) {
+      // Storage unavailable.
+    }
+  }
+
+  function knobText(key, value) {
+    if (key === 'rounds') return String(Math.round(value));
+    if (key === 'duration' || key === 'on' || key === 'off' || key === 'flatLen'
+        || key === 'climbLen' || key === 'warmup' || key === 'cooldown') {
+      return value % 60 === 0 ? (value / 60) + ' min' : value + ' s';
+    }
+    return value.toFixed(1) + ' %';
+  }
+
+  function syncKnob(input) {
+    const preset = input.dataset.preset;
+    const key = input.dataset.param;
+    const value = free.values[preset][key];
+    input.value = String(value);
+    const out = $('[data-param-out="' + preset + '.' + key + '"]');
+    if (out) out.textContent = knobText(key, value);
+  }
+
+  // Bring the pickers, the knobs and their readouts in line with the state.
+  function syncFree() {
+    Object.keys(free.values).forEach(function (preset) {
+      free.values[preset] = PROFILES.clampParams(preset, free.values[preset], maxGrade);
+    });
+    profileButtons.forEach(function (b) {
+      b.setAttribute('aria-pressed', b.dataset.profile === free.preset ? 'true' : 'false');
+    });
+    const shape = free.values.intervals.shape;
+    shapeButtons.forEach(function (b) {
+      b.setAttribute('aria-pressed', b.dataset.shape === shape ? 'true' : 'false');
+    });
+    hillsKnobs.hidden = free.preset !== 'hills';
+    intervalsKnobs.hidden = free.preset !== 'intervals';
+    manualKnobs.hidden = free.preset !== 'manual';
+    stepKnob.hidden = shape === 'flat';
+    knobInputs.forEach(syncKnob);
+  }
+
+  function pushProfile() {
+    const preset = free.preset === 'manual' ? null : free.preset;
+    const params = preset ? free.values[preset] : null;
+    Ride.setProfile(preset, params);
+    renderPreview(preset ? PROFILES.build(preset, params, maxGrade) : null);
+  }
+
+  // Grade over time: one block per segment, height by grade, width by time.
+  function buildStrip(profile) {
+    const H = 120;
+    const pad = 6;
+    const total = profile.total > 0 ? profile.total : 1;
+    const cap = maxGrade > 0 ? maxGrade : 1;
+    const frag = document.createDocumentFragment();
+    stripSegs = [];
+    profile.segments.forEach(function (seg, i) {
+      const x = profile.starts[i] / total * 1000;
+      const w = Math.max(seg.seconds / total * 1000, 1);
+      const h = Math.max(3, Math.min(1, seg.grade / cap) * (H - pad * 2));
+      const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+      rect.setAttribute('x', x.toFixed(1));
+      rect.setAttribute('y', (H - pad - h).toFixed(1));
+      rect.setAttribute('width', Math.max(w - 0.5, 0.5).toFixed(1));
+      rect.setAttribute('height', h.toFixed(1));
+      rect.setAttribute('class', 'strip-seg');
+      frag.appendChild(rect);
+      stripSegs.push(rect);
+    });
+    strip.replaceChildren(frag);
+    stripIndex = -1;
+  }
+
+  function setStripIndex(index) {
+    if (index === stripIndex) return;
+    stripIndex = index;
+    stripSegs.forEach(function (rect, i) {
+      rect.classList.toggle('is-current', i === index);
+    });
+  }
+
+  function renderPreview(profile) {
+    previewBox.hidden = !profile;
+    if (!profile) {
+      stripSegs = [];
+      strip.replaceChildren();
+      return;
+    }
+    buildStrip(profile);
+    const noun = profile.segments.length === 1 ? 'segment' : 'segments';
+    $('#profile-total').textContent = 'Total ' + SIM.formatDuration(profile.total * 1000)
+      + ' · ' + profile.segments.length + ' ' + noun;
+  }
+
+  function updateProfile(s) {
+    const p = s.profile;
+    const line = $('#profile-line');
+    if (p) {
+      previewBox.hidden = false;
+      let text = p.label + ' · ' + p.grade.toFixed(1) + ' % · '
+        + SIM.formatDuration(Math.max(0, p.left) * 1000) + ' left';
+      if (p.round) text += ' · Round ' + p.round + ' of ' + p.rounds;
+      if (line.textContent !== text) line.textContent = text;
+      setStripIndex(p.finished ? -1 : p.index);
+    } else {
+      if (line.textContent !== '–') line.textContent = '–';
+      setStripIndex(-1);
+    }
+    // A workout must not change under the rider.
+    const editable = s.status === 'idle';
+    profileButtons.forEach(function (b) { b.disabled = !editable; });
+    shapeButtons.forEach(function (b) { b.disabled = !editable; });
+    knobInputs.forEach(function (el) { el.disabled = !editable; });
+  }
+
+  profileButtons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      if (free.preset === button.dataset.profile) return;
+      free.preset = button.dataset.profile;
+      saveFree();
+      syncFree();
+      pushProfile();
+    });
+  });
+
+  shapeButtons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      free.values.intervals.shape = button.dataset.shape;
+      saveFree();
+      syncFree();
+      pushProfile();
+    });
+  });
+
+  knobInputs.forEach(function (input) {
+    input.addEventListener('input', function () {
+      free.values[input.dataset.preset][input.dataset.param] = Number(input.value);
+      syncKnob(input);
+      saveFree();
+      pushProfile();
+    });
+  });
+
   // --- live metrics --------------------------------------------------------
 
   function render() {
@@ -323,11 +507,13 @@
     if (Number(ergRange.value) !== s.ergTarget) ergRange.value = s.ergTarget;
     if (Number(resRange.value) !== s.resistance) resRange.value = s.resistance;
 
-    Chart.setCursor(s.dist, !!s.route && s.status !== 'idle');
-    if (s.route) RouteMap.setPosition(s.dist, s.status !== 'idle');
+    const onRoute = s.mode === 'route' && !!s.route;
+    Chart.setCursor(s.dist, onRoute && s.status !== 'idle');
+    if (onRoute) RouteMap.setPosition(s.dist, s.status !== 'idle');
     document.body.dataset.ride = s.status;
     document.body.dataset.mode = s.mode;
     renderControls(s);
+    updateProfile(s);
   }
 
   setInterval(render, REFRESH_MS);
@@ -371,6 +557,9 @@
   Ride.on('route', render);
   Ride.on('route-complete', function () {
     toast('Route complete. Saving the ride…');
+  });
+  Ride.on('profile-complete', function () {
+    toast('Workout complete. Saving the ride…');
   });
   Ride.on('saved', function (data) {
     toast('Ride saved.');
@@ -515,6 +704,12 @@
         crr: Number(b.crr),
         cw: Number(b.cw),
       };
+      // The profile grade sliders cannot go steeper than the rider's limit.
+      maxGrade = Number(b.maxGrade);
+      if (!(maxGrade > 0)) maxGrade = 10;
+      gradeInputs.forEach(function (el) { el.max = String(maxGrade); });
+      syncFree();
+      pushProfile();
       // A change of provider or attribution needs a new map layer.
       const next = { attribution: b.mapAttribution, version: b.mapVersion };
       const changed = next.attribution !== mapConfig.attribution || next.version !== mapConfig.version;

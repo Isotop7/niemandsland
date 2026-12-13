@@ -178,13 +178,117 @@
         </div>
 
         <div class="mode-pane" id="pane-free" role="tabpanel" aria-labelledby="tab-free" hidden>
-          <label class="label" for="res-range">Resistance level</label>
-          <div class="stepper">
-            <button type="button" class="button" data-action="res-minus" aria-label="Decrease resistance">−0.5</button>
-            <output class="stepper-value" for="res-range"><span data-metric="resTarget">2.0</span></output>
-            <button type="button" class="button" data-action="res-plus" aria-label="Increase resistance">+0.5</button>
+          <div class="seg-picker" role="group" aria-label="Free ride profile">
+            <button type="button" class="seg-option" data-profile="manual" aria-pressed="true" aria-label="Manual resistance">Manual</button>
+            <button type="button" class="seg-option" data-profile="hills" aria-pressed="false">Rolling hills</button>
+            <button type="button" class="seg-option" data-profile="intervals" aria-pressed="false">Staged intervals</button>
           </div>
-          <input type="range" id="res-range" min="0" max="25.5" step="0.5" value="2">
+
+          <div class="profile-knobs" id="manual-knobs">
+            <label class="label" for="res-range">Resistance level</label>
+            <div class="stepper">
+              <button type="button" class="button" data-action="res-minus" aria-label="Decrease resistance">−0.5</button>
+              <output class="stepper-value" for="res-range"><span data-metric="resTarget">2.0</span></output>
+              <button type="button" class="button" data-action="res-plus" aria-label="Increase resistance">+0.5</button>
+            </div>
+            <input type="range" id="res-range" min="0" max="25.5" step="0.5" value="2">
+          </div>
+
+          <div class="profile-knobs" id="hills-knobs" hidden>
+            <div class="knob">
+              <label class="knob-label" for="pf-hills-duration">Duration</label>
+              <output class="knob-value" for="pf-hills-duration" data-param-out="hills.duration">45 min</output>
+              <input type="range" id="pf-hills-duration" data-preset="hills" data-param="duration"
+                     min="300" max="10800" step="60" value="2700">
+            </div>
+            <div class="knob">
+              <label class="knob-label" for="pf-hills-flat-grade">Flat grade</label>
+              <output class="knob-value" for="pf-hills-flat-grade" data-param-out="hills.flatGrade">0.0 %</output>
+              <input type="range" id="pf-hills-flat-grade" data-preset="hills" data-param="flatGrade" data-grade
+                     min="0" max="5" step="0.5" value="0">
+            </div>
+            <div class="knob">
+              <label class="knob-label" for="pf-hills-climb-grade">Climb grade</label>
+              <output class="knob-value" for="pf-hills-climb-grade" data-param-out="hills.climbGrade">5.0 %</output>
+              <input type="range" id="pf-hills-climb-grade" data-preset="hills" data-param="climbGrade" data-grade
+                     min="0.5" max="30" step="0.5" value="5">
+            </div>
+            <div class="knob">
+              <label class="knob-label" for="pf-hills-flat-len">Flat length</label>
+              <output class="knob-value" for="pf-hills-flat-len" data-param-out="hills.flatLen">3 min</output>
+              <input type="range" id="pf-hills-flat-len" data-preset="hills" data-param="flatLen"
+                     min="30" max="600" step="30" value="180">
+            </div>
+            <div class="knob">
+              <label class="knob-label" for="pf-hills-climb-len">Climb length</label>
+              <output class="knob-value" for="pf-hills-climb-len" data-param-out="hills.climbLen">2 min</output>
+              <input type="range" id="pf-hills-climb-len" data-preset="hills" data-param="climbLen"
+                     min="30" max="600" step="30" value="120">
+            </div>
+          </div>
+
+          <div class="profile-knobs" id="intervals-knobs" hidden>
+            <div class="seg-picker" id="shape-picker" role="group" aria-label="Interval shape">
+              <button type="button" class="seg-option" data-shape="flat" aria-pressed="true">Flat</button>
+              <button type="button" class="seg-option" data-shape="rising" aria-pressed="false">Rising</button>
+              <button type="button" class="seg-option" data-shape="pyramid" aria-pressed="false">Pyramid</button>
+            </div>
+            <div class="knob">
+              <label class="knob-label" for="pf-intervals-rounds">Rounds</label>
+              <output class="knob-value" for="pf-intervals-rounds" data-param-out="intervals.rounds">5</output>
+              <input type="range" id="pf-intervals-rounds" data-preset="intervals" data-param="rounds"
+                     min="1" max="20" step="1" value="5">
+            </div>
+            <div class="knob">
+              <label class="knob-label" for="pf-intervals-on">On</label>
+              <output class="knob-value" for="pf-intervals-on" data-param-out="intervals.on">3 min</output>
+              <input type="range" id="pf-intervals-on" data-preset="intervals" data-param="on"
+                     min="30" max="600" step="30" value="180">
+            </div>
+            <div class="knob">
+              <label class="knob-label" for="pf-intervals-off">Off</label>
+              <output class="knob-value" for="pf-intervals-off" data-param-out="intervals.off">2 min</output>
+              <input type="range" id="pf-intervals-off" data-preset="intervals" data-param="off"
+                     min="30" max="600" step="30" value="120">
+            </div>
+            <div class="knob">
+              <label class="knob-label" for="pf-intervals-on-grade">On grade</label>
+              <output class="knob-value" for="pf-intervals-on-grade" data-param-out="intervals.onGrade">6.0 %</output>
+              <input type="range" id="pf-intervals-on-grade" data-preset="intervals" data-param="onGrade" data-grade
+                     min="0.5" max="30" step="0.5" value="6">
+            </div>
+            <div class="knob">
+              <label class="knob-label" for="pf-intervals-off-grade">Off grade</label>
+              <output class="knob-value" for="pf-intervals-off-grade" data-param-out="intervals.offGrade">0.0 %</output>
+              <input type="range" id="pf-intervals-off-grade" data-preset="intervals" data-param="offGrade" data-grade
+                     min="0" max="30" step="0.5" value="0">
+            </div>
+            <div class="knob" id="pf-step-knob" hidden>
+              <label class="knob-label" for="pf-intervals-step">Step per round</label>
+              <output class="knob-value" for="pf-intervals-step" data-param-out="intervals.step">1.0 %</output>
+              <input type="range" id="pf-intervals-step" data-preset="intervals" data-param="step"
+                     min="0.5" max="3" step="0.5" value="1">
+            </div>
+            <div class="knob">
+              <label class="knob-label" for="pf-intervals-warmup">Warm-up</label>
+              <output class="knob-value" for="pf-intervals-warmup" data-param-out="intervals.warmup">0 min</output>
+              <input type="range" id="pf-intervals-warmup" data-preset="intervals" data-param="warmup"
+                     min="0" max="900" step="30" value="0">
+            </div>
+            <div class="knob">
+              <label class="knob-label" for="pf-intervals-cooldown">Cool-down</label>
+              <output class="knob-value" for="pf-intervals-cooldown" data-param-out="intervals.cooldown">0 min</output>
+              <input type="range" id="pf-intervals-cooldown" data-preset="intervals" data-param="cooldown"
+                     min="0" max="900" step="30" value="0">
+            </div>
+          </div>
+
+          <div class="profile-preview" id="profile-preview" hidden>
+            <svg id="profile-strip" class="profile-strip" viewBox="0 0 1000 120" preserveAspectRatio="none"
+                 role="img" aria-label="Grade over time"></svg>
+            <p class="profile-line" id="profile-line">–</p>
+            <p class="hint" id="profile-total">–</p>
+          </div>
         </div>
 
         <p class="hint" id="control-hint">Connect a trainer to start.</p>
