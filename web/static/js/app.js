@@ -597,8 +597,12 @@
     const onRoute = s.mode === 'route' && !!s.route;
     Chart.setCursor(s.dist, onRoute && s.status !== 'idle');
     if (onRoute) RouteMap.setPosition(s.dist, s.status !== 'idle');
+    const rideChanged = document.body.dataset.ride !== s.status;
     document.body.dataset.ride = s.status;
     document.body.dataset.mode = s.mode;
+    // The layout follows the ride state, so the map box changes size with
+    // it. Leaflet only watches the window, so it is told here.
+    if (rideChanged) RouteMap.refresh();
     renderControls(s);
     updateProfile(s);
     updateSuggestAvailability(s);

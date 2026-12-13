@@ -1807,13 +1807,6 @@ body[data-ride="running"] #control-title::before {
     font-size: 13px;
   }
 
-  /* While riding, configuration gives way to the route and the controls. */
-  body[data-ride="running"] .planner,
-  body[data-ride="running"] .rides,
-  body[data-ride="running"] .raw {
-    display: none;
-  }
-
   .chart text {
     font-size: 13px;
   }
@@ -2418,4 +2411,170 @@ body[data-ride="running"] #control-title::before {
   top: 50%;
   right: 12px;
   margin-top: -10px;
+}
+
+/* --- ride layout ----------------------------------------------------------
+   From 1024px up a ride in progress turns the page into a cockpit that fits
+   the screen: the page stops scrolling, the height profile and the map share
+   one row, and the route panel takes the height that is left. Paused and
+   saving count as riding, so the layout does not jump when the rider pauses.
+   Phones and tablets keep the stacked page and the fixed ride buttons. */
+
+@media (min-width: 1024px) {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) {
+    height: 100dvh;
+    overflow: hidden;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #main {
+    min-height: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .page {
+    height: 100%;
+    min-height: 0;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .tiles {
+    grid-row: 1;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .workspace {
+    grid-row: 2;
+    min-height: 0;
+  }
+
+  /* While riding, configuration gives way to the route and the controls. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .planner,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .rides,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .raw,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #suggestions {
+    display: none;
+  }
+
+  /* The profile and the map share one row. The wrappers between the panel
+     and the chart turn transparent, so the route head, the chart, the legend
+     and the map become cells of the panel's own grid. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .col-main,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .col-side {
+    align-self: stretch;
+    min-height: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .route {
+    flex: 1 1 auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    grid-template-rows: auto auto auto minmax(0, 1fr);
+    gap: 0 16px;
+    min-height: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .route > .panel-title {
+    display: none;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #route-result,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .route-card {
+    display: contents;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .route-head {
+    grid-column: 1 / -1;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .chart {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
+  }
+
+  /* The chart is narrower than usual: its labels grow in user units so
+     that they stay readable at that size. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .chart text {
+    font-size: 20px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .legend {
+    grid-column: 1;
+    grid-row: 3;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .map-panel {
+    grid-column: 2;
+    grid-row: 2 / 5;
+    margin-top: 0;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .map-bar {
+    flex-wrap: wrap;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .map-frame {
+    min-height: 0;
+  }
+
+  /* The map fills the row instead of keeping its fixed height. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .route-map {
+    height: 100%;
+    min-height: 0;
+  }
+
+  /* The controls keep their natural height but never outgrow the viewport:
+     a pane that is still too tall for a very short window scrolls inside
+     the panel, not the page. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .control {
+    display: flex;
+    flex-direction: column;
+    max-height: 100%;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .control .mode-pane {
+    min-height: 0;
+    overflow: hidden auto;
+  }
+
+  /* Free mode: a workout must not change under the rider, so the preset, the
+     interval shape and the knobs are locked and give way to the preview of
+     the workout. Manual resistance stays: it can be changed during the ride. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #pane-free > .seg-picker,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #shape-picker,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #hills-knobs,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #intervals-knobs {
+    display: none;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .profile-preview {
+    margin-top: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .profile-strip {
+    height: 72px;
+  }
+}
+
+/* A narrow desktop window: the device chips give up their names, so the
+   header stays one row and the panels keep the height. */
+@media (min-width: 1024px) and (max-width: 1259px) {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .device-name,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .device[data-state="off"] .device-state {
+    display: none;
+  }
+}
+
+/* A laptop screen: the metrics give a little height to the panels. */
+@media (min-width: 1024px) and (max-height: 800px) {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .tile {
+    padding: 8px 12px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .tile-value .num {
+    font-size: 40px;
+  }
 }

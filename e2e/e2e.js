@@ -277,6 +277,38 @@ async function layoutAudit(page, label) {
   check(result.overlap.length === 0, label + ': icons do not cover their labels ' + JSON.stringify(result.overlap));
 }
 
+// A ride in progress on a wide screen is a cockpit that fits the viewport:
+// the page does not scroll, the height profile and the map share one row,
+// and nothing is cut off at the bottom.
+async function rideFit(page, label) {
+  const result = await page.evaluate(function () {
+    const box = function (sel) { const el = document.querySelector(sel); return el ? el.getBoundingClientRect() : null; };
+    const chart = box('#route-result .chart');
+    const map = box('#route-map');
+    const cut = [];
+    for (const el of document.querySelectorAll('.page *')) {
+      // Map tiles are placed by Leaflet and may sit outside its box. The mode
+      // pane may scroll inside the control panel; that is reported on its own.
+      if (el.closest('[hidden]') || el.closest('.leaflet-container') || el.closest('.control .mode-pane')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > window.innerHeight + 1) cut.push((el.id || el.className || el.tagName) + ' +' + Math.round(r.bottom - window.innerHeight));
+    }
+    const panes = Array.from(document.querySelectorAll('.control .mode-pane')).filter(function (el) { return !el.hidden; });
+    return {
+      scroll: document.documentElement.scrollHeight - window.innerHeight,
+      scrollY: window.scrollY,
+      sideBySide: !!chart && !!map && chart.right <= map.left + 1 && chart.top < map.bottom && map.top < chart.bottom,
+      lowest: Math.max(box('#control').bottom, box('.route').bottom) - window.innerHeight,
+      mapHeight: map ? Math.round(map.height) : null,
+      paneScroll: panes.map(function (el) { return el.scrollHeight - el.clientHeight; }),
+      cut: cut.slice(0, 6),
+    };
+  });
+  check(result.scroll <= 1 && result.scrollY === 0, label + ': the page does not scroll ' + JSON.stringify(result));
+  check(result.sideBySide, label + ': the profile and the map share one row');
+  check(result.lowest <= 1 && result.cut.length === 0, label + ': nothing is cut off ' + JSON.stringify(result.cut));
+}
+
 async function run() {
   const server = await startServer();
   const browser = await chromium.launch();
@@ -576,10 +608,12 @@ async function run() {
   check(await page.locator('#raw-log').textContent().then(function (t) { return t.indexOf('simulation: grade') >= 0; }), 'control log lists simulation writes');
   await page.screenshot({ path: path.join(SHOTS, '02-desktop-riding.png'), fullPage: true });
   await layoutAudit(page, 'desktop riding');
+  await rideFit(page, 'desktop riding');
 
   await page.click('#btn-pause');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
   check(await page.locator('#btn-start').textContent() === 'Resume', 'paused: Start becomes Resume');
+  await rideFit(page, 'desktop paused');
   const gradeAtPause = await page.evaluate(function () { return window.__mock.devices[0].model.grade; });
   await page.waitForTimeout(1500);
   check(await page.evaluate(function () { return window.__mock.devices[0].model.running === false; }), 'trainer paused');
@@ -621,6 +655,7 @@ async function run() {
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   await page.waitForTimeout(4000);
+  await rideFit(page, 'free profile riding');
   const sentGrade = await page.evaluate(function () {
     const w = window.__mock.writes.filter(function (x) { return x.op === 0x11; });
     if (!w.length) return null;
@@ -772,7 +807,7 @@ async function run() {
   check((await mapState()).scale === 500 && await page.locator('#map-scale').textContent() === '500 m', 'the zoom step is the same after a reload');
   check(/\d+:\d\d/.test(await page.locator('[data-route-estimate]').textContent()), 'the time estimate is shown after a reload');
 
-  for (const vp of [{ name: 'tablet', width: 768, height: 1024 }, { name: 'mobile', width: 375, height: 812 }, { name: 'phone-landscape', width: 812, height: 375 }]) {
+  for (const vp of [{ name: 'laptop', width: 1366, height: 650 }, { name: 'tablet', width: 768, height: 1024 }, { name: 'mobile', width: 375, height: 812 }, { name: 'phone-landscape', width: 812, height: 375 }]) {
     console.log('== ' + vp.name);
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.reload({ waitUntil: 'networkidle' });
@@ -787,6 +822,8 @@ async function run() {
     await page.screenshot({ path: path.join(SHOTS, '04-' + vp.name + '-riding.png'), fullPage: true });
     await page.screenshot({ path: path.join(SHOTS, '05-' + vp.name + '-viewport.png') });
     await layoutAudit(page, vp.name);
+    // Only the two-column layout promises to fit the screen.
+    if (vp.width >= 1024) await rideFit(page, vp.name);
     await page.click('#btn-finish');
     await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
     await page.waitForTimeout(500);
