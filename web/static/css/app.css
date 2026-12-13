@@ -1015,28 +1015,14 @@ input[type="range"] {
   font-variant-numeric: tabular-nums;
 }
 
+/* One neutral fill for the land under the line: the line and the grade
+   strip carry the climb/flat/descent colours, so the area stays calm. */
 .chart-area {
-  fill: color-mix(in srgb, var(--nl-blue) 14%, transparent);
-}
-
-.chart-area.is-up {
-  fill: color-mix(in srgb, var(--nl-orange) 16%, transparent);
-}
-
-.chart-area.is-down {
-  fill: color-mix(in srgb, var(--nl-cyan) 16%, transparent);
+  fill: color-mix(in srgb, var(--nl-text-muted) 18%, transparent);
 }
 
 .chart-area.is-done {
-  fill: color-mix(in srgb, var(--nl-blue) 40%, transparent);
-}
-
-.chart-area.is-done.is-up {
-  fill: color-mix(in srgb, var(--nl-orange) 40%, transparent);
-}
-
-.chart-area.is-done.is-down {
-  fill: color-mix(in srgb, var(--nl-cyan) 40%, transparent);
+  fill: color-mix(in srgb, var(--nl-blue) 32%, transparent);
 }
 
 .chart-line {
@@ -1123,13 +1109,8 @@ input[type="range"] {
   vertical-align: -1px;
 }
 
-.swatch.is-ele {
-  background: color-mix(in srgb, var(--nl-blue) 14%, transparent);
-  box-shadow: inset 0 0 0 2px var(--nl-blue);
-}
-
 .swatch.is-done {
-  background: color-mix(in srgb, var(--nl-blue) 40%, transparent);
+  background: color-mix(in srgb, var(--nl-blue) 32%, transparent);
   box-shadow: inset 0 0 0 2px var(--nl-blue);
 }
 

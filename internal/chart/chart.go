@@ -162,11 +162,19 @@ func New(p geo.Profile) Chart {
 	return c
 }
 
+// minRunPx is the narrowest class run worth its own line colour. A run
+// thinner than this would draw a hairline stripe through the chart.
+const minRunPx = 3.0
+
 // segments groups the decimated line into runs of the same class. Every run
 // starts where the one before it ended, so the line stays continuous.
 func (c Chart) segments(pts []geo.Point, idx []int) []Segment {
 	if len(idx) < 2 {
 		return nil
+	}
+	minRunDist := 0.0
+	if c.Length > 0 {
+		minRunDist = minRunPx / (PlotX1 - PlotX0) * c.Length
 	}
 	var out []Segment
 	start := 0
@@ -186,6 +194,11 @@ func (c Chart) segments(pts []geo.Point, idx []int) []Segment {
 			continue
 		}
 		if next != class {
+			// A class that lasts less than a few pixels is folded into the
+			// run it sits in, rather than drawn as a stripe.
+			if pts[idx[q+1]].Dist-pts[idx[start]].Dist < minRunDist {
+				continue
+			}
 			out = append(out, c.segment(pts, idx[start:q+1], class))
 			start, class = q, next
 		}
