@@ -138,8 +138,8 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /settings", s.handleSettings)
 	mux.HandleFunc("POST /settings", s.handleSettingsSave)
 
-	// Map tiles come through the app, and its disk cache serves them again
-	// without a network.
+	// Map tiles come from a fixed OpenStreetMap URL through the app; its
+	// disk cache under data/tiles/osm serves them again without a network.
 	tileHandler := tiles.NewHandler(filepath.Join(cfg.DataDir, "tiles"), cfg.HTTPClient, logger)
 	mux.Handle("GET /tiles/", tileHandler)
 

@@ -1,4 +1,4 @@
-// Package tiles fetches map tiles from a tile provider and keeps a copy on
+// Package tiles fetches map tiles from OpenStreetMap and keeps a copy on
 // disk, so the browser only talks to this app and tiles seen once are there
 // without a network.
 package tiles
@@ -25,33 +25,25 @@ const MaxZoom = 19
 const maxTileSize = 8 << 20
 
 // Client identifies the app to the tile provider, as their policies ask.
-const Client = "niemandsland/0.1 (bike trainer controller)"
+const Client = "niemandsland/0.1 (bike trainer controller; +https://github.com/isotop7/niemandsland)"
 
-// Attribution is the credit the tile provider asks for.
-const Attribution = "© Stadia Maps, © OpenStreetMap contributors"
+// SetOSM names the only tile set: the standard OpenStreetMap raster tiles.
+// It is part of the tile path and of the cache directory, so a different
+// provider later never shares a path with this one.
+const SetOSM = "osm"
 
-// The two themes the map follows. Stadia serves these without a key as
-// long as the app is reached on a local address.
-const (
-	ThemeLight = "light"
-	ThemeDark  = "dark"
-)
+// provider is the tile URL template of that set. OpenStreetMap serves it
+// without a key from any address.
+const provider = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
 
-// provider is the tile URL template for each theme.
-var provider = map[string]string{
-	ThemeLight: "https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}.png",
-	ThemeDark:  "https://tiles.stadiamaps.com/tiles/alidade_smooth_dark/{z}/{x}/{y}.png",
-}
-
-// Handler serves /tiles/{theme}/{z}/{x}/{y}.png from the cache, fetching
+// Handler serves /tiles/{set}/{z}/{x}/{y}.png from the cache, fetching
 // missing tiles from the provider.
 type Handler struct {
 	dir    string
 	client *http.Client
 	log    *log.Logger
-	// upstream maps a theme to its tile URL template. Tests point it at a
-	// local server.
-	upstream map[string]string
+	// upstream is the tile URL template. Tests point it at a local server.
+	upstream string
 
 	mu      sync.Mutex
 	locks   map[string]*sync.Mutex
@@ -66,11 +58,7 @@ func NewHandler(dir string, client *http.Client, logger *log.Logger) *Handler {
 	if logger == nil {
 		logger = log.New(io.Discard, "", 0)
 	}
-	upstream := make(map[string]string, len(provider))
-	for k, v := range provider {
-		upstream[k] = v
-	}
-	return &Handler{dir: dir, client: client, log: logger, upstream: upstream, locks: map[string]*sync.Mutex{}}
+	return &Handler{dir: dir, client: client, log: logger, upstream: provider, locks: map[string]*sync.Mutex{}}
 }
 
 // contentType guesses the image type from the bytes, so a provider that
@@ -89,19 +77,14 @@ func contentType(data []byte) string {
 	return "application/octet-stream"
 }
 
-// ServeHTTP handles GET /tiles/{theme}/{z}/{x}/{y}.png.
+// ServeHTTP handles GET /tiles/{set}/{z}/{x}/{y}.png.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	theme, z, x, y, ok := parsePath(r.URL.Path)
+	set, z, x, y, ok := parsePath(r.URL.Path)
 	if !ok {
 		http.Error(w, "not a tile", http.StatusNotFound)
 		return
 	}
-	template, ok := h.upstream[theme]
-	if !ok {
-		http.Error(w, "unknown map theme", http.StatusNotFound)
-		return
-	}
-	body, err := h.tile(template, theme, referer(r), z, x, y)
+	body, err := h.tile(set, referer(r), z, x, y)
 	if err != nil {
 		h.logError(err)
 		http.Error(w, "tile not available", http.StatusBadGateway)
@@ -112,15 +95,15 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Write(body)
 }
 
-// parsePath turns /tiles/{theme}/{z}/{x}/{y}.png into numbers, refusing
+// parsePath turns /tiles/{set}/{z}/{x}/{y}.png into numbers, refusing
 // anything that cannot be a tile. Nothing here can leave the cache directory.
-func parsePath(path string) (theme string, z, x, y int, ok bool) {
+func parsePath(path string) (set string, z, x, y int, ok bool) {
 	parts := strings.Split(strings.TrimPrefix(path, "/tiles/"), "/")
 	if len(parts) != 4 {
 		return "", 0, 0, 0, false
 	}
-	theme = parts[0]
-	if theme != ThemeLight && theme != ThemeDark {
+	set = parts[0]
+	if set != SetOSM {
 		return "", 0, 0, 0, false
 	}
 	yPart, found := strings.CutSuffix(parts[3], ".png")
@@ -141,12 +124,15 @@ func parsePath(path string) (theme string, z, x, y int, ok bool) {
 	if x >= max || y >= max {
 		return "", 0, 0, 0, false
 	}
-	return theme, z, x, y, true
+	return set, z, x, y, true
 }
 
-// referer is the address of this app, which is where the tile is used.
-// Providers that serve without a key on a local address look at it.
+// referer is the address of this app, which is where the tile is used. The
+// tile policy asks a proxy to pass it on rather than blank it.
 func referer(r *http.Request) string {
+	if r.Host == "" {
+		return ""
+	}
 	scheme := "http"
 	if r.TLS != nil {
 		scheme = "https"
@@ -154,8 +140,8 @@ func referer(r *http.Request) string {
 	return scheme + "://" + r.Host + "/"
 }
 
-func (h *Handler) tile(template, theme, ref string, z, x, y int) ([]byte, error) {
-	path := h.path(theme, z, x, y)
+func (h *Handler) tile(set, ref string, z, x, y int) ([]byte, error) {
+	path := h.path(set, z, x, y)
 	if data, err := os.ReadFile(path); err == nil {
 		return data, nil
 	}
@@ -168,7 +154,7 @@ func (h *Handler) tile(template, theme, ref string, z, x, y int) ([]byte, error)
 	if data, err := os.ReadFile(path); err == nil {
 		return data, nil
 	}
-	data, err := h.fetch(template, ref, z, x, y)
+	data, err := h.fetch(h.upstream, ref, z, x, y)
 	if err != nil {
 		return nil, err
 	}
@@ -181,10 +167,10 @@ func (h *Handler) tile(template, theme, ref string, z, x, y int) ([]byte, error)
 	return data, nil
 }
 
-// path is where a tile is cached. The theme is part of the path, so the
-// two tile sets never mix.
-func (h *Handler) path(theme string, z, x, y int) string {
-	return filepath.Join(h.dir, theme, strconv.Itoa(z), strconv.Itoa(x), strconv.Itoa(y)+".png")
+// path is where a tile is cached. The set is part of the path, so changing
+// the provider never mixes with the old cache.
+func (h *Handler) path(set string, z, x, y int) string {
+	return filepath.Join(h.dir, set, strconv.Itoa(z), strconv.Itoa(x), strconv.Itoa(y)+".png")
 }
 
 func (h *Handler) lockFor(path string) *sync.Mutex {
@@ -246,6 +232,12 @@ func (h *Handler) fetch(template, ref string, z, x, y int) ([]byte, error) {
 	}
 	if len(data) == 0 {
 		return nil, fmt.Errorf("tile is empty")
+	}
+	// A provider may answer 200 with a notice image or an error page. Only
+	// a known image signature is a tile, so such an answer never reaches
+	// the cache or the browser.
+	if contentType(data) == "application/octet-stream" {
+		return nil, fmt.Errorf("tile is not an image")
 	}
 	return data, nil
 }

@@ -101,3 +101,22 @@ test('bearing', () => {
   assert.ok(RouteMap.bearing(s, { lat: -33.9, lon: 151.3 }) > 90);
   assert.equal(RouteMap.bearing(a, a), 0);
 });
+
+test('tiles come from the app, one set', () => {
+  assert.equal(RouteMap.TILE_URL, '/tiles/osm/{z}/{x}/{y}.png');
+});
+
+test('the hint follows the tile errors', () => {
+  assert.equal(RouteMap.tileHintVisible(0), false);
+  assert.equal(RouteMap.tileHintVisible(2), false);
+  assert.equal(RouteMap.tileHintVisible(3), true);
+  assert.equal(RouteMap.tileHintVisible(12), true);
+});
+
+test('the map credits OpenStreetMap with a link to its copyright page', () => {
+  const html = RouteMap.attributionHTML();
+  assert.ok(html.indexOf('href="https://www.openstreetmap.org/copyright"') >= 0);
+  assert.ok(html.indexOf('target="_blank"') >= 0);
+  assert.ok(html.indexOf('rel="noopener noreferrer"') >= 0);
+  assert.ok(html.indexOf('© OpenStreetMap contributors') >= 0);
+});

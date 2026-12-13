@@ -18,7 +18,7 @@ Built for Van Rysel D100, but speaks standard Bluetooth Fitness Machine Service,
   - *Free*: hold resistance level, or follow one of two time-based grade profiles: *Rolling hills* (flat and climb blocks for set duration) and *Staged intervals* (flat, rising or pyramid, with optional warm-up and cool-down). Workout end by itself and is saved.
 - **Sensors**: heart rate strap (Bluetooth HRS), optional cadence sensor (CSC). Every field trainer send shown, raw packets one click away.
 - **Recording**: one sample per second. Ride end → server write FIT file; download it, upload to Strava.
-- **Map**: route in theme's own tiles, with start, finish, your position. Zoom set in metres (100 m up to 50 km, or whole route), stay there while map follow you.
+- **Map**: route on OpenStreetMap tiles, with start, finish, your position. The dark theme inverts the tile pane. Zoom set in metres (100 m up to 50 km, or whole route), stay there while map follow you.
 - **Time estimate**: route card show how long route take at power set in settings.
 - **Favourite places**: star next to From, Via or To saves place in that field; same star later fills any of the three fields with it.
 - **Extras**: saved routes, ride list, autosave in browser so reload not lose ride, screen wake lock while riding.
@@ -131,7 +131,7 @@ Each of the three place fields has a star button. It opens a list under that fie
 
 Settings in *Settings* dialog: rider and bike weight, maximum simulated grade, rolling resistance, power for time estimates, BRouter address. BRouter address can point at own instance, e.g. `http://localhost:17777/brouter`.
 
-Map use Stadia light and dark styles, one per theme. Need no key as long as app run on this computer; reach app from another computer make provider ask for one, map then show route line without tiles. App fetch tiles itself, cache them in `data/tiles/light` and `data/tiles/dark`. Tile seen once served from cache, also without network.
+Map use the standard [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles. Need no key and work from any address, local computer or reverse proxy. There is one style; the dark theme inverts the tiles in CSS. App fetch tiles itself and cache them in `data/tiles/osm`, so a tile seen once is served from cache, also without network. The old Stadia cache in `data/tiles/light` and `data/tiles/dark` is no longer used and can be deleted.
 
 Cache what you look at fine with public tile services; bulk download area not (see [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/)).
 
@@ -143,7 +143,7 @@ data/
   favourites.json        saved places: name, address, coordinates
   tls/cert.pem           self-signed certificate (created on first start)
   tls/key.pem            its private key, readable by the owner only
-  tiles/light, tiles/dark  cached map tiles of each theme
+  tiles/osm             cached OpenStreetMap tiles
   routes/<id>.json       saved routes with their profile
   rides/<id>.json        ride summary
   rides/<id>.fit         FIT file
@@ -199,7 +199,7 @@ task e2e
 - Route position comes from the route profile, not from a GPS receiver, so the track is the planned line at the rider's speed. A mid-ride switch to free or ERG mode leaves a gap in it, and resuming a restored ride before its route has reloaded falls back to free mode.
 - Page is secure context over self-signed certificate, which is what Web Bluetooth require. Headless Linux browser used for tests has no Bluetooth API, so real devices untested.
 - Keep tab in foreground while riding. Browsers throttle timers in background tabs.
-- Map need internet access first time area shown; app cache tiles in `data/tiles`, so seen area work offline. Without cached tile route line and your position still drawn. Tiles come from Stadia (OpenStreetMap data), need no key on local address.
+- Map need internet access first time area shown; app cache tiles in `data/tiles`, so seen area work offline. Without cached tile route line and your position still drawn. Tiles come from OpenStreetMap, need no key.
 - No ANT+ support.
 - Public BRouter and Photon instances meant for fair use. Plan routes at human pace, or run own. One *Suggest loops* press sends up to six rounds of routing, one at a time.
 
@@ -208,5 +208,5 @@ task e2e
 - Routing and elevation: [BRouter](https://brouter.de), © Arndt Brenschede.
 - Address search: [Photon](https://photon.komoot.io) by Komoot.
 - Both use OpenStreetMap data, © OpenStreetMap contributors (ODbL).
-- Map: [Leaflet](https://leafletjs.com) (BSD-2-Clause); tiles from [Stadia Maps](https://stadiamaps.com/) on OpenStreetMap data.
+- Map: [Leaflet](https://leafletjs.com) (BSD-2-Clause); tiles © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL).
 - [Bulma](https://bulma.io) (MIT), [htmx](https://htmx.org) (0BSD), Fira Sans and Fira Code (SIL OFL). Licences in `web/static/vendor/licenses`.
