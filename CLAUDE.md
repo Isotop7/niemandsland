@@ -30,7 +30,7 @@ node --test web/static/js/ftms.test.js
 
 ## Architecture
 
-Go 1.27, standard library only, no runtime dependencies. JavaScript development tools (ESLint and Playwright) are dev dependencies in `package.json`; Go analysis tools are pinned in `tools.env` and run with `go run`, so they never enter `go.mod`. `web/embed.go` embeds templates and static files, so the binary is self-contained.
+Go 1.27.5, standard library only, no runtime dependencies. JavaScript development tools (ESLint and Playwright) are dev dependencies in `package.json`; Go analysis tools are pinned in `tools.env` and run with `go run`, so they never enter `go.mod`. `web/embed.go` embeds templates and static files, so the binary is self-contained.
 
 ### Server: HTML plus htmx fragments
 
