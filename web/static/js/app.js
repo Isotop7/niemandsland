@@ -250,6 +250,12 @@
     setLogEnabled(!BLELog.enabled());
   });
 
+  // The cockpit hides the Bluetooth panel while capture is off, so the ride
+  // layout gets its own way back in.
+  $('#ble-log-ride').addEventListener('click', function () {
+    setLogEnabled(true);
+  });
+
   $('[data-action="ble-log-clear"]').addEventListener('click', function () {
     BLELog.clear();
     renderLog();

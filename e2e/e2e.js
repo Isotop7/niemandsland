@@ -357,6 +357,7 @@ async function run() {
   check(await page.locator('#btn-start').isDisabled(), 'Start is disabled without a trainer');
   check(await page.evaluate(function () { return document.fonts.check('700 16px "Fira Sans"'); }), 'Fira Sans is loaded');
   check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'false', 'debug logging starts off');
+  check(await page.locator('#ble-log-ride').isHidden(), 'no ride log button while idle');
   check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug') === null; }), 'no stored logging choice on first load');
   check(await page.locator('#ble-debug-log').textContent() === 'Logging is off.', 'the debug log says it is off');
   await page.screenshot({ path: path.join(SHOTS, '01-desktop-empty.png'), fullPage: true });
@@ -724,6 +725,20 @@ async function run() {
   await layoutAudit(page, 'desktop riding, log open');
   await rideFit(page, 'desktop riding, log open');
   check((await debugLog()).indexOf('control   tx 11') >= 0, 'simulation writes reach the debug log during a ride');
+  // Capture off hides the panel that holds its toggle; the Control panel head
+  // must offer the way back in.
+  await page.evaluate(function () { document.getElementById('ble-log-toggle').click(); });
+  check(await page.locator('#raw').isHidden(), 'capture off hides the Bluetooth panel mid-ride');
+  check(await page.locator('#ble-log-ride').isVisible(), 'the Control panel offers to start the log again');
+  await layoutAudit(page, 'desktop riding, log off');
+  await rideFit(page, 'desktop riding, log off');
+  await page.click('#ble-log-ride');
+  check(await page.evaluate(function () { return document.body.dataset.bleLog; }) === 'on', 'the ride button turns capture back on');
+  check(await page.locator('#raw').isVisible(), 'the Bluetooth panel comes back');
+  check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'true', 'the panel toggle reads on again');
+  check((await debugLog()).indexOf('capture started') >= 0, 'the new capture marks its start');
+  await layoutAudit(page, 'desktop riding, log back on');
+  await rideFit(page, 'desktop riding, log back on');
   await page.evaluate(function () { document.getElementById('raw').open = false; });
   await page.screenshot({ path: path.join(SHOTS, '02-desktop-riding.png'), fullPage: true });
   await layoutAudit(page, 'desktop riding');
@@ -1123,7 +1138,17 @@ async function run() {
     await page.screenshot({ path: path.join(SHOTS, '05-' + vp.name + '-viewport.png') });
     await layoutAudit(page, vp.name);
     // Only the two-column layout promises to fit the screen.
-    if (vp.width >= 1024) await rideFit(page, vp.name);
+    await page.evaluate(function () { document.getElementById('ble-log-toggle').click(); });
+    if (vp.width >= 1024) {
+      check(await page.locator('#raw').isHidden() && await page.locator('#ble-log-ride').isVisible(), vp.name + ': capture off hides the panel and offers the log');
+      await layoutAudit(page, vp.name + ' log off');
+      await rideFit(page, vp.name + ' log off');
+      await page.click('#ble-log-ride');
+    } else {
+      check(await page.locator('#raw').isVisible() && await page.locator('#ble-log-ride').isHidden(), vp.name + ': the stacked page keeps the panel and hides the ride button');
+      await layoutAudit(page, vp.name + ' log off');
+      await page.evaluate(function () { document.getElementById('ble-log-toggle').click(); });
+    }
     await page.click('#btn-finish');
     await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
     await page.waitForTimeout(500);

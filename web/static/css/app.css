@@ -709,6 +709,28 @@ body {
   color: var(--nl-text-muted);
 }
 
+/* A panel title with one control beside it. The wrapper keeps the spacing
+   the title had on its own. */
+.panel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.panel-head .panel-title {
+  margin: 0;
+}
+
+/* A ride hides the Bluetooth panel, which holds the capture toggle, so the
+   Control panel head offers to start capture again. Only the cockpit shows
+   it: the stacked page keeps the panel itself. */
+#ble-log-ride {
+  display: none;
+}
+
 .panel-subtitle {
   margin: 20px 0 8px;
   font-size: 13px;
@@ -2669,6 +2691,12 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
     order: -1;
     flex: none;
     max-height: 14vh;
+  }
+
+  /* With capture off the panel above is hidden and with it the only toggle,
+     so the Control panel head takes over. */
+  body:not([data-ble-log="on"]):is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #ble-log-ride {
+    display: inline-flex;
   }
 
   /* The profile and the map share one row. The wrappers between the panel
