@@ -927,6 +927,71 @@ func TestRideLifecycle(t *testing.T) {
 	}
 }
 
+func TestRideSaveRetryIsIdempotent(t *testing.T) {
+	srv, _ := newTestApp(t)
+	payload := ridePayload()
+	payload["id"] = "20251212-172000-abc1"
+
+	resp, body := postRide(t, srv, payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("first save: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	var first struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.ID != payload["id"] {
+		t.Fatalf("stored ID = %q, want the chosen one", first.ID)
+	}
+
+	// The response was lost; the browser retries the same ride.
+	resp, body = postRide(t, srv, payload)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("retry: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	var retried struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &retried); err != nil || retried.ID != first.ID {
+		t.Fatalf("retry id = %q, %v", retried.ID, err)
+	}
+	if list := read(t, do(t, srv, http.MethodGet, "/partials/rides", nil)); strings.Count(list, `class="ride-item"`) != 1 {
+		t.Errorf("retry stored a second ride:\n%s", list)
+	}
+
+	// The same ID from a different ride is not that ride: it gets a new ID
+	// rather than overwriting the stored one.
+	other := ridePayload()
+	other["id"] = payload["id"]
+	other["name"] = "Morning ride"
+	firstSample := other["samples"].([]map[string]any)[0]
+	firstSample["ts"] = 1765563600000
+	other["events"] = []map[string]any{{"ts": 1765563600000, "type": "start"}, {"ts": 1765563609000, "type": "stop"}}
+	for i, s := range other["samples"].([]map[string]any) {
+		s["ts"] = 1765563600000 + i*1000
+	}
+	resp, body = postRide(t, srv, other)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("collision: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	var collided struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &collided); err != nil || collided.ID == first.ID {
+		t.Fatalf("collision reused the stored ID: %q, %v", collided.ID, err)
+	}
+
+	// A malformed ID is rejected like any other bad payload.
+	bad := ridePayload()
+	bad["id"] = "../../etc/passwd"
+	resp, body = postRide(t, srv, bad)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("bad id: HTTP %d\n%s", resp.StatusCode, body)
+	}
+}
+
 func TestRideCreateInvalid(t *testing.T) {
 	srv, _ := newTestApp(t)
 	noSamples := ridePayload()

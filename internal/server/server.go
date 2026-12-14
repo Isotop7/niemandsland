@@ -907,12 +907,29 @@ func (s *Server) handleRideCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sum, err := s.rides.Save(&payload)
+	if errors.Is(err, ride.ErrExists) {
+		// The browser chose the ID and is retrying a save that already
+		// succeeded. Answer with the stored ride, so a lost response costs
+		// nothing. An ID reused by a different ride is not the same ride:
+		// that one is stored under a fresh ID.
+		existing, getErr := s.rides.Get(payload.ID)
+		if getErr == nil && existing.StartedAt.Equal(time.UnixMilli(payload.Samples[0].TS)) {
+			writeRideSaved(w, http.StatusOK, existing)
+			return
+		}
+		payload.ID = ""
+		sum, err = s.rides.Save(&payload)
+	}
 	if err != nil {
 		s.log.Printf("save ride: %v", err)
 		writeJSONError(w, http.StatusInternalServerError, "The ride could not be stored.")
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]string{
+	writeRideSaved(w, http.StatusCreated, sum)
+}
+
+func writeRideSaved(w http.ResponseWriter, status int, sum ride.Summary) {
+	writeJSON(w, status, map[string]string{
 		"id":      sum.ID,
 		"fitUrl":  "/rides/" + sum.ID + "/fit",
 		"cardUrl": "/rides/" + sum.ID + "/card",

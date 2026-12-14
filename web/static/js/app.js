@@ -891,6 +891,9 @@
   Ride.on('source', render);
   Ride.on('target', render);
   Ride.on('route', render);
+  Ride.on('autosave-error', function () {
+    toast('This browser cannot store the unfinished ride. Reloading now would lose it.', 'danger');
+  });
   Ride.on('saved', function (data) {
     // The saved card in the Rides panel already confirms the save.
     window.htmx.ajax('GET', '/rides/' + encodeURIComponent(data.id) + '/card', { target: '#ride-result', swap: 'innerHTML' });
@@ -983,13 +986,18 @@
       || s.status === 'finished' || s.status === 'saving';
   }
 
-  // A ride must not have its route swapped underneath it.
+  // A ride must not have its route swapped underneath it. The same rule
+  // covers planning another route, loading a saved one and clearing it:
+  // below 1024px those stay visible while the ride runs.
   function updateSuggestAvailability(s) {
     const busy = rideBusy(s) || suggestPending;
     if (suggestButton) suggestButton.disabled = busy;
     suggestLengthButtons.forEach(function (button) { button.disabled = busy; });
     suggestLevelButtons.forEach(function (button) { button.disabled = busy; });
     $$('#suggestions .suggestion-pick').forEach(function (button) { button.disabled = busy; });
+    $$('#route-form button[type="submit"]').forEach(function (button) { button.disabled = busy; });
+    $$('.route-load').forEach(function (button) { button.disabled = busy; });
+    $$('[data-action="clear-route"]').forEach(function (button) { button.disabled = busy; });
   }
 
   function syncSegPicker(buttons, attr, value) {
@@ -1141,6 +1149,13 @@
         localStorage.removeItem(ACTIVE_ROUTE_KEY);
       } catch (err) {
         // Storage unavailable.
+      }
+      // A restored ride whose route was deleted cannot resume. Keep the
+      // banner reachable so its Discard button can still clear the autosave.
+      const s = Ride.getState();
+      if (s.status === 'paused' && !s.route) {
+        toast('The route of this ride no longer exists. Discard the unfinished ride to start over.', 'danger');
+        showResumeBanner(Ride.loadAutosave() || {});
       }
       return;
     }
@@ -1535,6 +1550,22 @@
     summaryError.hidden = false;
     summaryErrorText.textContent = 'The ride could not be saved: ' + message;
   });
+  $('#ride-summary-download').addEventListener('click', function () {
+    // The server could not take the ride, so give the rider the exact payload
+    // save() would have posted. Nothing is lost with the tab.
+    const s = Ride.getState();
+    const id = s.summary && s.summary.id ? s.summary.id : 'ride';
+    const blob = new Blob([Ride.saveJSON()], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'niemandsland-' + id + '.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    toast('Ride data downloaded. It is the payload the server would have stored.');
+  });
   Ride.on('discarded', function () {
     toast('Ride discarded.');
   });
@@ -1560,6 +1591,9 @@
       return;
     }
     resumeBanner.hidden = true;
+    bannerDiscardAt = 0;
+    const discardLabel = $('span', $('#discard-ride'));
+    if (discardLabel) discardLabel.textContent = 'Discard';
     if (saved.routeId) {
       window.htmx.ajax('GET', '/routes/' + encodeURIComponent(saved.routeId), { target: '#route-result', swap: 'innerHTML' });
     }
@@ -1568,7 +1602,20 @@
       : 'Ride restored in the paused state. Check your trainer, then resume.');
   });
 
+  // The banner's discard is the only copy of a ride, so it arms first like
+  // the summary dialog's.
+  let bannerDiscardAt = 0;
   $('#discard-ride').addEventListener('click', function () {
+    const button = this;
+    const label = $('span', button);
+    if (!bannerDiscardAt) {
+      bannerDiscardAt = Date.now();
+      if (label) label.textContent = 'Really discard?';
+      return;
+    }
+    if (Date.now() - bannerDiscardAt < DISCARD_ARM_MS) return;
+    bannerDiscardAt = 0;
+    if (label) label.textContent = 'Discard';
     Ride.discardAutosave();
     resumeBanner.hidden = true;
   });

@@ -16,6 +16,10 @@ import (
 // ErrNotFound is returned when a ride ID does not exist.
 var ErrNotFound = errors.New("ride not found")
 
+// ErrExists is returned when a ride with the requested ID is already stored.
+// The caller decides whether the stored ride is this ride being retried.
+var ErrExists = errors.New("ride already stored")
+
 // Store keeps rides as a summary plus a FIT file per ride.
 type Store struct {
 	dir string
@@ -40,10 +44,20 @@ func (s *Store) Save(r *Ride) (Summary, error) {
 	if len(r.Samples) == 0 {
 		return Summary{}, fmt.Errorf("ride has no samples")
 	}
-	id := NewID(time.UnixMilli(r.Samples[0].TS))
+	id := r.ID
+	if id == "" {
+		id = NewID(time.UnixMilli(r.Samples[0].TS))
+	}
 	sum, err := Summarize(r, id)
 	if err != nil {
 		return Summary{}, err
+	}
+	// A retry of a save the server already answered must not overwrite the
+	// stored ride; the handler reads it back instead.
+	if _, err := os.Stat(s.metaPath(id)); err == nil {
+		return Summary{}, ErrExists
+	} else if !os.IsNotExist(err) {
+		return Summary{}, fmt.Errorf("check ride %s: %w", id, err)
 	}
 	data, err := EncodeFIT(r, sum)
 	if err != nil {

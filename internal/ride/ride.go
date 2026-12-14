@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"niemandsland/internal/fsutil"
 )
 
 // Limits applied to an uploaded ride.
@@ -40,6 +42,9 @@ type Event struct {
 
 // Ride is the payload the browser sends when a ride ends.
 type Ride struct {
+	// ID is chosen by the browser once per ride, so retrying a save after a
+	// lost response stores the ride once. Empty lets the server pick one.
+	ID        string   `json:"id,omitempty"`
 	Name      string   `json:"name"`
 	RouteID   string   `json:"routeId"`
 	RouteName string   `json:"routeName"`
@@ -79,6 +84,9 @@ func Validate(r *Ride) error {
 	n := len(r.Samples)
 	if n == 0 {
 		return fmt.Errorf("ride has no samples")
+	}
+	if r.ID != "" && !fsutil.ValidID(r.ID) {
+		return fmt.Errorf("ride has an invalid id")
 	}
 	if n > MaxSamples {
 		return fmt.Errorf("ride has %d samples, the limit is %d", n, MaxSamples)

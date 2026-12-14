@@ -86,12 +86,27 @@ function loadRide(options) {
   };
   globalThis.localStorage = {
     getItem(k) { return store.has(k) ? store.get(k) : null; },
-    setItem(k, v) { store.set(k, String(v)); },
+    setItem(k, v) {
+      if (opts.fullStore) throw new Error('quota exceeded');
+      store.set(k, String(v));
+    },
     removeItem(k) { store.delete(k); },
   };
-  const server = { fail: !!opts.failSave };
+  const server = { fail: !!opts.failSave, hang: !!opts.hangSave };
   globalThis.fetch = function (url, init) {
     requests.push(JSON.parse(init.body));
+    if (server.hang) {
+      return new Promise(function (resolve, reject) {
+        const signal = init && init.signal;
+        if (signal) {
+          signal.addEventListener('abort', function () {
+            const err = new Error('The operation was aborted.');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        }
+      });
+    }
     if (server.fail) {
       return Promise.resolve({
         ok: false,
@@ -125,12 +140,19 @@ function loadRide(options) {
     store,
     now: function () { return now; },
     setFail(fail) { server.fail = !!fail; },
+    setHang(hang) { server.hang = !!hang; },
     advance(ms) {
       const target = now + ms;
       while (now < target) {
         now = Math.min(now + 250, target);
         tick();
       }
+    },
+    // One tick after a long real-world stall, as a throttled tab or a
+    // blocked main thread produces.
+    jump(ms) {
+      now += ms;
+      tick();
     },
     emit(evt, payload) {
       (handlers[evt] || []).forEach(function (fn) { fn(payload); });
@@ -276,7 +298,9 @@ test('completing a reference ride waits for the rider, then saves with a marker'
 
     assert.equal(h.requests.length, 1);
     const payload = h.requests[0];
-    assert.deepEqual(Object.keys(payload).sort(), ['events', 'name', 'routeId', 'routeName', 'samples', 'timeZone', 'timerMs']);
+    assert.deepEqual(Object.keys(payload).sort(), ['events', 'id', 'name', 'routeId', 'routeName', 'samples', 'timeZone', 'timerMs']);
+    // The browser chooses the ride ID, so a retried save is not a second ride.
+    assert.match(payload.id, /^\d{8}-\d{6}-[0-9a-f]{4}$/);
     assert.equal(payload.name, 'Loop (reference power 150 W)');
     assert.equal(payload.routeId, 'r1');
     assert.ok(payload.samples.length > 1);
@@ -552,11 +576,12 @@ test('autosave and restore keep the power trim', () => {
     // Loading the restored ride's route again keeps the trim.
     second.Ride.setRoute(gradedRoute(2000, 4));
     assert.equal(second.Ride.getState().powerTrim, -30);
-    // A different route starts without it.
+    // A different route cannot replace the one a paused ride started on.
     const other = gradedRoute(2000, 4);
     other.id = 'r2';
-    second.Ride.setRoute(other);
-    assert.equal(second.Ride.getState().powerTrim, 0);
+    assert.equal(second.Ride.setRoute(other), false);
+    assert.equal(second.Ride.getState().route.id, 'r1');
+    assert.equal(second.Ride.getState().powerTrim, -30);
   } finally {
     second.cleanup();
   }
@@ -767,6 +792,168 @@ test('a failed save keeps the ended ride and can be retried', async () => {
     assert.equal(h.store.has(AUTOSAVE_KEY), false);
   } finally {
     h.cleanup();
+  }
+});
+
+test('a save that never answers times out and keeps the ride', async () => {
+  const h = loadRide({ hangSave: true });
+  try {
+    h.Ride.setRoute(route(200, 'Loop'));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    h.advance(40000);
+    assert.equal(h.Ride.getState().status, 'finished');
+
+    const errors = [];
+    h.Ride.on('save-error', function (message) { errors.push(message); });
+
+    // Capture the save's own timeout instead of waiting 15 seconds for it.
+    const timers = [];
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = function (fn, ms) {
+      timers.push({ fn: fn, ms: ms });
+      return timers.length;
+    };
+    let saving;
+    try {
+      saving = h.Ride.save();
+      await flush();
+      assert.equal(h.Ride.getState().status, 'saving');
+      const timeout = timers.find(function (t) { return t.ms === 15000; });
+      assert.ok(timeout, 'save timeout was not scheduled');
+      timeout.fn();
+      assert.equal(await saving, false);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+    const s = h.Ride.getState();
+    assert.equal(s.status, 'finished');
+    assert.equal(s.samples > 0, true);
+    assert.equal(h.store.has(AUTOSAVE_KEY), true);
+    assert.match(errors[0], /timed out/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a retried save posts the same ride ID, and the ride can be downloaded', async () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(200, 'Loop'));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    h.advance(40000);
+
+    h.setFail(true);
+    assert.equal(await h.Ride.save(), false);
+    const first = h.requests[0];
+    assert.match(first.id, /^\d{8}-\d{6}-[0-9a-f]{4}$/);
+
+    // The downloaded payload is exactly what the next attempt posts.
+    const downloaded = JSON.parse(h.Ride.saveJSON());
+    assert.deepEqual(downloaded, first);
+
+    h.setFail(false);
+    assert.equal(await h.Ride.save(), true);
+    assert.equal(h.requests.length, 2);
+    assert.equal(h.requests[1].id, first.id);
+    assert.deepEqual(h.requests[1], first);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a stalled tick does not inflate the moving time', () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(5000));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    const before = h.Ride.getState();
+    // A hidden tab or a blocked main thread: the wall clock moved a minute.
+    h.jump(60000);
+    const after = h.Ride.getState();
+    // Distance is capped at two seconds per tick; moving time must match it,
+    // or the saved average speed is wrong.
+    assert.ok(after.timerMs - before.timerMs <= 2100, 'timer jumped to ' + after.timerMs);
+    assert.ok(after.elapsedMs - before.elapsedMs >= 60000);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('stale trainer values stop counting as speed', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(route(5000));
+    h.Ride.start();
+    h.emit('bike', { data: { present: { speed: true, power: true }, speed: 36, power: 200 } });
+    h.advance(4000);
+    const settled = h.Ride.getState();
+    assert.equal(settled.live.speed, null, 'a stale speed is shown as absent');
+    const dist = settled.dist;
+    h.advance(4000);
+    assert.equal(h.Ride.getState().dist, dist, 'distance kept growing without new readings');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a route cannot be swapped or cleared under a running ride', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(route(1000));
+    h.Ride.start();
+    h.advance(2000);
+
+    const other = route(500);
+    other.id = 'r2';
+    assert.equal(h.Ride.setRoute(other), false);
+    assert.equal(h.Ride.getState().route.id, 'r1');
+    assert.equal(h.Ride.setRoute(null), false);
+    assert.equal(h.Ride.getState().route.id, 'r1');
+    assert.equal(h.Ride.getState().status, 'running');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a full browser storage is reported once, not swallowed', () => {
+  const h = loadRide({ trainer: true, fullStore: true });
+  try {
+    const warnings = [];
+    h.Ride.on('autosave-error', function () { warnings.push(1); });
+    h.Ride.setRoute(route(1000));
+    h.Ride.start();
+    h.advance(25000); // two autosave attempts
+    assert.equal(warnings.length, 1);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a restored ride whose route is gone cannot resume as a free ride', () => {
+  const first = loadRide({ trainer: true });
+  let saved;
+  try {
+    first.Ride.setRoute(route(1000, 'Loop'));
+    first.Ride.start();
+    first.Ride.pause();
+    saved = JSON.parse(first.store.get(AUTOSAVE_KEY));
+  } finally {
+    first.cleanup();
+  }
+
+  const second = loadRide({ trainer: true, store: [[AUTOSAVE_KEY, JSON.stringify(saved)]] });
+  try {
+    assert.equal(second.Ride.restore(second.Ride.loadAutosave()), true);
+    assert.equal(second.Ride.getState().status, 'paused');
+    assert.throws(function () { second.Ride.resume(); }, /route of this ride is not loaded/);
+    const s = second.Ride.getState();
+    assert.equal(s.status, 'paused');
+    assert.equal(s.mode, 'route');
+  } finally {
+    second.cleanup();
   }
 });
 

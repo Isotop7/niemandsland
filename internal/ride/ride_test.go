@@ -596,6 +596,38 @@ func TestStore(t *testing.T) {
 	}
 }
 
+func TestStoreHonoursChosenID(t *testing.T) {
+	st, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := sampleRide()
+	r.ID = "20251212-172000-abc1"
+	sum, err := st.Save(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.ID != r.ID {
+		t.Fatalf("stored ID = %q, want the chosen %q", sum.ID, r.ID)
+	}
+
+	// A retry of the same save does not overwrite the stored ride; the
+	// handler reads it back instead.
+	retry := sampleRide()
+	retry.ID = r.ID
+	retry.Name = "Different name"
+	if _, err := st.Save(retry); !errors.Is(err, ErrExists) {
+		t.Fatalf("retry = %v, want ErrExists", err)
+	}
+	got, err := st.Get(r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != sum.Name {
+		t.Errorf("stored ride was overwritten: name %q, want %q", got.Name, sum.Name)
+	}
+}
+
 func TestStoreRejectsBadInput(t *testing.T) {
 	dir := t.TempDir()
 	st, _ := NewStore(dir)
