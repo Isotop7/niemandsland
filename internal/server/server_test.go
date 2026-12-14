@@ -1,6 +1,8 @@
 package server
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -9,6 +11,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -999,6 +1003,114 @@ func TestRideFITContents(t *testing.T) {
 	utc := fit.Timestamp((1765560000000 + 9000) / 1000)
 	if got, want := activities[0].U32(t, 5), utc+3600; got != want {
 		t.Errorf("local_timestamp = %d, want %d (Berlin summer time)", got, want)
+	}
+}
+
+func TestRidesExportZip(t *testing.T) {
+	srv, _ := newTestApp(t)
+	for i := 0; i < 2; i++ {
+		payload := ridePayload()
+		payload["name"] = fmt.Sprintf("Ride %d", i)
+		payload["id"] = fmt.Sprintf("20251212-17200%d-abc1", i)
+		samples := payload["samples"].([]map[string]any)
+		start := int64(1765560000000 + i*3600000)
+		for j := range samples {
+			samples[j]["ts"] = start + int64(j)*1000
+		}
+		payload["events"] = []map[string]any{{"ts": start, "type": "start"}, {"ts": start + 9000, "type": "stop"}}
+		if resp, body := postRide(t, srv, payload); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("save %d: HTTP %d\n%s", i, resp.StatusCode, body)
+		}
+	}
+
+	resp, err := srv.Client().Get(srv.URL + "/rides/export.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/zip" {
+		t.Fatalf("HTTP %d, %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	if got := resp.Header.Get("Content-Disposition"); got != `attachment; filename="niemandsland-rides.zip"` {
+		t.Errorf("Content-Disposition = %q", got)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		files[f.Name] = b
+	}
+	if len(files) != 4 {
+		t.Fatalf("zip holds %d files, want 4: %v", len(files), files)
+	}
+	for i := 0; i < 2; i++ {
+		id := fmt.Sprintf("20251212-17200%d-abc1", i)
+		fit, ok := files[id+".fit"]
+		if !ok || len(fit) < 12 || string(fit[8:12]) != ".FIT" {
+			t.Errorf("%s.fit is missing or not a FIT file", id)
+		}
+		meta, ok := files[id+".json"]
+		if !ok {
+			t.Errorf("%s.json is missing", id)
+		}
+		var sum map[string]any
+		if err := json.Unmarshal(meta, &sum); err != nil || sum["id"] != id {
+			t.Errorf("%s.json = %s, %v", id, meta, err)
+		}
+	}
+}
+
+func TestRideListIsNotCapped(t *testing.T) {
+	srv, _ := newTestApp(t)
+	for i := 0; i < 11; i++ {
+		payload := ridePayload()
+		payload["id"] = fmt.Sprintf("20251212-%06d-abcd", 120000+i)
+		start := int64(1765560000000 + i*3600000)
+		for j, s := range payload["samples"].([]map[string]any) {
+			s["ts"] = start + int64(j)*1000
+		}
+		payload["events"] = []map[string]any{{"ts": start, "type": "start"}, {"ts": start + 9000, "type": "stop"}}
+		if resp, body := postRide(t, srv, payload); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("save %d: HTTP %d\n%s", i, resp.StatusCode, body)
+		}
+	}
+	list := read(t, do(t, srv, http.MethodGet, "/partials/rides", nil))
+	if got := strings.Count(list, `class="ride-item"`); got != 11 {
+		t.Errorf("rides list shows %d rides, want all 11", got)
+	}
+}
+
+func TestSettingsSaveFailureIsFormWide(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := newTestAppIn(t, dir)
+	// Replace the settings file with a directory: the app still runs, but
+	// the next save cannot rename over it.
+	path := filepath.Join(dir, "settings.json")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{
+		"riderKg": {"75"}, "bikeKg": {"10"}, "maxGrade": {"10"},
+		"crr": {"0.004"}, "estPowerW": {"150"}, "brouterUrl": {"https://example.com/brouter"},
+	}
+	body := read(t, do(t, srv, http.MethodPost, "/settings", form))
+	if !strings.Contains(body, "could not be saved") {
+		t.Errorf("save failure is not shown:\n%s", body)
+	}
+	if strings.Contains(body, `id="set-brouter-error"`) {
+		t.Errorf("save failure is blamed on the BRouter field:\n%s", body)
 	}
 }
 

@@ -8,6 +8,12 @@
     <p>Settings saved.</p>
   </div>
   {{end}}
+  {{with .Error}}
+  <div class="notice is-danger" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.}}</p>
+  </div>
+  {{end}}
 
   <div class="field">
     <label class="label" for="set-rider">Rider weight (kg)</label>

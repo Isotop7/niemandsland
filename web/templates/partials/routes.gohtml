@@ -77,7 +77,12 @@
 
 {{define "routes_list"}}
 <div id="routes-list" class="routes-list"{{if .OOB}} hx-swap-oob="true"{{end}}>
-  {{if .Routes}}
+  {{if .Error}}
+  <div class="notice is-danger" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.Error}}</p>
+  </div>
+  {{else if .Routes}}
   <ul class="route-items">
     {{range .Routes}}
     <li class="route-item">

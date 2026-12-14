@@ -386,6 +386,9 @@
 
       <section class="panel rides" id="rides" aria-labelledby="rides-title">
         <h2 class="panel-title" id="rides-title">Rides</h2>
+        <p class="hint"><a class="button is-small" href="/rides/export.zip">
+          <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Export all rides</span>
+        </a></p>
         <div id="ride-result"></div>
         {{template "rides_list" .RidesList}}
       </section>

@@ -3,17 +3,20 @@
 package server
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log"
 	"math/rand"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -131,6 +134,7 @@ func New(cfg Config) (*Server, error) {
 
 	mux.HandleFunc("GET /partials/rides", s.handleRidesList)
 	mux.HandleFunc("POST /api/rides", s.handleRideCreate)
+	mux.HandleFunc("GET /rides/export.zip", s.handleRidesExport)
 	mux.HandleFunc("GET /rides/{id}/card", s.handleRideCard)
 	mux.HandleFunc("GET /rides/{id}/fit", s.handleRideFIT)
 	mux.HandleFunc("DELETE /rides/{id}", s.handleRideDelete)
@@ -169,18 +173,24 @@ var profileOptions = []profileOption{
 type routesListData struct {
 	OOB    bool
 	Routes []routes.Summary
+	// Error is set when the directory could not be read; the list then says
+	// so instead of claiming there are no saved routes.
+	Error string
 }
 
 type ridesListData struct {
 	OOB   bool
 	Rides []ride.Summary
+	Error string
 }
 
 type settingsFormData struct {
 	Settings settings.Settings
 	Errors   map[string]string
-	Saved    bool
-	Boot     string
+	// Error is a form-wide failure that belongs to no single field.
+	Error string
+	Saved bool
+	Boot  string
 }
 
 type pageData struct {
@@ -368,26 +378,35 @@ func (s *Server) loadSettings() settings.Settings {
 // --- page ------------------------------------------------------------------
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	routeList, err := s.routes.List()
-	if err != nil {
-		s.log.Printf("list routes: %v", err)
-	}
-	rideList, err := s.rides.List()
-	if err != nil {
-		s.log.Printf("list rides: %v", err)
-	}
-	if len(rideList) > 10 {
-		rideList = rideList[:10]
-	}
 	set := s.loadSettings()
 	s.render(w, "layout", pageData{
 		Boot:         bootJSON(set),
 		Theme:        themeFor(r),
 		Profiles:     profileOptions,
-		RoutesList:   routesListData{Routes: routeList},
-		RidesList:    ridesListData{Rides: rideList},
+		RoutesList:   s.routesList(false),
+		RidesList:    s.ridesList(false),
 		SettingsForm: settingsFormData{Settings: set, Errors: map[string]string{}},
 	})
+}
+
+// The two list helpers keep a read failure visible instead of rendering an
+// empty list that looks like an empty history.
+func (s *Server) routesList(oob bool) routesListData {
+	list, err := s.routes.List()
+	if err != nil {
+		s.log.Printf("list routes: %v", err)
+		return routesListData{OOB: oob, Error: "Saved routes could not be listed."}
+	}
+	return routesListData{OOB: oob, Routes: list}
+}
+
+func (s *Server) ridesList(oob bool) ridesListData {
+	list, err := s.rides.List()
+	if err != nil {
+		s.log.Printf("list rides: %v", err)
+		return ridesListData{OOB: oob, Error: "Saved rides could not be listed."}
+	}
+	return ridesListData{OOB: oob, Rides: list}
 }
 
 // themeCookie holds the colour scheme the rider picked in the header.
@@ -410,13 +429,7 @@ func (s *Server) handleRoutesList(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
 	}
-	list, err := s.routes.List()
-	if err != nil {
-		s.log.Printf("list routes: %v", err)
-		http.Error(w, "routes could not be listed", http.StatusInternalServerError)
-		return
-	}
-	s.render(w, "routes_list", routesListData{Routes: list})
+	s.render(w, "routes_list", s.routesList(false))
 }
 
 func (s *Server) handleRouteEmpty(w http.ResponseWriter, r *http.Request) {
@@ -492,16 +505,12 @@ func (s *Server) handleRouteCreate(w http.ResponseWriter, r *http.Request) {
 		s.routeError(w, errors.New("the route could not be saved"))
 		return
 	}
-	list, err := s.routes.List()
-	if err != nil {
-		s.log.Printf("list routes: %v", err)
-	}
 	s.render(w, "route_card", routeCardData{
 		Route:      route,
 		Chart:      chart.New(profilePoints),
 		JSON:       route.ClientJSON(),
 		OOB:        true,
-		RoutesList: routesListData{OOB: true, Routes: list},
+		RoutesList: s.routesList(true),
 	})
 }
 
@@ -571,10 +580,20 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	})
 	if err != nil {
 		s.log.Printf("suggest loops: %s", errorChain(err))
+		if errors.Is(err, context.DeadlineExceeded) {
+			s.suggestError(w, "The loop router took too long. Try again in a moment.")
+			return
+		}
 		s.suggestError(w, "Loops could not be suggested. "+sentence(err.Error()))
 		return
 	}
 	if len(candidates) == 0 {
+		// A deadline that expired with every call failing looks the same as
+		// "nothing fits"; name the real cause.
+		if ctx.Err() != nil {
+			s.suggestError(w, "The loop router took too long. Try again in a moment.")
+			return
+		}
 		s.suggestError(w, "No loops matched near "+shortLabel(from)+". Try another length or intensity.")
 		return
 	}
@@ -631,16 +650,12 @@ func (s *Server) handleSuggestPick(w http.ResponseWriter, r *http.Request) {
 		s.suggestPickError(w, "The route could not be saved.")
 		return
 	}
-	list, err := s.routes.List()
-	if err != nil {
-		s.log.Printf("list routes: %v", err)
-	}
 	s.render(w, "route_card", routeCardData{
 		Route:      route,
 		Chart:      chart.New(route.GeoProfile()),
 		JSON:       route.ClientJSON(),
 		OOB:        true,
-		RoutesList: routesListData{OOB: true, Routes: list},
+		RoutesList: s.routesList(true),
 	})
 }
 
@@ -719,13 +734,7 @@ func (s *Server) handleRouteDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "route not found", http.StatusNotFound)
 		return
 	}
-	list, err := s.routes.List()
-	if err != nil {
-		s.log.Printf("list routes: %v", err)
-		http.Error(w, "routes could not be listed", http.StatusInternalServerError)
-		return
-	}
-	s.render(w, "routes_list", routesListData{Routes: list})
+	s.render(w, "routes_list", s.routesList(false))
 }
 
 func (s *Server) handleGeocode(w http.ResponseWriter, r *http.Request) {
@@ -834,6 +843,10 @@ func (s *Server) handleFavouriteCreate(w http.ResponseWriter, r *http.Request) {
 			s.renderFavourites(w, field, fmt.Sprintf("The list is full (%d). Delete one first.", favourites.MaxFavourites), nil)
 			return
 		}
+		if errors.Is(err, favourites.ErrCorrupt) {
+			s.renderFavourites(w, field, "The favourites file could not be read. Fix or delete data/favourites.json.", nil)
+			return
+		}
 		s.renderFavourites(w, field, sentence(err.Error()), nil)
 		return
 	}
@@ -883,16 +896,7 @@ func (s *Server) handleRidesList(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
 	}
-	list, err := s.rides.List()
-	if err != nil {
-		s.log.Printf("list rides: %v", err)
-		http.Error(w, "rides could not be listed", http.StatusInternalServerError)
-		return
-	}
-	if len(list) > 10 {
-		list = list[:10]
-	}
-	s.render(w, "rides_list", ridesListData{Rides: list})
+	s.render(w, "rides_list", s.ridesList(false))
 }
 
 func (s *Server) handleRideCreate(w http.ResponseWriter, r *http.Request) {
@@ -936,6 +940,57 @@ func writeRideSaved(w http.ResponseWriter, status int, sum ride.Summary) {
 	})
 }
 
+// handleRidesExport streams every stored ride as a ZIP of its FIT file and
+// summary JSON, the two files a backup needs.
+func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
+	list, err := s.rides.List()
+	if err != nil {
+		s.log.Printf("export rides: %v", err)
+		http.Error(w, "rides could not be listed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="niemandsland-rides.zip"`)
+	zw := zip.NewWriter(w)
+	defer zw.Close()
+	for _, sum := range list {
+		for _, f := range []struct {
+			ext  string
+			path func(string) (string, error)
+		}{
+			{".fit", s.rides.FITPath},
+			{".json", s.rides.MetaPath},
+		} {
+			name := sum.ID + f.ext
+			path, err := f.path(sum.ID)
+			if err != nil {
+				s.log.Printf("export %s: %v", name, err)
+				continue
+			}
+			if err := zipFile(zw, name, path); err != nil {
+				// The headers are already sent, so the only honest move is
+				// to stop and leave the partial archive to the client.
+				s.log.Printf("export %s: %v", name, err)
+				return
+			}
+		}
+	}
+}
+
+func zipFile(zw *zip.Writer, name, path string) error {
+	src, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := zw.Create(name)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(dst, src)
+	return err
+}
+
 func (s *Server) handleRideCard(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
@@ -977,16 +1032,7 @@ func (s *Server) handleRideDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ride not found", http.StatusNotFound)
 		return
 	}
-	list, err := s.rides.List()
-	if err != nil {
-		s.log.Printf("list rides: %v", err)
-		http.Error(w, "rides could not be listed", http.StatusInternalServerError)
-		return
-	}
-	if len(list) > 10 {
-		list = list[:10]
-	}
-	s.render(w, "rides_list", ridesListData{Rides: list})
+	s.render(w, "rides_list", s.ridesList(false))
 }
 
 // --- settings --------------------------------------------------------------
@@ -1016,7 +1062,8 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 		s.log.Printf("save settings: %v", err)
 		s.render(w, "settings_form", settingsFormData{
 			Settings: set,
-			Errors:   map[string]string{settings.FieldBRouterURL: "The settings could not be saved."},
+			Errors:   map[string]string{},
+			Error:    "The settings could not be saved. Check that the data directory is writable.",
 		})
 		return
 	}

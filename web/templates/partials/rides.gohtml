@@ -1,6 +1,11 @@
 {{define "rides_list"}}
 <div id="rides-list" class="rides-list">
-  {{if .Rides}}
+  {{if .Error}}
+  <div class="notice is-danger" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.Error}}</p>
+  </div>
+  {{else if .Rides}}
   <ul class="ride-items">
     {{range .Rides}}
     <li class="ride-item">
