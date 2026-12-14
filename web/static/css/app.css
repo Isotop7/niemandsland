@@ -276,6 +276,9 @@ body {
 }
 
 .hint {
+  /* The line is reserved whether or not there is a warning: buttons that
+     move under a rider's finger are worse than an empty line. */
+  min-height: 1.4em;
   margin: 12px 0 0;
   font-size: 14px;
   color: var(--nl-text-muted);

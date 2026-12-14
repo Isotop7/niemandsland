@@ -359,16 +359,26 @@
     renderStatusLine();
   });
 
+  // A trainer that drops or comes back mid-ride changes the resistance under
+  // the rider, so it is announced, not left to the small status line.
+  let lastTrainerState = '';
   BLE.on('device', function (e) {
     if (e.kind !== 'trainer') return;
+    const previous = lastTrainerState;
+    lastTrainerState = e.state;
     if (e.state === 'on') {
       if (!statusParts.trainer) statusParts.trainer = 'connected';
       renderStatusLine();
-    } else if (e.state !== 'connecting') {
-      statusParts.trainer = '';
-      statusParts.training = '';
-      statusParts.control = '';
-      renderStatusLine();
+      if (previous === 'error') toast('Trainer reconnected.');
+      return;
+    }
+    if (e.state === 'connecting') return;
+    statusParts.trainer = '';
+    statusParts.training = '';
+    statusParts.control = '';
+    renderStatusLine();
+    if (e.state === 'error' && previous !== 'error') {
+      toast(e.detail || 'Trainer disconnected. Reconnecting…', 'danger');
     }
   });
 
@@ -408,8 +418,9 @@
     } else if (!cap.controlPoint) text = 'This trainer cannot be controlled.';
     else if (s.controlError) text = 'Trainer: ' + s.controlError;
     else if (idle && s.mode === 'route' && !s.route) text = 'No route loaded: the ride will be free.';
+    // The line is always rendered (CSS reserves its height), so the ride
+    // buttons never move when a warning appears.
     hint.textContent = text;
-    hint.hidden = text === '';
   }
 
   // The route pane's source picker: the trainer, or a reference power for a
