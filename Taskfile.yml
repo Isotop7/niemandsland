@@ -4,8 +4,8 @@ dotenv: ['tools.env']
 
 vars:
   BIN: niemandsland
-  ADDR: '{{.ADDR | default "127.0.0.1:8443"}}'
-  DATA: '{{.DATA | default "data"}}'
+  ADDR: '{{.ADDR | default ""}}'
+  DATA: '{{.DATA | default ""}}'
   # The browser test uses its own port and data directory, so it never
   # touches a running app or real rides.
   E2E_ADDR: '{{.E2E_ADDR | default "127.0.0.1:8444"}}'
@@ -23,7 +23,7 @@ tasks:
   run:
     desc: Run the app over HTTPS; the first start creates a self-signed certificate
     cmds:
-      - go run ./cmd/niemandsland -addr {{.ADDR}} -data {{.DATA}}
+      - go run ./cmd/niemandsland{{if .ADDR}} --addr {{.ADDR}}{{end}}{{if .DATA}} --data {{.DATA}}{{end}}
 
   build:
     desc: Build the binary
@@ -80,14 +80,16 @@ tasks:
     cmds:
       - task: build
       # The test starts the binary, runs against it and stops it again.
-      - NL_START=./{{.BIN}} NL_BASE=https://{{.E2E_ADDR}} NL_DATA={{.E2E_DATA}} node e2e/e2e.js
+      - NL_START=./{{.BIN}} NL_BASE=https://{{.E2E_ADDR}} NL_E2E_DATA={{.E2E_DATA}} node e2e/e2e.js
 
   trust:
     desc: Let Chromium-based browsers trust the app's certificate (needs nss-tools)
     cmds:
-      - go run ./cmd/niemandsland -data {{.DATA}} -cert-info
+      - go run ./cmd/niemandsland{{if .DATA}} --data {{.DATA}}{{end}} --cert-info
       - |
         set -e
+        data="{{.DATA}}"
+        if [ -z "$data" ]; then data="${NL_DATA:-data}"; fi
         if ! command -v certutil >/dev/null 2>&1; then
           echo "certutil is missing. Install nss-tools, or accept the browser warning once." >&2
           exit 1
@@ -100,7 +102,7 @@ tasks:
                   "$HOME/.var/app/com.brave.Browser/.pki/nssdb" \
                   "$HOME/snap/chromium/current/.pki/nssdb"; do
           if [ -d "$db" ]; then
-            certutil -d "sql:$db" -A -f "$pw" -t "C,," -n "Niemandsland" -i {{.DATA}}/tls/cert.pem
+            certutil -d "sql:$db" -A -f "$pw" -t "C,," -n "Niemandsland" -i "$data/tls/cert.pem"
             echo "Trusted in $db"
             found=1
           fi

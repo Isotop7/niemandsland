@@ -1,0 +1,215 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+
+	"niemandsland/internal/geo"
+)
+
+func env(values map[string]string) func(string) string {
+	return func(name string) string { return values[name] }
+}
+
+func TestDefaults(t *testing.T) {
+	opts, warnings, err := Parse(nil, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %q", warnings)
+	}
+	want := Options{
+		Addr:      "127.0.0.1:8443",
+		DataDir:   "data",
+		PhotonURL: geo.DefaultPhotonURL,
+	}
+	if !reflect.DeepEqual(opts, want) {
+		t.Fatalf("options = %#v, want %#v", opts, want)
+	}
+}
+
+func TestEnvironment(t *testing.T) {
+	opts, warnings, err := Parse(nil, env(map[string]string{
+		"NL_ADDR":                  "0.0.0.0:9000",
+		"NL_DATA":                  "/var/lib/nl",
+		"NL_PHOTON":                "https://photon.example",
+		"NL_CERT":                  "/tls/cert.pem",
+		"NL_KEY":                   "/tls/key.pem",
+		"NL_CERT_INFO":             "YES",
+		"NL_ALLOWED_HOSTS":         " ride.example , phone.example:8443 ,,",
+		"NL_ALLOW_PRIVATE_BROUTER": "on",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %q", warnings)
+	}
+	want := Options{
+		Addr:                "0.0.0.0:9000",
+		DataDir:             "/var/lib/nl",
+		PhotonURL:           "https://photon.example",
+		CertFile:            "/tls/cert.pem",
+		KeyFile:             "/tls/key.pem",
+		CertInfo:            true,
+		AllowedHosts:        []string{"ride.example", "phone.example:8443"},
+		AllowPrivateBRouter: true,
+	}
+	if !reflect.DeepEqual(opts, want) {
+		t.Fatalf("options = %#v, want %#v", opts, want)
+	}
+}
+
+func TestBooleanSpellings(t *testing.T) {
+	for _, value := range []string{"true", "TRUE", "1", "yes", "on", " On "} {
+		opts, _, err := Parse(nil, env(map[string]string{"NL_CERT_INFO": value}))
+		if err != nil {
+			t.Fatalf("%q: %v", value, err)
+		}
+		if !opts.CertInfo {
+			t.Fatalf("%q parsed as false", value)
+		}
+	}
+	for _, value := range []string{"false", "FALSE", "0", "no", "off"} {
+		if _, _, err := Parse(nil, env(map[string]string{"NL_CERT_INFO": value})); err != nil {
+			t.Fatalf("%q: %v", value, err)
+		}
+	}
+}
+
+func TestFlagBeatsEnvironment(t *testing.T) {
+	getenv := env(map[string]string{
+		"NL_ADDR":                  "0.0.0.0:9000",
+		"NL_DATA":                  "/env",
+		"NL_CERT_INFO":             "true",
+		"NL_ALLOW_PRIVATE_BROUTER": "true",
+	})
+	opts, warnings, err := Parse([]string{
+		"--addr", "127.0.0.1:8443",
+		"--data=/flag",
+		"--cert-info=false",
+		"--allow-private-brouter=no",
+	}, getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(warnings) != 0 {
+		t.Fatalf("warnings = %q", warnings)
+	}
+	if opts.Addr != "127.0.0.1:8443" || opts.DataDir != "/flag" {
+		t.Fatalf("flags did not win: %#v", opts)
+	}
+	if opts.CertInfo || opts.AllowPrivateBRouter {
+		t.Fatalf("false flags did not win: %#v", opts)
+	}
+}
+
+func TestEmptyEnvironmentIsUnset(t *testing.T) {
+	opts, _, err := Parse(nil, env(map[string]string{"NL_DATA": "", "NL_CERT_INFO": ""}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.DataDir != "data" || opts.CertInfo {
+		t.Fatalf("empty environment changed options: %#v", opts)
+	}
+}
+
+func TestInvalidEnvironment(t *testing.T) {
+	_, _, err := Parse(nil, env(map[string]string{"NL_ALLOW_PRIVATE_BROUTER": "maybe"}))
+	if err == nil || !strings.Contains(err.Error(), "NL_ALLOW_PRIVATE_BROUTER") || !strings.Contains(err.Error(), "maybe") {
+		t.Fatalf("err = %v, want variable and value", err)
+	}
+}
+
+func TestInvalidFlag(t *testing.T) {
+	_, _, err := Parse([]string{"--cert-info=maybe"}, env(nil))
+	if err == nil || !strings.Contains(err.Error(), "--cert-info") {
+		t.Fatalf("err = %v, want flag name", err)
+	}
+}
+
+func TestParseErrors(t *testing.T) {
+	tests := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-addr", "127.0.0.1:8443"}, "must start with --"},
+		{[]string{"-h"}, "must start with --"},
+		{[]string{"--unknown"}, "unknown flag --unknown"},
+		{[]string{"file"}, "unexpected argument"},
+		{[]string{"--addr"}, "needs a value"},
+		{[]string{"--data"}, "needs a value"},
+		{[]string{"--data", ""}, "must not be empty"},
+		{[]string{"--addr", "--data", "x"}, "unexpected argument"},
+	}
+	for _, tt := range tests {
+		_, _, err := Parse(tt.args, env(nil))
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%q: err = %v, want %q", tt.args, err, tt.want)
+		}
+	}
+}
+
+func TestHelp(t *testing.T) {
+	_, _, err := Parse([]string{"--help"}, env(nil))
+	if !errors.Is(err, ErrHelp) {
+		t.Fatalf("err = %v, want ErrHelp", err)
+	}
+	var buf bytes.Buffer
+	Usage(&buf)
+	out := buf.String()
+	for _, want := range []string{"--addr", "NL_ADDR", "--allow-private-brouter", "NL_ALLOW_PRIVATE_BROUTER", "127.0.0.1:8443"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("usage missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "  -addr") {
+		t.Errorf("usage shows a single-dash flag:\n%s", out)
+	}
+}
+
+func TestCertificatePair(t *testing.T) {
+	if _, _, err := Parse([]string{"--cert", "c.pem"}, env(nil)); err == nil || !strings.Contains(err.Error(), "--cert and --key") {
+		t.Fatalf("only --cert: err = %v", err)
+	}
+	opts, _, err := Parse([]string{"--key", "k.pem"}, env(map[string]string{"NL_CERT": "c.pem"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.CertFile != "c.pem" || opts.KeyFile != "k.pem" {
+		t.Fatalf("mixed sources = %#v", opts)
+	}
+	if _, _, err := Parse([]string{"--cert", "c.pem", "--key", "k.pem"}, env(nil)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeprecatedEnvironment(t *testing.T) {
+	getenv := env(map[string]string{"NIEMANDSLAND_ALLOW_PRIVATE_BROUTER": "yes"})
+	opts, warnings, err := Parse(nil, getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opts.AllowPrivateBRouter {
+		t.Fatal("old variable not applied")
+	}
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "deprecated") {
+		t.Fatalf("warnings = %q", warnings)
+	}
+
+	getenv = env(map[string]string{
+		"NIEMANDSLAND_ALLOW_PRIVATE_BROUTER": "yes",
+		"NL_ALLOW_PRIVATE_BROUTER":           "false",
+	})
+	opts, warnings, err = Parse(nil, getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.AllowPrivateBRouter || len(warnings) != 0 {
+		t.Fatalf("new variable did not win: %#v, warnings %q", opts, warnings)
+	}
+}

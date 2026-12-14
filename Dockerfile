@@ -16,5 +16,6 @@ COPY --from=build /out/niemandsland /usr/local/bin/niemandsland
 USER app
 WORKDIR /data
 EXPOSE 8443
+ENV NL_ADDR=0.0.0.0:8443 \
+    NL_DATA=/data
 ENTRYPOINT ["/usr/local/bin/niemandsland"]
-CMD ["-addr", "0.0.0.0:8443", "-data", "/data"]

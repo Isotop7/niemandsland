@@ -1,0 +1,226 @@
+// Package cli resolves the startup options from flags and the environment.
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+
+	"niemandsland/internal/geo"
+)
+
+// ErrHelp is returned when the arguments ask for usage instead of a run.
+var ErrHelp = errors.New("help requested")
+
+// Options are the settings needed to start the server.
+type Options struct {
+	Addr                string
+	DataDir             string
+	PhotonURL           string
+	CertFile            string
+	KeyFile             string
+	CertInfo            bool
+	AllowedHosts        []string
+	AllowPrivateBRouter bool
+}
+
+type kind int
+
+const (
+	stringValue kind = iota
+	boolValue
+	listValue
+)
+
+type option struct {
+	flag    string
+	env     string
+	kind    kind
+	def     string
+	meaning string
+}
+
+var options = []option{
+	{flag: "addr", env: "NL_ADDR", kind: stringValue, def: "127.0.0.1:8443", meaning: "address to listen on"},
+	{flag: "data", env: "NL_DATA", kind: stringValue, def: "data", meaning: "directory for routes, rides and settings"},
+	{flag: "photon", env: "NL_PHOTON", kind: stringValue, def: geo.DefaultPhotonURL, meaning: "Photon geocoder base URL"},
+	{flag: "cert", env: "NL_CERT", kind: stringValue, meaning: "TLS certificate file (default: a self-signed certificate in the data directory)"},
+	{flag: "key", env: "NL_KEY", kind: stringValue, meaning: "TLS private key file (default: next to the certificate)"},
+	{flag: "cert-info", env: "NL_CERT_INFO", kind: boolValue, def: "false", meaning: "ensure the certificate, print its fingerprint and exit"},
+	{flag: "allowed-hosts", env: "NL_ALLOWED_HOSTS", kind: listValue, meaning: "comma-separated Host names (optionally host:port) the app answers; default loopback only"},
+	{flag: "allow-private-brouter", env: "NL_ALLOW_PRIVATE_BROUTER", kind: boolValue, def: "false", meaning: "allow BRouter URLs on localhost or private networks"},
+}
+
+// Parse resolves the options. An explicit flag beats a non-empty environment
+// variable, which beats the default. The returned warnings are not errors; the
+// caller reports them before starting.
+func Parse(args []string, getenv func(string) string) (Options, []string, error) {
+	flags, err := parseFlags(args)
+	if err != nil {
+		return Options{}, nil, err
+	}
+
+	values := make(map[string]string, len(options))
+	for _, o := range options {
+		if value, ok := flags[o.flag]; ok {
+			values[o.flag] = value
+			continue
+		}
+		if value := getenv(o.env); value != "" {
+			values[o.flag] = value
+			continue
+		}
+	}
+
+	var warnings []string
+	if _, ok := values["allow-private-brouter"]; !ok {
+		if value := getenv("NIEMANDSLAND_ALLOW_PRIVATE_BROUTER"); value != "" {
+			values["allow-private-brouter"] = value
+			warnings = append(warnings, "NIEMANDSLAND_ALLOW_PRIVATE_BROUTER is deprecated; use NL_ALLOW_PRIVATE_BROUTER")
+		}
+	}
+	for _, o := range options {
+		if _, ok := values[o.flag]; !ok {
+			values[o.flag] = o.def
+		}
+	}
+
+	var opts Options
+	for _, o := range options {
+		if err := assign(&opts, o, values[o.flag]); err != nil {
+			return Options{}, nil, err
+		}
+	}
+	if opts.Addr == "" {
+		return Options{}, nil, errors.New("--addr must not be empty")
+	}
+	if opts.DataDir == "" {
+		return Options{}, nil, errors.New("--data must not be empty")
+	}
+	if opts.PhotonURL == "" {
+		return Options{}, nil, errors.New("--photon must not be empty")
+	}
+	if (opts.CertFile == "") != (opts.KeyFile == "") {
+		return Options{}, nil, errors.New("--cert and --key must be given together")
+	}
+	return opts, warnings, nil
+}
+
+func parseFlags(args []string) (map[string]string, error) {
+	byFlag := make(map[string]option, len(options))
+	for _, o := range options {
+		byFlag[o.flag] = o
+	}
+
+	flags := make(map[string]string)
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--help" {
+			return nil, ErrHelp
+		}
+		if !strings.HasPrefix(arg, "--") {
+			if strings.HasPrefix(arg, "-") {
+				return nil, fmt.Errorf("flag %s must start with --", arg)
+			}
+			return nil, fmt.Errorf("unexpected argument %q", arg)
+		}
+
+		name, value, hasValue := strings.Cut(arg[2:], "=")
+		o, ok := byFlag[name]
+		if !ok {
+			return nil, fmt.Errorf("unknown flag --%s", name)
+		}
+		if o.kind == boolValue {
+			if !hasValue {
+				value = "true"
+			}
+		} else if !hasValue {
+			if i+1 >= len(args) {
+				return nil, fmt.Errorf("flag --%s needs a value", name)
+			}
+			i++
+			value = args[i]
+		}
+		if _, err := convert(o, value, "--"+name); err != nil {
+			return nil, err
+		}
+		flags[name] = value
+	}
+	return flags, nil
+}
+
+func assign(opts *Options, o option, value string) error {
+	converted, err := convert(o, value, o.env)
+	if err != nil {
+		return err
+	}
+	switch o.flag {
+	case "addr":
+		opts.Addr = converted
+	case "data":
+		opts.DataDir = converted
+	case "photon":
+		opts.PhotonURL = converted
+	case "cert":
+		opts.CertFile = converted
+	case "key":
+		opts.KeyFile = converted
+	case "cert-info":
+		opts.CertInfo = converted == "true"
+	case "allowed-hosts":
+		opts.AllowedHosts = splitList(converted)
+	case "allow-private-brouter":
+		opts.AllowPrivateBRouter = converted == "true"
+	}
+	return nil
+}
+
+// convert checks a value and returns its canonical form. source names the
+// flag or environment variable in errors.
+func convert(o option, value, source string) (string, error) {
+	switch o.kind {
+	case boolValue:
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "true", "1", "yes", "on":
+			return "true", nil
+		case "false", "0", "no", "off":
+			return "false", nil
+		default:
+			return "", fmt.Errorf("%s: %q is not a boolean (use true/false, 1/0, yes/no or on/off)", source, value)
+		}
+	case listValue:
+		return strings.TrimSpace(value), nil
+	case stringValue:
+		return value, nil
+	}
+	return value, nil
+}
+
+func splitList(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+// Usage writes the flag and environment reference.
+func Usage(w io.Writer) {
+	var b strings.Builder
+	b.WriteString("Usage: niemandsland [--flag value]...\n\n")
+	b.WriteString("A flag beats an environment variable, which beats the default.\n")
+	b.WriteString("Boolean flags take no following value: --cert-info means true; use --cert-info=false to turn it off.\n\n")
+	b.WriteString("Options:\n")
+	for _, o := range options {
+		b.WriteString("  --" + o.flag + "\n      " + o.meaning + "\n      env: " + o.env)
+		if o.def != "" {
+			b.WriteString("; default: " + o.def)
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n  --help\n      print this help and exit\n")
+	_, _ = io.WriteString(w, b.String())
+}

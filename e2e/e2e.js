@@ -15,9 +15,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
 function startServer() {
   const bin = process.env.NL_START;
   if (!bin) return Promise.resolve(null);
-  const data = process.env.NL_DATA || '.e2e-data';
+  const data = process.env.NL_E2E_DATA || '.e2e-data';
   fs.rmSync(data, { recursive: true, force: true });
-  const child = spawn(bin, ['-addr', new URL(BASE).host, '-data', data], { stdio: ['ignore', 'inherit', 'inherit'] });
+  const child = spawn(bin, ['--addr', new URL(BASE).host, '--data', data], { stdio: ['ignore', 'inherit', 'inherit'] });
   // The child must not outlive this process, whatever happens below.
   process.on('exit', function () { child.kill(); });
   const deadline = Date.now() + 20000;

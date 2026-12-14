@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Tasks are defined in `Taskfile.yml` (go-task is installed); the `go` equivalents are in the README.
 
 ```sh
-task run                      # go run ./cmd/niemandsland -addr 127.0.0.1:8443 -data data
+task run                      # go run ./cmd/niemandsland --addr 127.0.0.1:8443 --data data
 task run ADDR=0.0.0.0:8443    # run tasks take ADDR and DATA variables
 task build                    # go build -o niemandsland ./cmd/niemandsland
 task test                     # go test ./...
@@ -163,7 +163,7 @@ Semantic tokens sit on top of the palette: `--nl-accent` (with `--nl-accent-ink`
 ## Constraints
 
 - Always lint and test before every commit: run `task check`, `task test`, and `task test:js`, plus `task e2e` for changes that affect browser behavior or layout. Do not commit while any check is failing.
-- HTTPS only: Web Bluetooth needs a secure context. Without `-cert` and `-key`, a self-signed certificate is created in `data/tls` on first start and renewed when it is close to expiry.
+- HTTPS only: Web Bluetooth needs a secure context. Without `--cert` and `--key`, a self-signed certificate is created in `data/tls` on first start and renewed when it is close to expiry.
 - There is no login; the app is meant to stay on localhost.
 - The protocol code has been run only against a simulated trainer, not a physical Van Rysel D100.
 - The semantic version lives in `internal/version/version.go` and is shown in the Settings dialog footer. On every commit, check whether the version should be bumped.
