@@ -17,7 +17,7 @@ Built for Van Rysel D100, but speaks standard Bluetooth Fitness Machine Service,
   - *Route*: trainer simulate gradient of route at your position.
   - *ERG*: hold target power.
   - *Free*: hold resistance level, or follow one of two time-based grade profiles: *Rolling hills* (flat and climb blocks for set duration) and *Staged intervals* (flat, rising or pyramid, with optional warm-up and cool-down). Workout end by itself and is saved.
-- **Sensors**: heart rate strap (Bluetooth HRS), optional cadence sensor (CSC). Every field trainer send shown, raw packets one click away.
+- **Sensors**: heart rate strap (Bluetooth HRS), optional cadence sensor (CSC). Every field the trainer sends is shown in the *Bluetooth data* panel, with raw packets under *Older packet views*.
 - **Recording**: one sample per second. Ride end → server write FIT file; download it, upload to Strava.
 - **Map**: route on OpenStreetMap tiles, with start, finish, your position. The dark theme inverts the tile pane. Zoom set in metres (100 m up to 50 km, or whole route), stay there while map follow you.
 - **Time estimate**: route card show how long route take at power set in settings. Same power play the route at reference power.

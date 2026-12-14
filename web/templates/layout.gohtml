@@ -2,7 +2,7 @@
 <html lang="en" data-theme="{{.Theme}}">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="{{.Theme}}">
   <meta name="theme-color" content="{{if eq .Theme "light"}}#f1f4f8{{else}}#0b0d10{{end}}">
   <title>Niemandsland · trainer control</title>
@@ -99,7 +99,7 @@
     {{template "content" .}}
   </main>
 
-  <div id="toasts" class="toasts" aria-live="polite"></div>
+  <div id="toasts" class="toasts"></div>
 
   <div id="settings-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
     <div class="modal-background" data-action="close-settings"></div>

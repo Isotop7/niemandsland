@@ -3,7 +3,7 @@
 
   <div id="ble-warning" class="notice is-warning" role="alert" hidden>
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
-    <p><strong>This browser has no Web Bluetooth.</strong> Connect the trainer in Chrome, Edge or Opera on a computer or Android phone. On Linux, Chrome needs <code>chrome://flags/#enable-experimental-web-platform-features</code>. Planning routes and browsing rides still works here.</p>
+    <p><strong>This browser has no Web Bluetooth.</strong> Connect the trainer in Chrome, Edge or Opera on a computer or Android phone. On Linux, Chrome needs <code>chrome://flags/#enable-experimental-web-platform-features</code>. Planning routes, browsing rides and riding a route at reference power still work here.</p>
   </div>
 
   <div id="resume-banner" class="notice" role="status" hidden>
@@ -62,7 +62,7 @@
             <button type="button" class="button is-small" data-action="map-route" aria-pressed="false">Whole route</button>
           </div>
           <div class="map-frame">
-            <div id="route-map" class="route-map" tabindex="0" role="img"
+            <div id="route-map" class="route-map" tabindex="0" role="region"
                  aria-label="Map of the route. A is the start, B the finish, the arrow is your position."></div>
             <button type="button" class="button is-small map-recenter" id="map-recenter" data-action="map-recenter" hidden>Recentre</button>
           </div>
@@ -90,6 +90,7 @@
             <label class="label" for="from-label">From</label>
             <div class="control with-button">
               <input class="input" id="from-label" name="from_label" type="text" required autocomplete="off"
+                     role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="from-suggest"
                      placeholder="Address or place" data-place="from"
                      hx-get="/geocode?field=from"
                      hx-trigger="input changed delay:350ms"
@@ -117,6 +118,7 @@
               <label class="label" for="via-label">Via <span class="optional">(optional)</span></label>
               <div class="control with-button">
                 <input class="input" id="via-label" name="via_label" type="text" autocomplete="off"
+                       role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="via-suggest"
                        placeholder="Waypoint" data-place="via"
                        hx-get="/geocode?field=via"
                        hx-trigger="input changed delay:350ms"
@@ -139,6 +141,7 @@
               <label class="label" for="to-label">To</label>
               <div class="control with-button">
                 <input class="input" id="to-label" name="to_label" type="text" required autocomplete="off"
+                       role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="to-suggest"
                        placeholder="Address or place" data-place="to"
                        hx-get="/geocode?field=to"
                        hx-trigger="input changed delay:350ms"
