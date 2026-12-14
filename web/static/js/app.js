@@ -927,8 +927,14 @@
     }
 
     const onRoute = s.mode === 'route' && !!s.route;
-    Chart.setCursor(s.dist, onRoute && s.status !== 'idle');
-    if (onRoute) RouteMap.setPosition(s.dist, s.status !== 'idle');
+    const riding = onRoute && s.status !== 'idle';
+    if (onRoute) {
+      // The map eases the distance and paints the chart cursor from the same
+      // clock; a direct draw is only the fallback with no map view.
+      if (!RouteMap.setPosition(s.dist, riding)) Chart.setCursor(s.dist, riding);
+    } else {
+      Chart.setCursor(s.dist, false);
+    }
     const rideChanged = document.body.dataset.ride !== s.status;
     document.body.dataset.ride = s.status;
     document.body.dataset.mode = s.mode;
@@ -1036,6 +1042,10 @@
   });
   Chart.onHover(function (dist) {
     RouteMap.setHover(dist);
+  });
+  // The rider marker and the chart cursor share the eased ride distance.
+  RouteMap.onRiderMove(function (dist, visible) {
+    Chart.setCursor(dist, visible);
   });
 
   // --- routes --------------------------------------------------------------

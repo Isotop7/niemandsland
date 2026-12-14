@@ -102,6 +102,33 @@ test('bearing', () => {
   assert.equal(RouteMap.bearing(a, a), 0);
 });
 
+test('rider tween is linear and bounded', () => {
+  assert.equal(RouteMap.riderTween(100, 110, 0, 250), 100);
+  assert.equal(RouteMap.riderTween(100, 110, 125, 250), 105);
+  assert.equal(RouteMap.riderTween(100, 110, 250, 250), 110);
+  assert.equal(RouteMap.riderTween(100, 110, 999, 250), 110);
+  assert.equal(RouteMap.riderTween(100, 110, 10, 0), 110);
+  assert.equal(RouteMap.riderTween(100, 110, -5, 250), 100);
+});
+
+test('rider steps animate but jumps snap', () => {
+  assert.equal(RouteMap.riderSnap(false, 0, 0, Infinity, true), true);
+  assert.equal(RouteMap.riderSnap(true, 0, 2, 250, true), false);
+  assert.equal(RouteMap.riderSnap(true, 0, 2, 250, false), true);
+  assert.equal(RouteMap.riderSnap(true, 10, 9, 250, true), true);
+  assert.equal(RouteMap.riderSnap(true, 0, 40, 250, true), false);
+  assert.equal(RouteMap.riderSnap(true, 0, 41, 250, true), true);
+  assert.equal(RouteMap.riderSnap(true, 0, 2, 1001, true), true);
+});
+
+test('angle unwrap takes the short way round', () => {
+  assert.equal(RouteMap.unwrapAngle(359, 1), 361);
+  assert.equal(RouteMap.unwrapAngle(1, 359), -1);
+  assert.equal(RouteMap.unwrapAngle(10, 190), 190);
+  assert.equal(RouteMap.unwrapAngle(10, 190.5), -169.5);
+  assert.ok(Math.abs(RouteMap.unwrapAngle(359, 1) - 359) <= 180);
+});
+
 test('tiles come from the app, one set', () => {
   assert.equal(RouteMap.TILE_URL, '/tiles/osm/{z}/{x}/{y}.png');
 });

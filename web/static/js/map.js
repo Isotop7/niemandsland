@@ -22,6 +22,15 @@
   const FOLLOW_SLACK_PX = 12;
   // The ridden part of the line is redrawn every this many metres.
   const RIDDEN_STEP_M = 10;
+  // The rider marker eases between the four updates a second the app gives
+  // it. A tween lasts the observed gap between positions, within these bounds.
+  const RIDER_MIN_MS = 60;
+  const RIDER_MAX_MS = 350;
+  // A larger step, a rewind, or a gap this long is a jump, not motion.
+  const RIDER_SNAP_M = 40;
+  const RIDER_GAP_MS = 1000;
+  // Follow panning eases after the rider by at most this many pixels a frame.
+  const FOLLOW_PAN_MAX_PX = 6;
 
   // Tiles are fetched by the app, cached on disk and served from here, so
   // no third-party address reaches the browser. There is one set; the dark
@@ -106,10 +115,40 @@
     return best;
   }
 
+  // Linear position between two targets over the tween duration.
+  function riderTween(from, to, elapsed, duration) {
+    if (!(duration > 0) || elapsed >= duration) return to;
+    if (elapsed <= 0) return from;
+    return from + (to - from) * (elapsed / duration);
+  }
+
+  // Whether a changed position is a step to animate or a jump to show at once.
+  function riderSnap(hasPrev, prev, next, gapMs, riding) {
+    return !riding || !hasPrev ||
+      next < prev ||
+      next - prev > RIDER_SNAP_M ||
+      gapMs > RIDER_GAP_MS;
+  }
+
+  // Keep a numeric rotation continuous when the compass bearing crosses
+  // 359 -> 0: turn along the short arc.
+  function unwrapAngle(from, to) {
+    let delta = (to - from) % 360;
+    if (delta > 180) delta -= 360;
+    else if (delta <= -180) delta += 360;
+    return from + delta;
+  }
+
+  function nowMs() {
+    return typeof performance !== 'undefined' && performance.now
+      ? performance.now() : Date.now();
+  }
+
   // --- map ------------------------------------------------------------------
 
   let view = null;
   let hoverListener = null;
+  let riderListener = null;
 
   function escapeHtml(text) {
     return String(text).replace(/[&<>"']/g, function (ch) {
@@ -267,6 +306,13 @@
     });
   }
 
+  // Rebuild the projection if the map moved since the last hover. A smooth
+  // follow pans every frame, so the move itself only clears it.
+  function ensureProjected() {
+    if (!view.projected) projectPoints();
+    return view.projected;
+  }
+
   function placeHover(dist) {
     const pos = window.SIM.at(view.route, dist);
     const latlng = [pos.lat, pos.lon];
@@ -299,11 +345,19 @@
     hoverListener = fn;
   }
 
+  // Report the eased rider distance to a listener, so the chart cursor moves
+  // in step with the marker.
+  function onRiderMove(fn) {
+    riderListener = fn;
+  }
+
   // The pointer's position over the map, turned into a distance along the
   // route. Throttled to one update per frame: Leaflet fires moves fast.
   function hoverAt(point) {
-    if (!view || view.multi || !view.projected || view.projected.length < 2) return;
-    const hit = nearestOnPath(point.x, point.y, view.projected);
+    if (!view || view.multi) return;
+    const projected = ensureProjected();
+    if (!projected || projected.length < 2) return;
+    const hit = nearestOnPath(point.x, point.y, projected);
     const dist = Math.min(view.route.length, (hit.i + hit.t) * view.route.step);
     placeHover(dist);
     if (hoverListener) hoverListener(dist);
@@ -378,6 +432,17 @@
       fitScale: Infinity,
       follow: true,
       riding: false,
+      rider: {
+        ready: false,
+        shown: 0,
+        from: 0,
+        target: 0,
+        start: 0,
+        duration: 0,
+        lastAt: 0,
+        angle: null,
+        raf: 0,
+      },
       doneDist: 0,
       // The ridden line grows point by point instead of being re-sliced from
       // the whole route every ten metres.
@@ -408,9 +473,12 @@
         applyView(false);
       }
     });
-    // The layer-point origin moves with every pan, so the projection is
-    // rebuilt then too.
-    map.on('moveend', projectPoints);
+    // The layer-point origin moves with every pan, so the projection is stale
+    // then. Follow pans every frame while riding, so it is rebuilt when a
+    // hover needs it rather than on every move.
+    map.on('moveend', function () {
+      if (view) view.projected = null;
+    });
 
     // Hover: one update per frame, aimed at the nearest point of the line.
     let frame = 0;
@@ -442,6 +510,7 @@
 
   function destroy() {
     if (!view) return;
+    stopRiderLoop();
     byId('route-map').removeEventListener('keydown', onMapKey);
     view.map.remove();
     view = null;
@@ -511,6 +580,7 @@
       fitScale: Infinity,
       follow: true,
       riding: false,
+      rider: null,
       doneDist: 0,
       donePts: [],
       animating: false,
@@ -580,25 +650,13 @@
     if (view) view.map.invalidateSize({ animate: false });
   }
 
-  // Move the position marker to a distance along the route.
-  function setPosition(dist, riding) {
-    if (!view || view.multi) return;
-    const wasFollowing = view.follow;
-    // A ride that starts is followed again, even after looking around.
-    if (riding && !view.riding) view.follow = true;
-    view.riding = !!riding;
-
+  // Extend the ridden part of the line to a distance. Driven by the target
+  // distance, not the eased one, so the polyline is not redrawn every frame.
+  function extendDone(dist) {
     const route = view.route;
-    const pos = window.SIM.at(route, dist);
-    const latlng = [pos.lat, pos.lon];
-    view.marker.setLatLng(latlng);
-
-    // Heading from a short stretch around the rider, so it does not twitch.
-    const from = window.SIM.at(route, Math.max(0, dist - 10));
-    const to = window.SIM.at(route, Math.min(route.length, dist + 30));
-    view.arrow.setAttribute('transform', 'rotate(' + bearing(from, to).toFixed(1) + ' 20 20)');
-
     if (dist < view.doneDist || dist - view.doneDist >= RIDDEN_STEP_M) {
+      const pos = window.SIM.at(route, dist);
+      const latlng = [pos.lat, pos.lon];
       const i = Math.min(view.points.length - 1, Math.floor(dist / route.step));
       if (i + 1 < view.donePts.length) view.donePts.length = i + 1;
       while (view.donePts.length < i + 1) view.donePts.push(view.points[view.donePts.length]);
@@ -609,12 +667,134 @@
       view.donePts.pop();
       view.doneDist = dist;
     }
+  }
 
-    if (view.follow && view.scale !== ROUTE) {
-      const p = view.map.latLngToContainerPoint(latlng);
-      if (p.distanceTo(view.map.getSize().divideBy(2)) > FOLLOW_SLACK_PX) view.map.panTo(latlng, { animate: false });
+  // Keep the rider on the dead-zone ring around the centre by moving the view
+  // only the excess, capped per frame. A planar correction at a steady speed
+  // is a fraction of a pixel a frame, so the camera glides.
+  function followRider(latlng) {
+    if (!view.follow || view.scale === ROUTE || view.animating) return;
+    const map = view.map;
+    const p = map.latLngToContainerPoint(latlng);
+    const size = map.getSize();
+    const cx = size.x / 2;
+    const cy = size.y / 2;
+    const dx = p.x - cx;
+    const dy = p.y - cy;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d <= FOLLOW_SLACK_PX) return;
+    const step = Math.min(d - FOLLOW_SLACK_PX, FOLLOW_PAN_MAX_PX);
+    const next = view.L.point(cx + dx / d * step, cy + dy / d * step);
+    map.panTo(map.containerPointToLatLng(next), { animate: false });
+  }
+
+  // Draw the marker, arrow and follow view at one distance. The heading is
+  // derived from the same distance every frame, so bends ease and a 359 -> 0
+  // bearing crossing has nothing to spin through.
+  function placeRider(dist) {
+    const route = view.route;
+    const r = view.rider;
+    const shown = Math.max(0, Math.min(route.length, dist));
+    r.shown = shown;
+
+    const pos = window.SIM.at(route, shown);
+    const latlng = [pos.lat, pos.lon];
+    view.marker.setLatLng(latlng);
+
+    const from = window.SIM.at(route, Math.max(0, shown - 10));
+    const to = window.SIM.at(route, Math.min(route.length, shown + 30));
+    const raw = bearing(from, to);
+    r.angle = r.angle == null ? raw : unwrapAngle(r.angle, raw);
+    if (view.arrow) {
+      view.arrow.setAttribute('transform', 'rotate(' + r.angle.toFixed(1) + ' 20 20)');
+    }
+
+    followRider(latlng);
+    if (riderListener) riderListener(shown, view.riding);
+  }
+
+  function drawRider(now) {
+    const r = view.rider;
+    const elapsed = now - r.start;
+    placeRider(riderTween(r.from, r.target, elapsed, r.duration));
+    return elapsed < r.duration;
+  }
+
+  function riderFrame(now) {
+    if (!view || !view.rider) return;
+    const r = view.rider;
+    r.raf = 0;
+    if (drawRider(now)) {
+      r.raf = window.requestAnimationFrame(riderFrame);
+    } else {
+      r.from = r.target;
+      r.duration = 0;
+    }
+  }
+
+  function startRiderLoop() {
+    const r = view.rider;
+    if (r.raf) return;
+    if (typeof window === 'undefined' || !window.requestAnimationFrame) {
+      // No animation clock: the old immediate behaviour.
+      r.from = r.target;
+      r.duration = 0;
+      placeRider(r.target);
+      return;
+    }
+    r.raf = window.requestAnimationFrame(riderFrame);
+  }
+
+  function stopRiderLoop() {
+    const r = view && view.rider;
+    if (!r) return;
+    if (r.raf && typeof window !== 'undefined') window.cancelAnimationFrame(r.raf);
+    r.raf = 0;
+  }
+
+  // Move the position marker toward a distance along the route. While riding,
+  // the distance is tweened over the observed gap between calls; the first
+  // call, idle previews and jumps snap straight there. Returns false when no
+  // map view can draw it.
+  function setPosition(dist, riding) {
+    if (!view || view.multi) return false;
+    const wasFollowing = view.follow;
+    const wasRiding = view.riding;
+    // A ride that starts is followed again, even after looking around.
+    if (riding && !view.riding) view.follow = true;
+    view.riding = !!riding;
+
+    const route = view.route;
+    const target = Math.max(0, Math.min(route.length, dist));
+    const r = view.rider;
+    const now = nowMs();
+    const gap = r.lastAt ? now - r.lastAt : Infinity;
+    const changed = !r.ready || target !== r.target || view.riding !== wasRiding;
+
+    extendDone(target);
+
+    if (changed) {
+      if (riderSnap(r.ready, r.target, target, gap, view.riding)) {
+        stopRiderLoop();
+        r.ready = true;
+        r.angle = null;
+        r.target = r.from = r.shown = target;
+        r.start = now;
+        r.duration = 0;
+        r.lastAt = now;
+        placeRider(target);
+      } else {
+        r.ready = true;
+        r.from = r.shown;
+        r.target = target;
+        r.start = now;
+        r.duration = Math.min(RIDER_MAX_MS, Math.max(RIDER_MIN_MS, gap));
+        r.lastAt = now;
+        startRiderLoop();
+      }
     }
     if (view.follow !== wasFollowing) updateBar();
+    return true;
   }
 
   return {
@@ -626,6 +806,9 @@
     scaleBelow: scaleBelow,
     nextScale: nextScale,
     bearing: bearing,
+    riderTween: riderTween,
+    riderSnap: riderSnap,
+    unwrapAngle: unwrapAngle,
     nearestOnPath: nearestOnPath,
     // The one tile set and how it reports a failure, for the tests.
     TILE_URL: TILE_URL,
@@ -639,6 +822,7 @@
     setTheme: setTheme,
     setHover: setHover,
     onHover: onHover,
+    onRiderMove: onRiderMove,
     zoom: zoom,
     showRoute: showRoute,
     recenter: recenter,
