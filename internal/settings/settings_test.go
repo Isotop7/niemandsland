@@ -103,6 +103,22 @@ func TestStore(t *testing.T) {
 		t.Errorf("round trip = %+v, want %+v", back, s)
 	}
 
+	// A legitimate zero survives a reload: 0 % maximum grade and zero
+	// rolling resistance are valid settings, not missing fields.
+	zero := Defaults()
+	zero.MaxGrade = 0
+	zero.Crr = 0
+	if err := st.Save(zero); err != nil {
+		t.Fatal(err)
+	}
+	if back, err = st.Load(); err != nil || back.MaxGrade != 0 || back.Crr != 0 {
+		t.Errorf("zeros reverted on load: %+v, %v", back, err)
+	}
+	s, _ = st.Load()
+	if err := st.Save(s); err != nil {
+		t.Fatal(err)
+	}
+
 	if err := st.Save(Settings{RiderKG: 1}); err == nil {
 		t.Error("invalid settings were saved")
 	}

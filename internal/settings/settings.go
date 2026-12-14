@@ -152,25 +152,38 @@ func (st *Store) Load() (Settings, error) {
 		}
 		return Defaults(), fmt.Errorf("read settings: %w", err)
 	}
-	var s Settings
-	if err := json.Unmarshal(data, &s); err != nil {
+	// Pointers separate a missing field (older or hand-edited file) from a
+	// legitimate zero: a saved 0 % grade cap or zero rolling resistance must
+	// survive a reload instead of snapping back to the default.
+	var stored struct {
+		RiderKG    *float64 `json:"riderKg"`
+		BikeKG     *float64 `json:"bikeKg"`
+		MaxGrade   *float64 `json:"maxGrade"`
+		Crr        *float64 `json:"crr"`
+		EstPowerW  *float64 `json:"estPowerW"`
+		BRouterURL *string  `json:"brouterUrl"`
+	}
+	if err := json.Unmarshal(data, &stored); err != nil {
 		return Defaults(), fmt.Errorf("settings file is corrupt: %w", err)
 	}
-	// Fill in defaults for fields an older or hand-edited file may lack.
-	if s.BRouterURL == "" {
-		s.BRouterURL = geo.DefaultBRouterURL
+	s := Defaults()
+	if stored.RiderKG != nil {
+		s.RiderKG = *stored.RiderKG
 	}
-	if s.RiderKG == 0 {
-		s.RiderKG = Defaults().RiderKG
+	if stored.BikeKG != nil {
+		s.BikeKG = *stored.BikeKG
 	}
-	if s.Crr == 0 {
-		s.Crr = Defaults().Crr
+	if stored.MaxGrade != nil {
+		s.MaxGrade = *stored.MaxGrade
 	}
-	if s.MaxGrade == 0 {
-		s.MaxGrade = Defaults().MaxGrade
+	if stored.Crr != nil {
+		s.Crr = *stored.Crr
 	}
-	if s.EstPowerW == 0 {
-		s.EstPowerW = Defaults().EstPowerW
+	if stored.EstPowerW != nil {
+		s.EstPowerW = *stored.EstPowerW
+	}
+	if stored.BRouterURL != nil && *stored.BRouterURL != "" {
+		s.BRouterURL = *stored.BRouterURL
 	}
 	return s, nil
 }
