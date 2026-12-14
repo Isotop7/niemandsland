@@ -64,7 +64,7 @@ task build
 
 App has no login. Anyone who can reach its address can read, delete and change everything: rides, routes, settings, and the BRouter address the server fetches from. Keep it on localhost or a network you trust. Every request must carry an allowed Host header, and state-changing requests must be same-origin, which blocks DNS rebinding from another web page. Reach from phone on same network: start with `-addr 0.0.0.0:8443`, open `https://<ip>:8443`, and add that name or IP with `-allowed-hosts`; generated certificate cover the addresses of the machine running the app, phone warn about it. Use certificate browser already trust? Pass own with `-cert` and `-key`, or put reverse proxy in front and let it end TLS.
 
-`task` list everything else: `build`, `test`, `test:js`, `check`, `e2e`, `trust`, `untrust`, `clean`. Run tasks take `ADDR` and `DATA` variables, e.g. `task run ADDR=0.0.0.0:8443`. Without go-task installed, use `go` commands shown here.
+`task` list everything else: `build`, `test`, `test:js`, `lint`, `vuln`, `check`, `e2e`, `trust`, `untrust`, `clean`. Run tasks take `ADDR` and `DATA` variables, e.g. `task run ADDR=0.0.0.0:8443`. Without go-task installed, use `go` commands shown here.
 
 ## Docker
 
@@ -92,7 +92,7 @@ docker run --rm -p 8443:8443 -v "$PWD/data:/data" ghcr.io/isotop7/niemandsland:l
 
 Package start private. To pull without login, open package page on GitHub, *Package settings*, *Danger Zone*, *Change visibility*, and pick *Public*. Private package need `echo $CR_PAT | docker login ghcr.io -u USERNAME --password-stdin` first.
 
-Pull requests to `main` build the image and start it once, but not publish it.
+Pull requests to `main` build the image and start it once, but not publish it. Tests, static analysis and the browser test run first; the image is built only when they all pass, and a push to `main` is published only after the smoke test of that exact image succeeds.
 
 ## Use
 
@@ -188,16 +188,22 @@ Server render HTML, htmx swap fragments (routes, suggestions, rides, settings, f
 ## Tests
 
 ```sh
+npm ci          # ESLint and Playwright development tools
 task test       # go test ./...
-task test:js    # node --test web/static/js/{ftms,sim,profiles,map,blelog,ble,ride}.test.js
+task test:js    # node --test web/static/js/*.test.js
+task lint       # golangci-lint and ESLint
+task vuln       # govulncheck
+task check      # gofmt, vet, lint and vulnerability scan
 ```
 
-Go tests cover FIT encoder (including round trip through small reader), profile builder, both upstream clients against fake servers, stores, certificate, every HTTP handler. JavaScript tests cover FTMS packet parser, control point commands, simulation helpers, map zoom maths; need Node 18 or newer, not required to run app.
+Go tests cover FIT encoder (including round trip through small reader), profile builder, both upstream clients against fake servers, stores, certificate, every HTTP handler. JavaScript tests cover FTMS packet parser, control point commands, simulation helpers, map zoom maths; need Node 22 or newer, not required to run app.
 
-Browser test drive real app in Chromium with simulated FTMS trainer and heart rate strap. Plan route against public services, ride, save, download FIT file, check map, time estimate, layout, touch targets, icon placement at four screen sizes. Need Playwright, not dependency of app:
+`task lint` runs golangci-lint (including staticcheck, errcheck, errorlint, noctx and gosec) and ESLint. `task vuln` runs govulncheck. Tool versions are pinned in `tools.env`; the Docker build and CI use the same Go version as `go.mod`.
+
+Browser test drive real app in Chromium with simulated FTMS trainer and heart rate strap. Plan route against public services, ride, save, download FIT file, check map, time estimate, layout, touch targets, icon placement at four screen sizes. Needs the Playwright development dependency:
 
 ```sh
-npm i --no-save playwright && npx playwright install chromium
+npx playwright install chromium
 task e2e
 ```
 

@@ -1,0 +1,13 @@
+{
+  "name": "niemandsland",
+  "private": true,
+  "scripts": {
+    "lint:js": "eslint .",
+    "test:js": "node --test web/static/js/*.test.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.17.0",
+    "playwright": "1.66.0"
+  }
+}

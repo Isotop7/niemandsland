@@ -1,5 +1,7 @@
 version: '3'
 
+dotenv: ['tools.env']
+
 vars:
   BIN: niemandsland
   ADDR: '{{.ADDR | default "127.0.0.1:8443"}}'
@@ -8,6 +10,8 @@ vars:
   # touches a running app or real rides.
   E2E_ADDR: '{{.E2E_ADDR | default "127.0.0.1:8444"}}'
   E2E_DATA: '{{.E2E_DATA | default ".e2e-data"}}'
+  # npm's node_modules can contain Go files; only check this module's packages.
+  GO_PKGS: './cmd/... ./internal/... ./web/...'
 
 tasks:
   default:
@@ -29,19 +33,47 @@ tasks:
   test:
     desc: Run the Go tests
     cmds:
-      - go test ./...
+      - go test {{.GO_PKGS}}
 
   test:js:
-    desc: Run the JavaScript unit tests (needs Node 18 or newer)
+    desc: Run the JavaScript unit tests (needs Node 22 or newer)
     cmds:
-      - node --test web/static/js/ftms.test.js web/static/js/sim.test.js web/static/js/profiles.test.js web/static/js/map.test.js web/static/js/livechart.test.js web/static/js/blelog.test.js web/static/js/ble.test.js web/static/js/ride.test.js
+      - node --test web/static/js/*.test.js
+
+  lint:go:
+    desc: Run golangci-lint with the checked-in configuration
+    cmds:
+      - go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@{{.GOLANGCI_LINT_VERSION}} run {{.GO_PKGS}}
+
+  lint:js:
+    desc: Run ESLint over the browser, Node and E2E JavaScript
+    cmds:
+      - npx eslint .
+
+  lint:
+    desc: Run all static analysis
+    cmds:
+      - task: lint:go
+      - task: lint:js
+
+  vuln:
+    desc: Check Go code and dependencies for known vulnerabilities
+    cmds:
+      - go run golang.org/x/vuln/cmd/govulncheck@{{.GOVULNCHECK_VERSION}} {{.GO_PKGS}}
 
   check:
-    desc: Check formatting and run go vet
+    desc: Check formatting, vet, lint and known vulnerabilities
     cmds:
-      - gofmt -l .
-      - go vet ./...
-      - echo "format and vet are clean"
+      - |
+        files=$(gofmt -l .)
+        if [ -n "$files" ]; then
+          echo "$files"
+          exit 1
+        fi
+      - go vet {{.GO_PKGS}}
+      - task: lint
+      - task: vuln
+      - echo "format, vet, lint and vulnerability checks are clean"
 
   e2e:
     desc: Browser test with simulated Bluetooth devices (needs Playwright, see README)

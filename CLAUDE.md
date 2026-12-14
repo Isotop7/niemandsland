@@ -11,8 +11,10 @@ task run                      # go run ./cmd/niemandsland -addr 127.0.0.1:8443 -
 task run ADDR=0.0.0.0:8443    # run tasks take ADDR and DATA variables
 task build                    # go build -o niemandsland ./cmd/niemandsland
 task test                     # go test ./...
-task test:js                  # node --test web/static/js/{ftms,sim,profiles,map,livechart,blelog,ble,ride}.test.js
-task check                    # gofmt -l . && go vet ./...
+task test:js                  # node --test web/static/js/*.test.js
+task lint                     # golangci-lint and ESLint
+task vuln                     # govulncheck
+task check                    # gofmt, go vet, lint and vulnerability scan
 task e2e                      # builds, runs on 127.0.0.1:8444 with .e2e-data, drives e2e/e2e.js
 task clean                    # removes the binary and .e2e-data
 ```
@@ -24,11 +26,11 @@ go test ./internal/ride -run TestSummarize
 node --test web/static/js/ftms.test.js
 ```
 
-`task e2e` needs Playwright (`npm i --no-save playwright && npx playwright install chromium`). It plans a route against the public BRouter and Photon instances, so it needs network access. It uses its own port and data directory so it never touches `data/`.
+`task e2e` needs the dev dependencies (`npm ci`) and Chromium (`npx playwright install chromium`). It plans a route against the public BRouter and Photon instances, so it needs network access. It uses its own port and data directory so it never touches `data/`.
 
 ## Architecture
 
-Go 1.22, standard library only, no dependencies. `web/embed.go` embeds templates and static files, so the binary is self-contained.
+Go 1.27, standard library only, no runtime dependencies. JavaScript development tools (ESLint and Playwright) are dev dependencies in `package.json`; Go analysis tools are pinned in `tools.env` and run with `go run`, so they never enter `go.mod`. `web/embed.go` embeds templates and static files, so the binary is self-contained.
 
 ### Server: HTML plus htmx fragments
 
@@ -150,6 +152,8 @@ Semantic tokens sit on top of the palette: `--nl-accent` (with `--nl-accent-ink`
 
 ## Testing conventions
 
+- `.golangci.yml` enables the standard correctness linters plus bodyclose, noctx, errorlint, nilerr, exhaustive, misspell and gosec. Fix findings; narrow exclusions and `//nolint` comments need a specific reason. ESLint checks undefined names, unused bindings, dead assignments and error causes in browser, Node test and E2E code.
+- CI is one workflow: Go and JS checks and the E2E test must pass before the Docker job starts. It builds and smoke-tests the image first and pushes only on `main` after the smoke test succeeds.
 - Go tests never reach the network. `internal/geo` tests point `BRouter` and `Photon` structs at an `httptest` server. `internal/server` tests build the app with `Config.PhotonURL` and `Config.HTTPClient` from fakes, and save the fake BRouter URL as the `BRouterURL` setting, because that setting decides where routes are planned.
 - The e2e test installs a fake `navigator.bluetooth` with `addInitScript` (simulated FTMS trainer and heart rate strap), then rides, saves, downloads the FIT file and audits layout at four screen sizes. Its reference-power section runs without a trainer and fast-forwards by replacing `window.SIM.referenceSpeed`; that only works because `ride.js` calls it as a property of `SIM`, and the substitute stays at 140 m/s because `ride.Validate` rejects speeds over 150 m/s.
 - `rideFit` is the cockpit contract: no page scroll, the visible chart (profile or live) and map side by side, no `.page` element cut off, the route and Control panels ending on the same bottom edge unless the Bluetooth log is docked, no scrollbar inside `#control` or its visible pane, every visible `[data-metric]` inside the viewport, the visible chart SVG filling its cell and the profile `#chart-dot` round. It runs at 1440×900 and in the viewport loop at 1366×650, and with `{ map: false }` for a no-route free ride. Widening the cockpit or adding a control must keep it green.
@@ -158,6 +162,7 @@ Semantic tokens sit on top of the palette: `--nl-accent` (with `--nl-accent-ink`
 
 ## Constraints
 
+- Always lint and test before every commit: run `task check`, `task test`, and `task test:js`, plus `task e2e` for changes that affect browser behavior or layout. Do not commit while any check is failing.
 - HTTPS only: Web Bluetooth needs a secure context. Without `-cert` and `-key`, a self-signed certificate is created in `data/tls` on first start and renewed when it is close to expiry.
 - There is no login; the app is meant to stay on localhost.
 - The protocol code has been run only against a simulated trainer, not a physical Van Rysel D100.

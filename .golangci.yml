@@ -1,0 +1,25 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - exhaustive
+    - gosec
+    - misspell
+    - nilerr
+    - noctx
+  exclusions:
+    paths:
+      # npm dev dependencies are not part of this module.
+      - node_modules/
+    rules:
+      # Test HTTP helpers register t.Cleanup to close responses, which
+      # bodyclose cannot follow through a helper call.
+      - path: _test\.go
+        linters:
+          - bodyclose
