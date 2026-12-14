@@ -179,6 +179,50 @@ func TestStore(t *testing.T) {
 	}
 }
 
+func TestListUsesSummarySidecar(t *testing.T) {
+	st, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := testRoute(t, "Loop", time.Now())
+	if err := st.Save(r); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(st.dir, r.ID+".summary.json")); err != nil {
+		t.Fatalf("summary sidecar missing: %v", err)
+	}
+
+	// The listing no longer needs the points: a broken main file must not
+	// hide a route whose sidecar is intact.
+	if err := os.WriteFile(filepath.Join(st.dir, r.ID+".json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	list, err := st.List()
+	if err != nil || len(list) != 1 || list[0].ID != r.ID || list[0].Name != "Loop" {
+		t.Fatalf("list from sidecar = %+v, %v", list, err)
+	}
+
+	// A route saved before the sidecar existed still lists.
+	os.Remove(filepath.Join(st.dir, r.ID+".summary.json"))
+	full, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(st.dir, r.ID+".json"), full, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if list, err = st.List(); err != nil || len(list) != 1 || list[0].ID != r.ID {
+		t.Fatalf("list fallback = %+v, %v", list, err)
+	}
+
+	if err := st.Delete(r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(st.dir); len(entries) != 0 {
+		t.Errorf("delete left %d files behind", len(entries))
+	}
+}
+
 func TestNewIDIsUnique(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 100; i++ {
