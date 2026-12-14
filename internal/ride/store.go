@@ -137,6 +137,21 @@ func (s *Store) Get(id string) (Summary, error) {
 	return sum, nil
 }
 
+// MetaPath returns the path of a ride's summary file.
+func (s *Store) MetaPath(id string) (string, error) {
+	if !ValidID(id) {
+		return "", ErrNotFound
+	}
+	path := s.metaPath(id)
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return "", ErrNotFound
+		}
+		return "", fmt.Errorf("read ride: %w", err)
+	}
+	return path, nil
+}
+
 // FITPath returns the path of a ride's FIT file.
 func (s *Store) FITPath(id string) (string, error) {
 	if !ValidID(id) {

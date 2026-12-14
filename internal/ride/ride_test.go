@@ -97,6 +97,20 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
+func TestSummarizeClampsTinyMovingTime(t *testing.T) {
+	// A timer under a second with 72 m recorded would otherwise report an
+	// average speed of 72 m/s or more in the stored summary.
+	r := sampleRide()
+	r.TimerMS = 1
+	s, err := Summarize(r, "id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.AvgSpeed != 0 {
+		t.Errorf("average speed = %v m/s, want 0 for a sub-second timer", s.AvgSpeed)
+	}
+}
+
 func TestSummarizeUsesTrainerEnergy(t *testing.T) {
 	r := sampleRide()
 	for i := range r.Samples {

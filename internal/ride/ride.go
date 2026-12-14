@@ -220,7 +220,9 @@ func Summarize(r *Ride, id string) (Summary, error) {
 	s.AvgPower, s.MaxPower = pw.result()
 	s.AvgHR, s.MaxHR = hr.result()
 	s.AvgCadence, s.MaxCadence = cad.result()
-	if timer > 0 {
+	// A timer of a few hundred milliseconds with any distance would give an
+	// absurd average speed; a real ride never has less than a second.
+	if timer >= 1000 {
 		s.AvgSpeed = s.Distance / (float64(timer) / 1000)
 	}
 	if s.Calories == 0 && s.AvgPower != nil {
