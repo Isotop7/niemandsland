@@ -216,10 +216,8 @@ test('an indication that never arrives times out and releases the queue', async 
       assert.ok(timeout, 'response timeout was not scheduled');
       timeout.fn();
 
-      const result = await noAnswer;
-      assert.equal(result.timeout, true);
-      assert.equal(result.ok, true);
-      assert.equal(result.resultName, 'no response');
+      // A command the trainer never acknowledged did not succeed.
+      await assert.rejects(noAnswer, /no response/);
 
       // The next command is no longer blocked behind the silent one.
       const power = BLE.control.setPower(200);
@@ -235,7 +233,28 @@ test('an indication that never arrives times out and releases the queue', async 
   }
 });
 
-test('reconnection retries with a growing delay and then gives up', async () => {
+test('disconnect neutralises the trainer before letting go', async () => {
+  const trainer = fakeTrainer();
+  const BLE = loadBLE(trainer);
+  try {
+    await connectTrainer(BLE, trainer);
+    BLE.disconnect('trainer');
+    await settleAll();
+    // The reset goes out while the link is still usable, not after the state
+    // was flipped to off.
+    const last = trainer.control.writes[trainer.control.writes.length - 1];
+    assert.equal(last[0], FTMS.OPCODE.RESET);
+
+    trainer.control.emit([0x80, FTMS.OPCODE.RESET, FTMS.RESULT.SUCCESS]);
+    await settleAll();
+    assert.equal(BLE.devices.trainer.state, 'off');
+    assert.equal(trainer.server.connected, false);
+  } finally {
+    cleanupBLE();
+  }
+});
+
+test('reconnection backs off and then keeps trying every 30 s', async () => {
   const trainer = fakeTrainer();
   const BLE = loadBLE(trainer);
   try {
@@ -253,17 +272,21 @@ test('reconnection retries with a growing delay and then gives up', async () => 
       assert.equal(timers.length, 1);
       assert.equal(timers[0].ms, 2000);
 
-      // Every attempt fails: the delays grow, then the layer stops.
+      // Every attempt fails: the delays grow, then stay at 30 s. The rider
+      // is on the bike, so the layer does not give up and need the chooser.
       trainer.server.failConnect = true;
-      for (let i = 0; i < 5; i++) {
+      const delays = [];
+      for (let i = 0; i < 7; i++) {
         const timer = timers.shift();
         assert.ok(timer, 'an attempt was not scheduled');
+        delays.push(timer.ms);
         timer.fn();
         await settleAll();
       }
-      assert.equal(timers.length, 0);
+      assert.deepEqual(delays, [2000, 4000, 8000, 16000, 30000, 30000, 30000]);
+      assert.ok(timers.length > 0, 'retrying must continue');
       assert.equal(BLE.devices.trainer.state, 'error');
-      assert.match(BLE.devices.trainer.detail, /Connect again/);
+      assert.match(BLE.devices.trainer.detail, /retrying/i);
     } finally {
       globalThis.setTimeout = realSetTimeout;
     }
