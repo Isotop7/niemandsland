@@ -112,6 +112,16 @@
   const ESTIMATE_MIN_SPEED = 1;
 
   /*
+   * Speed in m/s of a ride at a fixed reference power on a constant grade:
+   * the virtual speed, held between a walking pace and 60 km/h. A playback
+   * on reference power therefore always finishes, and it lasts about as long
+   * as the estimate on the route card, which uses the same clamp.
+   */
+  function referenceSpeed(powerW, gradePct, massKg, crr, cw) {
+    return clamp(virtualSpeed(powerW, gradePct, massKg, crr, cw), ESTIMATE_MIN_SPEED, ESTIMATE_MAX_SPEED);
+  }
+
+  /*
    * Seconds to ride the whole route at a constant power. Every step is
    * ridden at the speed its gradient allows.
    */
@@ -125,7 +135,7 @@
       const len = to - from;
       if (len <= 0) continue;
       const grade = (route.grade[i] + route.grade[i + 1]) / 2;
-      const v = clamp(virtualSpeed(powerW, grade, massKg, crr, cw), ESTIMATE_MIN_SPEED, ESTIMATE_MAX_SPEED);
+      const v = referenceSpeed(powerW, grade, massKg, crr, cw);
       seconds += len / v;
     }
     return seconds;
@@ -175,6 +185,7 @@
 
   return {
     virtualSpeed: virtualSpeed,
+    referenceSpeed: referenceSpeed,
     at: at,
     climbLeft: climbLeft,
     gradeLimits: gradeLimits,

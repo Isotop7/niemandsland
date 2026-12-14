@@ -802,6 +802,130 @@ async function run() {
   check(await page.locator('#settings-modal').isHidden(), 'the header close button closes the dialog');
   check(await page.evaluate(function () { return document.activeElement && document.activeElement.dataset.action === 'open-settings'; }), 'focus returns to the Settings button');
 
+  console.log('== reference power');
+  // Back to the route pane, then drop the trainer: the route is played on a
+  // simulated speed at the power setting instead.
+  await page.click('#tab-route');
+  await page.click('#dev-trainer button[data-action="connect"]');
+  await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'off'; });
+  check(await page.locator('#btn-start').isDisabled(), 'without a trainer Start still waits');
+  check((await page.locator('#control-hint').textContent()).indexOf('Reference power') >= 0, 'the hint offers reference power: ' + await page.locator('#control-hint').textContent());
+  check(await page.locator('#source-picker [data-source="trainer"]').getAttribute('aria-pressed') === 'true', 'the source starts as trainer');
+  await page.click('#source-picker [data-source="reference"]');
+  check(await page.locator('#source-picker [data-source="reference"]').getAttribute('aria-pressed') === 'true', 'reference power is selected');
+  check(await page.locator('#source-note').isVisible(), 'the pane says the ride is simulated');
+  check((await page.locator('#source-note').textContent()).indexOf('150 W') >= 0, 'the note names the reference power');
+  check(await page.locator('#btn-start').isEnabled(), 'Start is enabled without a trainer on reference power');
+
+  const refWrites = await page.evaluate(function () { return window.__mock.writes.length; });
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForFunction(function () { return Number(document.querySelector('[data-metric="distance"]').textContent) > 0.05; }, null, { timeout: 15000 });
+  const refMetrics = await page.evaluate(function () {
+    const g = function (n) { return document.querySelector('[data-metric="' + n + '"]').textContent; };
+    return {
+      power: g('power'), hr: g('heartRate'), cadence: g('cadence'), speed: g('speed'),
+      grade: g('grade'), ele: g('ele'), remaining: g('remaining'),
+      writes: window.__mock.writes.length,
+      source: document.body.dataset.source,
+    };
+  });
+  console.log('  metrics', JSON.stringify(refMetrics));
+  check(refMetrics.power === '150', 'power reads the reference value: ' + refMetrics.power);
+  check(Number(refMetrics.speed) > 0, 'the simulated speed advances');
+  check(Number(refMetrics.hr) > 120, 'the heart rate strap still records');
+  check(refMetrics.cadence === '–', 'no cadence without a trainer or sensor');
+  check(refMetrics.grade !== '–' && refMetrics.ele !== '–' && Number(refMetrics.remaining) > 0, 'route readouts are filled');
+  check(refMetrics.writes === refWrites, 'no trainer commands are sent');
+  check(refMetrics.source === 'reference', 'the page marks the source');
+  check(await page.locator('#source-picker [data-source="reference"]').isDisabled(), 'the source is locked during the ride');
+  check(await page.locator('#tab-erg').isDisabled(), 'the ride mode is locked during the ride');
+  await layoutAudit(page, 'desktop riding at reference power');
+  await rideFit(page, 'desktop riding at reference power');
+
+  await page.click('#btn-pause');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
+  check(await page.locator('#control-hint').isHidden(), 'a pause sends no trainer command and reports no error');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  check(await page.evaluate(function () { return window.__mock.writes.length; }) === refWrites, 'resume sends no trainer commands');
+
+  // Let the reference player fly along the route: 140 m/s stays inside the
+  // server's speed limit, so the saved ride passes validation.
+  await page.evaluate(function () {
+    window.__realRefSpeed = window.SIM.referenceSpeed;
+    window.SIM.referenceSpeed = function () { return 140; };
+  });
+  await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 3; }, null, { timeout: 180000 });
+  await page.evaluate(function () { window.SIM.referenceSpeed = window.__realRefSpeed; });
+  await page.waitForSelector('#ride-result .ride-saved', { timeout: 15000 });
+  const refSavedName = await page.locator('#rides-list .ride-item .ride-name').first().textContent();
+  check(/\(reference power 150 W\)$/.test(refSavedName), 'the saved ride is marked as simulated: ' + refSavedName);
+  check(await page.evaluate(function () { return window.__mock.writes.length; }) === refWrites, 'the whole ride sent no trainer commands');
+  const refFitHref = await page.locator('#ride-result a[download]').getAttribute('href');
+  const refFit = await page.request.get(BASE + refFitHref);
+  const refFitBody = await refFit.body();
+  check(refFit.status() === 200 && refFitBody.slice(8, 12).toString() === '.FIT', 'the simulated ride downloads as FIT');
+  check(await page.locator('#source-picker [data-source="trainer"]').getAttribute('aria-pressed') === 'true', 'the source returns to trainer after a save');
+  check(await page.locator('#btn-start').isDisabled(), 'Start waits for a trainer again');
+  await page.screenshot({ path: path.join(SHOTS, '07-desktop-reference.png'), fullPage: true });
+
+  // A trainer that connects mid-ride must stay inert.
+  await page.click('#source-picker [data-source="reference"]');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForFunction(function () { return Number(document.querySelector('[data-metric="distance"]').textContent) > 0.02; }, null, { timeout: 15000 });
+  const inertWrites = await page.evaluate(function () { return window.__mock.writes.length; });
+  await page.click('#dev-trainer button[data-action="connect"]');
+  await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; }, null, { timeout: 10000 });
+  await page.waitForTimeout(3000);
+  const inert = await page.evaluate(function (n) {
+    const after = window.__mock.writes.slice(n);
+    return {
+      running: document.body.dataset.ride,
+      power: document.querySelector('[data-metric="power"]').textContent,
+      gradeWrites: after.filter(function (w) { return w.op === 0x11 || w.op === 0x07; }).length,
+      total: after.length,
+    };
+  }, inertWrites);
+  console.log('  inert', JSON.stringify(inert));
+  check(inert.running === 'running', 'a trainer that connects mid-ride does not stop the ride');
+  check(inert.power === '150', 'the reference power does not change');
+  check(inert.gradeWrites === 0, 'no grade or start command reaches the late trainer: ' + JSON.stringify(inert));
+  await page.click('#dev-trainer button[data-action="connect"]');
+  await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'off'; });
+  await page.waitForTimeout(1500);
+  check(await page.evaluate(function () { return document.body.dataset.ride; }) === 'running', 'a trainer drop does not pause the reference ride');
+  await page.click('#btn-finish');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 4; }, null, { timeout: 15000 });
+
+  // A reload in the middle of a reference ride restores it paused.
+  await page.click('#source-picker [data-source="reference"]');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return Number(document.querySelector('[data-metric="distance"]').textContent) > 0.05; }, null, { timeout: 15000 });
+  await page.click('#btn-pause');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('#resume-banner:not([hidden])', { timeout: 10000 });
+  check((await page.locator('#resume-text').textContent()).indexOf('reference power') >= 0, 'the banner says the ride was simulated');
+  await page.click('#resume-ride');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
+  await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
+  check(await page.evaluate(function () { return window.Ride.getState().source; }) === 'reference', 'the restored ride keeps its source');
+  check(await page.locator('#source-note').isVisible(), 'the restored ride shows the simulation note');
+  await page.waitForFunction(function () { return !document.querySelector('#btn-start').disabled; }, null, { timeout: 15000 });
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(2000);
+  await page.click('#btn-finish');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
+  await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 5; }, null, { timeout: 15000 });
+
+  // The sections below need the trainer again.
+  await page.click('#dev-trainer button[data-action="connect"]');
+  await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; }, null, { timeout: 10000 });
+
   console.log('== theme and hover');
   check((await page.locator('#route-map .leaflet-control-attribution').textContent()).indexOf('OpenStreetMap') >= 0, 'the map credits OpenStreetMap');
   check(await page.locator('#route-map .leaflet-control-attribution a[href="https://www.openstreetmap.org/copyright"]').count() === 1, 'the credit links to the OSM copyright page');

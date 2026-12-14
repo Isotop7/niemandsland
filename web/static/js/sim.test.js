@@ -48,6 +48,57 @@ test('virtual speed edge cases', () => {
   assert.equal(SIM.virtualSpeed(NaN, 0, 85, 0.004, 0.374), 0);
 });
 
+test('reference speed is the virtual speed inside the clamp', () => {
+  assert.equal(SIM.referenceSpeed(200, 0, 85, 0.004, 0.374), SIM.virtualSpeed(200, 0, 85, 0.004, 0.374));
+  assert.equal(SIM.referenceSpeed(200, 5, 85, 0.004, 0.374), SIM.virtualSpeed(200, 5, 85, 0.004, 0.374));
+});
+
+test('reference speed caps descents and keeps a minimum speed', () => {
+  assert.equal(SIM.referenceSpeed(300, -30, 85, 0.004, 0.374), 60 / 3.6);
+  assert.equal(SIM.referenceSpeed(30, 30, 85, 0.004, 0.374), 1);
+  assert.equal(SIM.referenceSpeed(0, 0, 85, 0.004, 0.374), 1);
+});
+
+// A gently rolling route: elevation from a sine, grade as the central
+// difference the server derives, so both the estimate and the playback see
+// the same slope.
+function winding(lengthM) {
+  const step = 100;
+  const n = Math.round(lengthM / step) + 1;
+  const ele = Array.from({ length: n }, (_, i) => 100 + i * 0.5 + 40 * Math.sin(i / 7));
+  const grade = ele.map((_, i) => {
+    const lo = Math.max(0, i - 1);
+    const hi = Math.min(n - 1, i + 1);
+    return (ele[hi] - ele[lo]) / ((hi - lo) * step) * 100;
+  });
+  return {
+    length: lengthM,
+    step: step,
+    lat: Array.from({ length: n }, (_, i) => 49 + i * 0.001),
+    lon: Array.from({ length: n }, () => 8),
+    ele: ele,
+    grade: grade,
+  };
+}
+
+test('a reference playback lasts about as long as the estimate', () => {
+  const r = winding(4000);
+  const powerW = 150;
+  const massKg = 85;
+  const crr = 0.004;
+  const cw = 0.374;
+  const expected = SIM.estimateTime(r, powerW, massKg, crr, cw);
+  let dist = 0;
+  let seconds = 0;
+  const dt = 0.25;
+  while (dist < r.length && seconds < 10000) {
+    const grade = SIM.at(r, dist).grade;
+    dist += SIM.referenceSpeed(powerW, grade, massKg, crr, cw) * dt;
+    seconds += dt;
+  }
+  assert.ok(Math.abs(seconds - expected) / expected < 0.03, `played ${seconds}s, estimated ${expected}s`);
+});
+
 test('position along the route', () => {
   const r = route();
   assert.deepEqual(SIM.at(r, 0), { lat: 49, lon: 8, ele: 100, grade: 0 });

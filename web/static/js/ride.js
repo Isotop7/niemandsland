@@ -16,6 +16,11 @@
   const CONTROL_MS = 1000;
   const AUTOSAVE_MS = 10000;
   const MIN_TIMER_MS = 1000;
+  // The settings' power for time estimates doubles as the reference power of
+  // a ride without a trainer.
+  const DEFAULT_REF_POWER = 150;
+  const MIN_REF_POWER = 20;
+  const MAX_REF_POWER = 1000;
 
   const listeners = {};
   function on(evt, fn) {
@@ -32,7 +37,14 @@
     }
   }
 
-  let settings = { riderKg: 75, bikeKg: 10, maxGrade: 10, crr: 0.004, cw: 0.374 };
+  let settings = {
+    riderKg: 75,
+    bikeKg: 10,
+    maxGrade: 10,
+    crr: 0.004,
+    cw: 0.374,
+    estPowerW: DEFAULT_REF_POWER,
+  };
 
   // Latest sensor values. Trainer values are cleared when it disconnects
   // so stale numbers are never shown as live.
@@ -50,6 +62,10 @@
   const state = {
     status: 'idle', // idle | running | paused | saving
     mode: 'route', // route | erg | free
+    // What drives a route ride: the trainer, or a fixed reference power when
+    // no trainer is used. Fixed at the start of a ride.
+    source: 'trainer', // trainer | reference
+    refPowerW: DEFAULT_REF_POWER, // snapshot taken when the ride starts
     route: null,
     dist: 0, // metres, odometer of the ride
     elapsedMs: 0,
@@ -82,15 +98,37 @@
     return Math.round(v * f) / f;
   }
 
+  function isReference() {
+    return state.source === 'reference' && state.mode === 'route';
+  }
+
+  // The trainer is not consulted on a reference ride: only the strap and the
+  // cadence sensor can contribute.
   function currentHr() {
+    if (isReference()) return live.strapHr;
     return live.strapHr != null ? live.strapHr : live.trainerHr;
   }
 
   function currentCadence() {
+    if (isReference()) return live.sensorCadence;
     return live.cadence != null ? live.cadence : live.sensorCadence;
   }
 
+  // Speed of the reference playback: the grade at the current position and a
+  // fixed power, with the same clamp as the route estimate.
+  function referenceSpeed() {
+    const grade = state.route ? SIM.at(state.route, state.dist).grade : 0;
+    return SIM.referenceSpeed(
+      state.refPowerW,
+      grade,
+      settings.riderKg + settings.bikeKg,
+      settings.crr,
+      settings.cw
+    );
+  }
+
   function currentSpeed() {
+    if (isReference()) return referenceSpeed();
     if (live.speed != null) return live.speed / 3.6;
     if (live.power != null && live.power > 0) {
       const grade = targetGrade() || 0;
@@ -139,13 +177,19 @@
       const grade = profileTarget();
       if (grade != null) s.grade = round(grade, 2);
     }
-    if (live.speed != null || live.power != null) s.speed = round(currentSpeed(), 3);
-    if (live.power != null) s.power = Math.round(live.power);
+    if (isReference()) {
+      // The simulation is the record: one fixed power, the speed it allows.
+      s.speed = round(referenceSpeed(), 3);
+      s.power = Math.round(state.refPowerW);
+    } else {
+      if (live.speed != null || live.power != null) s.speed = round(currentSpeed(), 3);
+      if (live.power != null) s.power = Math.round(live.power);
+    }
     const cadence = currentCadence();
     if (cadence != null) s.cadence = Math.round(cadence);
     const hr = currentHr();
     if (hr != null) s.hr = Math.round(hr);
-    if (live.energy != null) s.energy = live.energy;
+    if (!isReference() && live.energy != null) s.energy = live.energy;
     state.samples.push(s);
     SIM.addSample(state.stats, s);
     state.lastSampleAt = ts;
@@ -160,6 +204,8 @@
   }
 
   async function applyControl() {
+    // A reference ride never drives a trainer, even if one connects mid-ride.
+    if (isReference()) return;
     const cap = BLE.capabilities();
     if (!cap.connected || !cap.controlPoint) return;
     state.lastControlAt = Date.now();
@@ -211,6 +257,7 @@
   }
 
   async function applyNeutral() {
+    if (isReference()) return;
     const cap = BLE.capabilities();
     if (!cap.connected || !cap.controlPoint) return;
     try {
@@ -227,6 +274,7 @@
    * and a refusal here is not shown: the ride is over either way.
    */
   async function resetTrainer() {
+    if (isReference()) return;
     const cap = BLE.capabilities();
     if (!cap.connected || !cap.controlPoint) return;
     try {
@@ -264,7 +312,7 @@
     if (state.mode === 'free' && state.profile) state.profileSeconds += dt;
 
     if (now - state.lastSampleAt >= SAMPLE_MS) recordSample();
-    if (now - state.lastControlAt >= CONTROL_MS) applyControl();
+    if (!isReference() && now - state.lastControlAt >= CONTROL_MS) applyControl();
     if (now - state.lastAutosaveAt >= AUTOSAVE_MS) autosave();
 
     if (state.mode === 'route' && state.route && state.dist >= state.route.length) {
@@ -290,11 +338,27 @@
 
   function setMode(mode) {
     if (mode !== 'route' && mode !== 'erg' && mode !== 'free') return;
+    // A reference ride has fixed what drives it; another mode would undercut it.
+    if (state.source === 'reference' && state.status !== 'idle') return;
     state.mode = mode;
     // A profile ramps up from the flat once it starts driving.
     state.sentGrade = mode === 'free' && state.profile ? 0 : null;
     if (state.status === 'running') applyControl();
     emit('mode', mode);
+  }
+
+  /*
+   * Choose what drives a route ride. Only while idle, so a ride cannot change
+   * under the rider, and the choice is not kept: a saved ride returns to the
+   * trainer, so playing a route without one is always deliberate.
+   */
+  function setSource(source) {
+    if (source !== 'trainer' && source !== 'reference') return false;
+    if (state.status !== 'idle') return false;
+    if (source === state.source) return true;
+    state.source = source;
+    emit('source', source);
+    return true;
   }
 
   /*
@@ -326,6 +390,13 @@
     emit('target', state.resistance);
   }
 
+  // The settings field may be missing, zero or out of range; the engine keeps
+  // a usable reference power without asking the rider again.
+  function refPower(v) {
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? SIM.clamp(n, MIN_REF_POWER, MAX_REF_POWER) : DEFAULT_REF_POWER;
+  }
+
   function setSettings(next) {
     if (!next) return;
     settings = {
@@ -334,6 +405,7 @@
       maxGrade: Number(next.maxGrade),
       crr: Number(next.crr),
       cw: Number(next.cw),
+      estPowerW: refPower(next.estPowerW),
     };
     // A lower maximum grade narrows the profile; the clock keeps its place.
     if (state.profilePreset) {
@@ -360,14 +432,24 @@
 
   function start() {
     if (state.status !== 'idle') return;
-    const cap = BLE.capabilities();
-    if (!cap.connected) throw new Error('Connect a trainer first.');
-    if (!cap.controlPoint) throw new Error('This trainer cannot be controlled.');
-    if (state.mode === 'route' && !state.route) {
-      state.mode = 'free';
-      emit('mode', 'free');
+    const reference = isReference();
+    if (reference) {
+      // Without a trainer the route is the only thing to play; falling back
+      // to a free ride would need one.
+      if (!state.route) throw new Error('Load a route first.');
+    } else {
+      const cap = BLE.capabilities();
+      if (!cap.connected) throw new Error('Connect a trainer first.');
+      if (!cap.controlPoint) throw new Error('This trainer cannot be controlled.');
+      if (state.mode === 'route' && !state.route) {
+        state.mode = 'free';
+        emit('mode', 'free');
+      }
     }
     resetRide();
+    // The power is fixed at the start, so a settings change mid-ride cannot
+    // rewrite the recorded watts.
+    state.refPowerW = settings.estPowerW;
     // The first block of a profile starts gently: the easing ramps from 0 %.
     if (state.mode === 'free' && state.profile) state.sentGrade = 0;
     const now = Date.now();
@@ -375,10 +457,12 @@
     state.startedAt = now;
     state.lastWall = now;
     pushEvent('start', recordSample(now));
-    BLE.control.start().catch(function () {
-      // The machine may already be running; the control commands matter more.
-    });
-    applyControl();
+    if (!reference) {
+      BLE.control.start().catch(function () {
+        // The machine may already be running; the control commands matter more.
+      });
+      applyControl();
+    }
     emit('change', state.status);
   }
 
@@ -386,8 +470,10 @@
     if (state.status !== 'running') return;
     state.status = 'paused';
     pushEvent('stop', recordSample());
-    BLE.control.pause().catch(reportControlError);
-    if (state.mode === 'route' || (state.mode === 'free' && state.profile)) applyNeutral();
+    if (!isReference()) {
+      BLE.control.pause().catch(reportControlError);
+      if (state.mode === 'route' || (state.mode === 'free' && state.profile)) applyNeutral();
+    }
     autosave();
     emit('change', state.status);
   }
@@ -395,7 +481,9 @@
   function resume() {
     if (state.status !== 'paused') return;
     if (state.mode === 'route' && !state.route) {
-      // The route of a restored ride could not be loaded.
+      // The route of a restored ride could not be loaded. A reference ride
+      // cannot fall back to a free ride, which needs a trainer.
+      if (isReference()) throw new Error('The route of this ride is not loaded.');
       state.mode = 'free';
       emit('mode', 'free');
     }
@@ -407,15 +495,21 @@
     state.lastSampleAt = now;
     state.lastControlAt = 0;
     pushEvent('start', now);
-    BLE.control.start().catch(function () {});
-    applyControl();
+    if (!isReference()) {
+      BLE.control.start().catch(function () {});
+      applyControl();
+    }
     emit('change', state.status);
   }
 
   function rideName() {
-    if (state.mode === 'route' && state.route) return state.route.name;
-    if (state.mode === 'free' && state.profile) return state.profile.name;
-    return state.mode === 'erg' ? 'ERG ride' : 'Free ride';
+    let name;
+    if (state.mode === 'route' && state.route) name = state.route.name;
+    else if (state.mode === 'free' && state.profile) name = state.profile.name;
+    else if (isReference()) name = 'Reference power ride';
+    else name = state.mode === 'erg' ? 'ERG ride' : 'Free ride';
+    // The marker keeps a simulated ride apart from a real one in the list.
+    return isReference() ? name + ' (reference power ' + Math.round(state.refPowerW) + ' W)' : name;
   }
 
   function payload() {
@@ -437,8 +531,8 @@
     // A closing sample, also after a pause, so the stop event is covered.
     pushEvent('stop', recordSample());
     // Not awaited: the write queue keeps the order flat, stop, reset while
-    // the ride is being saved.
-    resetTrainer();
+    // the ride is being saved. A reference ride never touched the trainer.
+    if (!isReference()) resetTrainer();
 
     try {
       const res = await fetch('/api/rides', {
@@ -457,6 +551,11 @@
       resetRide();
       state.status = 'idle';
       emit('saved', data);
+      // Back to the trainer: the next simulated ride is picked deliberately.
+      if (state.source !== 'trainer') {
+        state.source = 'trainer';
+        emit('source', state.source);
+      }
       emit('change', state.status);
     } catch (err) {
       // Keep everything so the rider can try again.
@@ -476,6 +575,8 @@
         v: 1,
         savedAt: state.lastAutosaveAt,
         mode: state.mode,
+        source: state.source,
+        refPowerW: state.refPowerW,
         routeId: state.route ? state.route.id : state.resumeRouteId,
         routeName: state.route ? state.route.name : '',
         profilePreset: state.profilePreset,
@@ -517,6 +618,9 @@
   function restore(saved) {
     if (state.status !== 'idle') return false;
     state.mode = saved.mode === 'erg' || saved.mode === 'free' ? saved.mode : 'route';
+    // Older autosaves carry no source; they were trainer rides.
+    state.source = state.mode === 'route' && saved.source === 'reference' ? 'reference' : 'trainer';
+    state.refPowerW = refPower(saved.refPowerW);
     state.route = null;
     state.resumeRouteId = saved.routeId || null;
     // The workout continues at the segment it had reached.
@@ -538,6 +642,7 @@
     state.sentGrade = null;
     state.controlError = '';
     emit('mode', state.mode);
+    emit('source', state.source);
     emit('change', state.status);
     return true;
   }
@@ -569,6 +674,8 @@
     const route = state.route;
     const length = route ? route.length : 0;
     const pos = position();
+    const reference = isReference();
+    const riding = state.status !== 'idle';
     const power = SIM.stat(state.stats.power);
     const hr = SIM.stat(state.stats.hr);
     const cadence = SIM.stat(state.stats.cadence);
@@ -576,6 +683,9 @@
     return {
       status: state.status,
       mode: state.mode,
+      source: state.source,
+      refPowerW: riding ? state.refPowerW : settings.estPowerW,
+      estPowerW: settings.estPowerW,
       route: route,
       dist: state.dist,
       length: length,
@@ -595,12 +705,16 @@
       avgSpeed: state.timerMs > 0 ? state.dist / (state.timerMs / 1000) : null,
       maxSpeed: speed.max,
       live: {
-        power: live.power,
+        // A reference ride shows what the simulation produces, not a trainer
+        // reading, and nothing before it starts.
+        power: reference ? (riding ? state.refPowerW : null) : live.power,
         hr: currentHr(),
         cadence: currentCadence(),
-        speed: live.speed,
-        resistance: live.resistance,
-        energy: live.energy,
+        speed: reference
+          ? (state.status === 'running' ? round(referenceSpeed() * 3.6, 1) : null)
+          : live.speed,
+        resistance: reference ? null : live.resistance,
+        energy: reference ? null : live.energy,
       },
       ergTarget: state.ergTarget,
       resistance: state.resistance,
@@ -636,7 +750,9 @@
     if (e.kind === 'trainer') {
       live.speed = live.power = live.cadence = live.trainerHr = live.energy = live.resistance = null;
       state.sentGrade = null;
-      if (state.status === 'running') {
+      // A reference ride does not depend on the trainer; only a trainer ride
+      // has to stop when it drops.
+      if (state.status === 'running' && !isReference()) {
         state.status = 'paused';
         pushEvent('stop', recordSample());
         autosave();
@@ -654,6 +770,7 @@
     getState: getState,
     setRoute: setRoute,
     setMode: setMode,
+    setSource: setSource,
     setErgTarget: setErgTarget,
     setResistance: setResistance,
     setProfile: setProfile,

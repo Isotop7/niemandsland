@@ -958,6 +958,11 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   opacity: 0.55;
 }
 
+/* The route pane's Trainer / Reference power picker has two options. */
+.seg-picker.is-two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .profile-knobs {
   margin-top: 16px;
 }
@@ -1098,6 +1103,21 @@ body[data-ride="running"] #control-title::before {
   border-radius: 50%;
   background: var(--nl-green);
   animation: live-pulse 1.6s ease-in-out infinite;
+}
+
+/* A reference ride runs on a simulation, not on a trainer reading. */
+body[data-source="reference"][data-ride="running"] #control-title::before {
+  background: var(--nl-amber);
+  animation: none;
+}
+
+.mode-tabs [role="tab"]:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+#pane-route .readout {
+  margin-top: 16px;
 }
 
 @keyframes live-pulse {

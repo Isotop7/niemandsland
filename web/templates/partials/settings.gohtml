@@ -58,7 +58,7 @@
              inputmode="decimal" min="20" max="1000" step="any" value="{{.Settings.EstPowerW}}" required
              {{if .Errors.estPowerW}}aria-invalid="true" aria-describedby="set-power-error"{{end}}>
     </div>
-    <p class="help">Used to estimate how long a route takes. It does not change the trainer.</p>
+    <p class="help">Used to estimate how long a route takes, and to play a route at reference power without a trainer. It does not change the trainer.</p>
     {{with .Errors.estPowerW}}<p class="help is-danger" id="set-power-error">{{.}}</p>{{end}}
   </div>
 
