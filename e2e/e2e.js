@@ -103,6 +103,14 @@ async function saveRide(page, title) {
   await page.click('#ride-summary-save');
 }
 
+// The desk opens the Rides sheet itself after a save, and a sheet covers the
+// workspace: close them before touching the page behind.
+async function closeSheets(page) {
+  await page.evaluate(function () {
+    document.querySelectorAll('[data-sheet][open]').forEach(function (el) { el.open = false; });
+  });
+}
+
 // Injected before any page script: a fake Web Bluetooth stack.
 function mockBluetooth() {
   const SVC = { FTMS: 0x1826, HRS: 0x180d, DIS: 0x180a };
@@ -366,6 +374,68 @@ async function rideFit(page, label) {
   check(result.dotRound === null || Math.abs(parseFloat(result.dotRound) - parseFloat(result.dotRound.split('x')[1])) <= 1, label + ': the cursor dot stays round ' + result.dotRound);
 }
 
+// The idle planning desk fits the viewport: no page scroll, the workspace
+// and tray inside it, the profile filling its cell, nothing cut off.
+async function deskFit(page, label, want) {
+  want = want || {};
+  const result = await page.evaluate(function () {
+    const box = function (sel) { const el = document.querySelector(sel); return el ? el.getBoundingClientRect() : null; };
+    const scrolls = function (el) {
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        const s = getComputedStyle(p);
+        if ((s.overflowY === 'auto' || s.overflowY === 'scroll') && p.scrollHeight > p.clientHeight + 1) return true;
+      }
+      return false;
+    };
+    const cut = [];
+    for (const el of document.querySelectorAll('.page *')) {
+      if (el.closest('[hidden]') || el.closest('.leaflet-container') || scrolls(el)) continue;
+      if (!el.getClientRects().length) continue;
+      const r = el.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > window.innerHeight + 1) cut.push((el.id || el.className || el.tagName) + ' +' + Math.round(r.bottom - window.innerHeight));
+    }
+    const metricsOut = [];
+    for (const el of document.querySelectorAll('[data-metric]')) {
+      if (el.closest('[hidden]') || !el.getClientRects().length || scrolls(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.bottom > window.innerHeight + 1 || r.top < -1) metricsOut.push(el.dataset.metric);
+    }
+    const chartEl = document.querySelector('#route-result .chart');
+    let chartFill = null;
+    if (chartEl) {
+      const cs = getComputedStyle(chartEl);
+      const inner = chartEl.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+      const svg = chartEl.querySelector('svg');
+      chartFill = svg ? Math.round(inner - svg.getBoundingClientRect().height) : null;
+    }
+    const map = box('#route-map');
+    const heads = Array.from(document.querySelectorAll('[data-sheet] > summary'))
+      .filter(function (el) { return el.getClientRects().length; })
+      .map(function (el) { return Math.round(el.getBoundingClientRect().height); });
+    const inside = function (sel) { const r = box(sel); return r ? Math.round(r.bottom - window.innerHeight) : null; };
+    return {
+      scroll: document.documentElement.scrollHeight - window.innerHeight,
+      scrollY: window.scrollY,
+      route: inside('#route-panel'),
+      planner: inside('.planner'),
+      control: inside('#control'),
+      tray: inside('.desk-tray'),
+      heads: heads,
+      metricsOut: metricsOut,
+      chartFill: chartFill,
+      mapHeight: map ? Math.round(map.height) : null,
+      cut: cut.slice(0, 6),
+    };
+  });
+  check(result.scroll <= 1 && result.scrollY === 0, label + ': the desk does not scroll ' + JSON.stringify(result));
+  check([result.route, result.planner, result.control, result.tray].every(function (v) { return v === null || v <= 1; }), label + ': the workspace is inside the viewport ' + JSON.stringify(result));
+  check(result.heads.every(function (h) { return h >= 43.5; }), label + ': every tray header is a touch target');
+  check(result.metricsOut.length === 0, label + ': every live readout is in view ' + JSON.stringify(result.metricsOut));
+  check(result.cut.length === 0, label + ': nothing is cut off ' + JSON.stringify(result.cut));
+  if (want.chart) check(result.chartFill !== null && Math.abs(result.chartFill) <= 1, label + ': the profile fills its cell ' + JSON.stringify(result.chartFill));
+  if (want.map) check(result.mapHeight > 20, label + ': the map has height ' + result.mapHeight);
+}
+
 async function run() {
   const server = await startServer();
   const browser = await chromium.launch();
@@ -409,8 +479,9 @@ async function run() {
   check(await page.locator('#ble-debug-log').textContent() === 'Logging is off.', 'the debug log says it is off');
   await page.screenshot({ path: path.join(SHOTS, '01-desktop-empty.png'), fullPage: true });
   await layoutAudit(page, 'desktop empty');
-  // On desktop the Plan pane is two rows: From beside Via, then To beside
-  // the bike profile and the button.
+  await deskFit(page, 'desktop empty', {});
+  // The plan form is one row: From beside Via, To, the bike profile and the
+  // button, so the tested geometry still holds.
   const plannerRows = await page.evaluate(function () {
     const box = function (sel) { return document.querySelector(sel).getBoundingClientRect(); };
     const submit = document.querySelector('#route-form button[type=submit]').getBoundingClientRect();
@@ -501,6 +572,10 @@ async function run() {
   }, null, { timeout: 5000 });
   check(true, 'the debug log records the timeout');
 
+  // The wide desk lifts the Bluetooth panel over the workspace; it must be
+  // closed again before planning.
+  await page.evaluate(function () { document.getElementById('raw').open = false; });
+
   console.log('== route planning');
   await page.click('#from-label');
   await page.keyboard.type('Heidelberg Hauptbahnhof');
@@ -518,6 +593,17 @@ async function run() {
   await page.waitForSelector('#route-result .route-card', { timeout: 60000 });
   const routeName = await page.locator('.route-name').textContent();
   check(/Heidelberg.*→.*Königstuhl/.test(routeName), 'route card shows the name: ' + routeName);
+  await deskFit(page, 'desktop route', { chart: true, map: true });
+
+  // Each tray sheet lifts over the workspace and must still fit.
+  for (const sheetId of ['routes-sheet', 'rides', 'raw']) {
+    await page.click('#' + sheetId + ' > summary');
+    await page.waitForTimeout(150);
+    await layoutAudit(page, 'desktop sheet ' + sheetId);
+    await deskFit(page, 'desktop sheet ' + sheetId, {});
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(function (id) { return !document.getElementById(id).open; }, sheetId);
+  }
   const chartInfo = await page.evaluate(function () {
     const svg = document.querySelector('#route-result svg');
     const lines = Array.from(svg.querySelectorAll('.chart-line'));
@@ -568,7 +654,7 @@ async function run() {
   check(await page.locator('#from-fav .fav-panel').isVisible(), 'the star opens the list again');
   await page.click('#from-label');
   check(await page.locator('#from-fav > *').count() === 1, 'the field that owns the list keeps it open');
-  await page.click('#planner-title');
+  await page.click('#control-title');
   check(await page.locator('#from-fav > *').count() === 0, 'a click outside closes the list');
   // Picking a favourite fills the field and its coordinates.
   await star('to').click();
@@ -679,6 +765,7 @@ async function run() {
   await page.click('[data-suggest-level="moderate"]');
   await page.click('#suggest-button');
   await page.waitForSelector('#suggestions .suggestion-card', { timeout: 150000 });
+  await deskFit(page, 'desktop suggestions', { chart: true, map: true });
   const cardCount = await page.locator('#suggestions .suggestion-card').count();
   check(cardCount >= 1 && cardCount <= 3, 'loops are suggested: ' + cardCount);
   check(await page.locator('#suggestions .level-badge').count() === cardCount, 'each loop has an intensity badge');
@@ -866,6 +953,9 @@ async function run() {
   await saveRide(page, 'Ride finished');
   await page.waitForSelector('#ride-result .ride-saved', { timeout: 15000 });
   check(true, 'ride is saved and the card appears');
+  check(await page.locator('#rides').evaluate(function (el) { return el.open; }), 'the Rides sheet opens after a save');
+  check(await page.locator('[data-sheet-count="rides"]').textContent() === '1', 'the tray counts the saved ride');
+  check(await page.locator('[data-sheet-count="routes"]').textContent() === '1', 'the tray counts the saved route');
   // The trim changes what the trainer is told, never what the route recorded.
   const ridePayload = JSON.parse(ridePosts[ridePosts.length - 1]);
   const offTrack = ridePayload.samples.filter(function (s) {
@@ -880,6 +970,9 @@ async function run() {
   const fitChecks = await finishTail(page);
   check(fitChecks.length === 3 && fitChecks[0].op === 0x11 && fitChecks[0].grade === 0 && fitChecks[1].op === 0x08 && fitChecks[2].op === 0x01,
     'finish sends flat, stop and reset in that order: ' + JSON.stringify(fitChecks));
+  await closeSheets(page);
+  await page.waitForTimeout(150);
+  await deskFit(page, 'desktop saved', { chart: true, map: true });
   await page.screenshot({ path: path.join(SHOTS, '03-desktop-saved.png'), fullPage: true });
 
   console.log('== modes');
@@ -951,6 +1044,7 @@ async function run() {
   const workoutTail = await finishTail(page);
   check(workoutTail.length === 3 && workoutTail[0].op === 0x11 && workoutTail[0].grade === 0 && workoutTail[1].op === 0x08 && workoutTail[2].op === 0x01,
     'a workout that ends by itself resets the bike: ' + JSON.stringify(workoutTail));
+  await closeSheets(page);
 
   console.log('== settings');
   const bootBefore = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });
@@ -1067,6 +1161,9 @@ async function run() {
   check(refFit.status() === 200 && refFitBody.slice(8, 12).toString() === '.FIT', 'the simulated ride downloads as FIT');
   check(await page.locator('#source-picker [data-source="trainer"]').getAttribute('aria-pressed') === 'true', 'the source returns to trainer after a save');
   check(await page.locator('#btn-start').isDisabled(), 'Start waits for a trainer again');
+  await closeSheets(page);
+  await page.waitForTimeout(150);
+  await deskFit(page, 'desktop reference saved', { chart: true, map: true });
   await page.screenshot({ path: path.join(SHOTS, '07-desktop-reference.png'), fullPage: true });
 
   // A trainer that connects mid-ride must stay inert.
@@ -1099,6 +1196,7 @@ async function run() {
   await saveRide(page, 'Ride finished');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
   await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 4; }, null, { timeout: 15000 });
+  await closeSheets(page);
 
   // A reload in the middle of a reference ride restores it paused.
   await page.click('#source-picker [data-source="reference"]');
@@ -1125,6 +1223,7 @@ async function run() {
   await saveRide(page, 'Ride finished');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
   await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 5; }, null, { timeout: 15000 });
+  await closeSheets(page);
 
   // The sections below need the trainer again.
   await page.click('#dev-trainer button[data-action="connect"]');
@@ -1244,6 +1343,7 @@ async function run() {
   console.log('== discard');
   // Let the last saved card reach the list before the count is taken.
   await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 6; }, null, { timeout: 15000 });
+  await closeSheets(page);
   const ridesBeforeDiscard = await page.locator('#rides-list .ride-item').count();
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
@@ -1333,6 +1433,28 @@ async function run() {
   await page.waitForTimeout(500);
   await page.click('#ride-summary-discard');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
+
+  console.log('== desk sizes');
+  for (const vp of [
+    { name: 'laptop', width: 1366, height: 650 },
+    { name: 'small', width: 1280, height: 600 },
+    { name: 'min', width: 1024, height: 650 },
+    { name: 'min-short', width: 1024, height: 600 },
+  ]) {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await page.reload({ waitUntil: 'networkidle' });
+    await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
+    await closeSheets(page);
+    await layoutAudit(page, 'desk ' + vp.name);
+    await deskFit(page, 'desk ' + vp.name, { chart: true, map: true });
+    await page.click('#routes-sheet > summary');
+    await page.waitForTimeout(150);
+    await deskFit(page, 'desk ' + vp.name + ' saved routes', {});
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
 
   console.log('== favourites after reloads');
   await page.setViewportSize({ width: 375, height: 812 });
