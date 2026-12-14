@@ -20,11 +20,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: false
+
+      - name: Version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+              base=$(git merge-base HEAD "$BASE_SHA")
+            fi
+          elif git rev-parse --verify -q HEAD^ >/dev/null; then
+            base=HEAD^
+          fi
+          go run ./cmd/versioncheck ci $base
 
       - name: Format
         run: |

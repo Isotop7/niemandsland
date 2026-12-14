@@ -16,6 +16,7 @@ task lint                     # golangci-lint and ESLint
 task vuln                     # govulncheck
 task check                    # gofmt, go vet, lint and vulnerability scan
 task e2e                      # builds, runs on 127.0.0.1:8444 with .e2e-data, drives e2e/e2e.js
+task hooks                    # sets core.hooksPath to .githooks
 task clean                    # removes the binary and .e2e-data
 ```
 
@@ -166,4 +167,4 @@ Semantic tokens sit on top of the palette: `--nl-accent` (with `--nl-accent-ink`
 - HTTPS only: Web Bluetooth needs a secure context. Without `--cert` and `--key`, a self-signed certificate is created in `data/tls` on first start and renewed when it is close to expiry.
 - There is no login; the app is meant to stay on localhost.
 - The protocol code has been run only against a simulated trainer, not a physical Van Rysel D100.
-- The semantic version lives in `internal/version/version.go` and is shown in the Settings dialog footer. On every commit, check whether the version should be bumped.
+- The semantic version lives in `internal/version/version.go` and is shown in the Settings dialog footer. `cmd/versioncheck` enforces bumps through the checked-in `.githooks/commit-msg` hook (`task hooks` enables it): breaking changes (`!` or `BREAKING CHANGE:`) need a major bump, `feat` a minor or major bump, `fix` and `perf` a patch or higher bump, and any change to `internal/version/version.go` must increase the version. CI runs `versioncheck ci` to validate the format and that the version did not decrease from the base ref. `task hooks` must be run once per clone.

@@ -67,7 +67,15 @@ A flag wins over an environment variable, which wins over the default. An empty 
 
 App has no login. Anyone who can reach its address can read, delete and change everything: rides, routes, settings, and the BRouter address the server fetches from. Keep it on localhost or a network you trust. Every request must carry an allowed Host header, and state-changing requests must be same-origin, which blocks DNS rebinding from another web page. Reach from phone on same network: start with `--addr 0.0.0.0:8443`, open `https://<ip>:8443`, and add that name or IP with `--allowed-hosts`; generated certificate cover the addresses of the machine running the app, phone warn about it. Use certificate browser already trust? Pass own with `--cert` and `--key`, or put reverse proxy in front and let it end TLS.
 
-`task` list everything else: `build`, `test`, `test:js`, `lint`, `vuln`, `check`, `e2e`, `trust`, `untrust`, `clean`. Run tasks take `ADDR` and `DATA` variables, e.g. `task run ADDR=0.0.0.0:8443`. Without go-task installed, use `go` commands shown here.
+`task` list everything else: `build`, `test`, `test:js`, `lint`, `vuln`, `check`, `e2e`, `trust`, `untrust`, `hooks`, `clean`. Run tasks take `ADDR` and `DATA` variables, e.g. `task run ADDR=0.0.0.0:8443`. Without go-task installed, use `go` commands shown here.
+
+After cloning, enable the checked-in git hooks once:
+
+```sh
+task hooks
+```
+
+The `commit-msg` hook checks semantic version bumps: `feat` needs a minor or major bump, `fix` and `perf` need a patch or higher bump, and a breaking change (`!` or `BREAKING CHANGE:`) needs a major bump. Any change to `internal/version/version.go` must increase the version. CI validates the version format and that it did not decrease from the base branch. Use `git commit --no-verify` only when deliberately bypassing the hook.
 
 ## Docker
 
@@ -190,7 +198,7 @@ internal/server/     HTTP handlers, templates, middleware
 web/                 templates, CSS, JavaScript, vendored assets
                      (map.js holds the map and its zoom steps)
 e2e/                 browser test with simulated Bluetooth devices
-Taskfile.yml         task run, build, test, check, e2e, clean
+Taskfile.yml         task run, build, test, check, e2e, hooks, clean
 ```
 
 Server render HTML, htmx swap fragments (routes, suggestions, rides, settings, favourites). JavaScript only for what server cannot do: Web Bluetooth, live readouts, ride loop, chart cursor, map.
