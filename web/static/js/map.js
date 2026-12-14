@@ -379,6 +379,9 @@
       follow: true,
       riding: false,
       doneDist: 0,
+      // The ridden line grows point by point instead of being re-sliced from
+      // the whole route every ten metres.
+      donePts: [points[0]],
       animating: false,
       pending: false,
       theme: theme,
@@ -509,6 +512,7 @@
       follow: true,
       riding: false,
       doneDist: 0,
+      donePts: [],
       animating: false,
       pending: false,
       theme: theme,
@@ -596,7 +600,13 @@
 
     if (dist < view.doneDist || dist - view.doneDist >= RIDDEN_STEP_M) {
       const i = Math.min(view.points.length - 1, Math.floor(dist / route.step));
-      view.done.setLatLngs(view.points.slice(0, i + 1).concat([latlng]));
+      if (i + 1 < view.donePts.length) view.donePts.length = i + 1;
+      while (view.donePts.length < i + 1) view.donePts.push(view.points[view.donePts.length]);
+      // The marker rides at the end of the line; it is popped again so the
+      // next update replaces it instead of leaving a trail of duplicates.
+      view.donePts.push(latlng);
+      view.done.setLatLngs(view.donePts);
+      view.donePts.pop();
       view.doneDist = dist;
     }
 
