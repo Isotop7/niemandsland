@@ -31,6 +31,8 @@ var (
 	ErrNotFound = errors.New("favourite not found")
 	// ErrFull is returned when the list already holds MaxFavourites.
 	ErrFull = errors.New("favourites list is full")
+	// ErrCorrupt is returned when the file cannot be decoded at all.
+	ErrCorrupt = errors.New("favourites file is corrupt")
 )
 
 // Favourite is one saved place: a short name the rider chose, the full
@@ -71,14 +73,17 @@ func (st *Store) load() ([]Favourite, error) {
 	}
 	var list []Favourite
 	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, fmt.Errorf("favourites file is corrupt: %w", err)
+		return nil, fmt.Errorf("%w: %v", ErrCorrupt, err)
 	}
+	// One hand-edited entry must not hide every other place, like the route
+	// and ride stores: skip the bad ones.
+	valid := make([]Favourite, 0, len(list))
 	for _, f := range list {
-		if !fsutil.ValidID(f.ID) {
-			return nil, fmt.Errorf("favourites file holds an invalid ID %q", f.ID)
+		if fsutil.ValidID(f.ID) {
+			valid = append(valid, f)
 		}
 	}
-	return sortList(list), nil
+	return sortList(valid), nil
 }
 
 // Add validates f, gives it an ID and appends it. A place whose
