@@ -11,7 +11,7 @@ task run                      # go run ./cmd/niemandsland -addr 127.0.0.1:8443 -
 task run ADDR=0.0.0.0:8443    # run tasks take ADDR and DATA variables
 task build                    # go build -o niemandsland ./cmd/niemandsland
 task test                     # go test ./...
-task test:js                  # node --test web/static/js/{ftms,sim,profiles,map,blelog,ride}.test.js
+task test:js                  # node --test web/static/js/{ftms,sim,profiles,map,blelog,ble,ride}.test.js
 task check                    # gofmt -l . && go vet ./...
 task e2e                      # builds, runs on 127.0.0.1:8444 with .e2e-data, drives e2e/e2e.js
 task clean                    # removes the binary and .e2e-data

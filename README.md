@@ -179,7 +179,7 @@ Server render HTML, htmx swap fragments (routes, suggestions, rides, settings, f
 
 ```sh
 task test       # go test ./...
-task test:js    # node --test web/static/js/{ftms,sim,profiles,map,blelog,ride}.test.js
+task test:js    # node --test web/static/js/{ftms,sim,profiles,map,blelog,ble,ride}.test.js
 ```
 
 Go tests cover FIT encoder (including round trip through small reader), profile builder, both upstream clients against fake servers, stores, certificate, every HTTP handler. JavaScript tests cover FTMS packet parser, control point commands, simulation helpers, map zoom maths; need Node 18 or newer, not required to run app.
