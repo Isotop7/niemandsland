@@ -246,6 +246,15 @@ func TestPhotonSearch(t *testing.T) {
 	if n := atomic.LoadInt32(&hits); n != 1 {
 		t.Errorf("server hits = %d, want 1 (second call should be cached)", n)
 	}
+
+	// A different limit is a different result, so it must not reuse the
+	// cached list: place resolution asks for one, the suggestions for five.
+	if _, err := p.Search(context.Background(), "Heidelberg", "de", 1); err != nil {
+		t.Fatal(err)
+	}
+	if n := atomic.LoadInt32(&hits); n != 2 {
+		t.Errorf("server hits = %d, want 2 (a different limit is not cached)", n)
+	}
 }
 
 func TestPhotonSkipsShortQueries(t *testing.T) {
