@@ -2,6 +2,7 @@ package tiles
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -59,6 +60,29 @@ func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 // tilePath builds the URL the browser uses for a tile.
 func tilePath(z, x, y int) string {
 	return "/tiles/" + SetOSM + "/" + strconv.Itoa(z) + "/" + strconv.Itoa(x) + "/" + strconv.Itoa(y) + ".png"
+}
+
+type failingTransport struct{ calls int32 }
+
+func (f *failingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	atomic.AddInt32(&f.calls, 1)
+	return nil, errors.New("no network")
+}
+
+func TestUnreachableProviderIsNotAskedForEveryTile(t *testing.T) {
+	ft := &failingTransport{}
+	h := NewHandler(t.TempDir(), &http.Client{Transport: ft}, log.New(io.Discard, "", 0))
+	if rec := get(t, h, tilePath(1, 0, 0)); rec.Code != http.StatusBadGateway {
+		t.Fatalf("first tile: status = %d, want 502", rec.Code)
+	}
+	// A map view asks for dozens at once; the second tile must not wait out
+	// its own timeout against a provider that just failed.
+	if rec := get(t, h, tilePath(1, 1, 0)); rec.Code != http.StatusBadGateway {
+		t.Fatalf("second tile: status = %d, want 502", rec.Code)
+	}
+	if n := atomic.LoadInt32(&ft.calls); n != 1 {
+		t.Errorf("provider was called %d times, want 1 during the backoff window", n)
+	}
 }
 
 func TestTileIsFetchedOnceAndCached(t *testing.T) {

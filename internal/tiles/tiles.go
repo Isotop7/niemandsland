@@ -4,6 +4,7 @@
 package tiles
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"log"
@@ -23,6 +24,15 @@ const MaxZoom = 19
 
 // maxTileSize is larger than any real tile; anything bigger is not a tile.
 const maxTileSize = 8 << 20
+
+// upstreamBackoff is how long a failed provider is left alone. One map view
+// asks for dozens of tiles; without it every one of them waits out its own
+// timeout when the network is down.
+const upstreamBackoff = 10 * time.Second
+
+// maxLocks bounds the per-tile lock map. It is reset when it grows past
+// this, which at worst lets one tile be fetched twice.
+const maxLocks = 4096
 
 // Client identifies the app to the tile provider, as their policies ask.
 const Client = "niemandsland/0.1 (bike trainer controller; +https://github.com/isotop7/niemandsland)"
@@ -45,9 +55,10 @@ type Handler struct {
 	// upstream is the tile URL template. Tests point it at a local server.
 	upstream string
 
-	mu      sync.Mutex
-	locks   map[string]*sync.Mutex
-	lastErr time.Time
+	mu        sync.Mutex
+	locks     map[string]*sync.Mutex
+	lastErr   time.Time
+	failUntil time.Time
 }
 
 // NewHandler serves tiles below dir.
@@ -84,7 +95,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not a tile", http.StatusNotFound)
 		return
 	}
-	body, err := h.tile(set, referer(r), z, x, y)
+	body, err := h.tile(r.Context(), set, referer(r), z, x, y)
 	if err != nil {
 		h.logError(err)
 		http.Error(w, "tile not available", http.StatusBadGateway)
@@ -140,7 +151,7 @@ func referer(r *http.Request) string {
 	return scheme + "://" + r.Host + "/"
 }
 
-func (h *Handler) tile(set, ref string, z, x, y int) ([]byte, error) {
+func (h *Handler) tile(ctx context.Context, set, ref string, z, x, y int) ([]byte, error) {
 	path := h.path(set, z, x, y)
 	if data, err := os.ReadFile(path); err == nil {
 		return data, nil
@@ -154,8 +165,24 @@ func (h *Handler) tile(set, ref string, z, x, y int) ([]byte, error) {
 	if data, err := os.ReadFile(path); err == nil {
 		return data, nil
 	}
-	data, err := h.fetch(h.upstream, ref, z, x, y)
+	// A provider that just failed is not asked again for every tile of the
+	// same map view; cached tiles above are still served.
+	h.mu.Lock()
+	cooling := time.Now().Before(h.failUntil)
+	h.mu.Unlock()
+	if cooling {
+		return nil, fmt.Errorf("tile provider is not answering; retrying shortly")
+	}
+	data, transient, err := h.fetch(ctx, h.upstream, ref, z, x, y)
 	if err != nil {
+		// Only an unreachable or broken provider is worth backing off from.
+		// A 404 or a wrong content type means this one tile is not there,
+		// and the next tile may well be.
+		if transient && ctx.Err() == nil {
+			h.mu.Lock()
+			h.failUntil = time.Now().Add(upstreamBackoff)
+			h.mu.Unlock()
+		}
 		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -176,6 +203,12 @@ func (h *Handler) path(set string, z, x, y int) string {
 func (h *Handler) lockFor(path string) *sync.Mutex {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if len(h.locks) > maxLocks {
+		// Panning a map creates a lock per tile and nothing would ever
+		// remove it. Resetting can let one tile be fetched twice, which is
+		// harmless; an unbounded map is not.
+		h.locks = map[string]*sync.Mutex{}
+	}
 	lock := h.locks[path]
 	if lock == nil {
 		lock = &sync.Mutex{}
@@ -199,14 +232,18 @@ func tileURL(template string, z, x, y int) (string, error) {
 	return raw, nil
 }
 
-func (h *Handler) fetch(template, ref string, z, x, y int) ([]byte, error) {
+// fetch returns the tile, and whether the failure (if any) suggests the
+// provider itself is unreachable rather than this tile being absent.
+func (h *Handler) fetch(ctx context.Context, template, ref string, z, x, y int) (data []byte, transient bool, err error) {
 	raw, err := tileURL(template, z, x, y)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	req, err := http.NewRequest(http.MethodGet, raw, nil)
+	// A tile the browser abandoned (a pan moves on) must not keep its
+	// request open for the whole client timeout.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
-		return nil, fmt.Errorf("tile URL: %w", err)
+		return nil, false, fmt.Errorf("tile URL: %w", err)
 	}
 	req.Header.Set("User-Agent", Client)
 	if ref != "" {
@@ -214,32 +251,32 @@ func (h *Handler) fetch(template, ref string, z, x, y int) ([]byte, error) {
 	}
 	resp, err := h.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("tile provider answered HTTP %d", resp.StatusCode)
+		return nil, false, fmt.Errorf("tile provider answered HTTP %d", resp.StatusCode)
 	}
 	if kind := resp.Header.Get("Content-Type"); !strings.HasPrefix(kind, "image/") {
-		return nil, fmt.Errorf("tile provider answered with %q", kind)
+		return nil, false, fmt.Errorf("tile provider answered with %q", kind)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maxTileSize+1))
+	data, err = io.ReadAll(io.LimitReader(resp.Body, maxTileSize+1))
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	if len(data) > maxTileSize {
-		return nil, fmt.Errorf("tile is larger than %d bytes", maxTileSize)
+		return nil, false, fmt.Errorf("tile is larger than %d bytes", maxTileSize)
 	}
 	if len(data) == 0 {
-		return nil, fmt.Errorf("tile is empty")
+		return nil, false, fmt.Errorf("tile is empty")
 	}
 	// A provider may answer 200 with a notice image or an error page. Only
 	// a known image signature is a tile, so such an answer never reaches
 	// the cache or the browser.
 	if contentType(data) == "application/octet-stream" {
-		return nil, fmt.Errorf("tile is not an image")
+		return nil, false, fmt.Errorf("tile is not an image")
 	}
-	return data, nil
+	return data, false, nil
 }
 
 // logError reports a failing provider, at most once a minute: without a
