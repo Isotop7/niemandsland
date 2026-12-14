@@ -15,34 +15,44 @@
 
   <section class="tiles" aria-label="Live metrics">
     <article class="tile">
-      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-zap"/></svg>Power</h2>
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-zap"/></svg><span class="tile-name">Power</span><span class="tile-name-short">W</span></h2>
       <p class="tile-value"><span class="num" data-metric="power">–</span><span class="tile-unit">W</span></p>
       <p class="tile-sub"><span>avg <b data-metric="avgPower">–</b></span><span>max <b data-metric="maxPower">–</b></span></p>
     </article>
     <article class="tile">
-      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>Heart rate</h2>
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="tile-name">Heart rate</span><span class="tile-name-short">BPM</span></h2>
       <p class="tile-value"><span class="num" data-metric="heartRate">–</span><span class="tile-unit">bpm</span></p>
       <p class="tile-sub"><span>avg <b data-metric="avgHr">–</b></span><span>max <b data-metric="maxHr">–</b></span></p>
     </article>
     <article class="tile">
-      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg>Cadence</h2>
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg><span class="tile-name">Cadence</span><span class="tile-name-short">RPM</span></h2>
       <p class="tile-value"><span class="num" data-metric="cadence">–</span><span class="tile-unit">rpm</span></p>
       <p class="tile-sub"><span>avg <b data-metric="avgCadence">–</b></span><span>max <b data-metric="maxCadence">–</b></span></p>
     </article>
     <article class="tile">
-      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-mountain"/></svg>Grade</h2>
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-locate"/></svg><span class="tile-name">Speed</span><span class="tile-name-short">KM/H</span></h2>
+      <p class="tile-value"><span class="num" data-metric="speed">–</span><span class="tile-unit">km/h</span></p>
+      <p class="tile-sub"><span>avg <b data-metric="avgSpeed">–</b> km/h</span></p>
+    </article>
+    <article class="tile is-route">
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-mountain"/></svg><span class="tile-name">Grade</span><span class="tile-name-short">GRADE</span></h2>
       <p class="tile-value"><span class="num" data-metric="grade">–</span><span class="tile-unit">%</span></p>
       <p class="tile-sub"><span>elevation <b data-metric="ele">–</b> m</span></p>
     </article>
-    <article class="tile">
-      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-route"/></svg>Distance</h2>
+    <article class="tile is-route">
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-route"/></svg><span class="tile-name">Distance</span><span class="tile-name-short">KM</span></h2>
       <p class="tile-value"><span class="num" data-metric="distance">–</span><span class="tile-unit">km</span></p>
       <p class="tile-sub"><span>of <b data-metric="routeLength">–</b> km</span><span><b data-metric="progress">–</b> done</span></p>
     </article>
-    <article class="tile">
-      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-timer"/></svg>Time</h2>
+    <article class="tile is-route">
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-flag"/></svg><span class="tile-name">To go</span><span class="tile-name-short">TO GO</span></h2>
+      <p class="tile-value"><span class="num" data-metric="remaining">–</span><span class="tile-unit">km</span></p>
+      <p class="tile-sub"><span>climb left <b data-metric="climbLeft">–</b> m</span></p>
+    </article>
+    <article class="tile is-route">
+      <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-timer"/></svg><span class="tile-name">Time</span><span class="tile-name-short">TIME</span></h2>
       <p class="tile-value"><span class="num" data-metric="time">–</span></p>
-      <p class="tile-sub"><span>to go <b data-metric="eta">–</b></span><span>avg <b data-metric="avgSpeed">–</b> km/h</span></p>
+      <p class="tile-sub"><span>to go <b data-metric="eta">–</b></span></p>
     </article>
   </section>
 
@@ -59,12 +69,12 @@
             <button type="button" class="button is-small map-zoom" data-action="map-zoom-out" aria-label="Zoom out">−</button>
             <output class="map-scale" id="map-scale" aria-label="Map scale">Route</output>
             <button type="button" class="button is-small map-zoom" data-action="map-zoom-in" aria-label="Zoom in">+</button>
-            <button type="button" class="button is-small" data-action="map-route" aria-pressed="false">Whole route</button>
+            <button type="button" class="button is-small" data-action="map-route" aria-pressed="false" aria-label="Whole route"><svg class="icon" aria-hidden="true"><use href="#i-route"/></svg><span class="map-bar-label">Whole route</span></button>
           </div>
           <div class="map-frame">
             <div id="route-map" class="route-map" tabindex="0" role="region"
                  aria-label="Map of the route. A is the start, B the finish, the arrow is your position."></div>
-            <button type="button" class="button is-small map-recenter" id="map-recenter" data-action="map-recenter" hidden>Recentre</button>
+            <button type="button" class="button is-small map-recenter" id="map-recenter" data-action="map-recenter" aria-label="Recentre the map on the rider" hidden><svg class="icon" aria-hidden="true"><use href="#i-locate"/></svg><span class="map-bar-label">Recentre</span></button>
           </div>
           <p class="hint" id="map-hint" hidden>Map tiles could not be loaded. The route line is still shown.</p>
         </div>
@@ -219,21 +229,13 @@
       <section class="panel control" id="control" aria-labelledby="control-title">
         <div class="panel-head">
           <h2 class="panel-title" id="control-title">Control</h2>
-          <button type="button" class="button is-small" id="ble-log-ride">Start Bluetooth log</button>
+          <button type="button" class="button is-small" id="ble-log-ride" aria-controls="raw" aria-expanded="false">Start Bluetooth log</button>
         </div>
 
         <div class="mode-tabs" role="tablist" aria-label="Ride mode">
           <button type="button" role="tab" id="tab-route" data-mode="route" aria-controls="pane-route" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-route"/></svg><span>Route</span></button>
           <button type="button" role="tab" id="tab-erg" data-mode="erg" aria-controls="pane-erg" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-gauge"/></svg><span>ERG</span></button>
           <button type="button" role="tab" id="tab-free" data-mode="free" aria-controls="pane-free" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-wave"/></svg><span>Free</span></button>
-        </div>
-
-        <p class="hint" id="control-hint" role="status">Connect a trainer to start.</p>
-
-        <div class="ride-actions">
-          <button type="button" class="button is-cta" id="btn-start" disabled><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Start</span></button>
-          <button type="button" class="button" id="btn-pause" disabled><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg><span>Pause</span></button>
-          <button type="button" class="button is-danger is-outlined" id="btn-finish" disabled><svg class="icon" aria-hidden="true"><use href="#i-finish"/></svg><span>Finish</span></button>
         </div>
 
         <div class="power-trim" id="power-trim" role="group" aria-label="Power adjustment">
@@ -255,13 +257,8 @@
             <button type="button" class="seg-option" data-source="trainer" aria-pressed="true">Trainer</button>
             <button type="button" class="seg-option" data-source="reference" aria-pressed="false">Reference power</button>
           </div>
+          <p class="source-chip" id="source-chip" hidden></p>
           <p class="hint" id="source-note" hidden></p>
-          <dl class="readout">
-            <div><dt>Speed</dt><dd><span data-metric="speed">–</span><span class="unit">km/h</span></dd></div>
-            <div><dt>Elevation</dt><dd><span data-metric="ele">–</span><span class="unit">m</span></dd></div>
-            <div><dt>To go</dt><dd><span data-metric="remaining">–</span><span class="unit">km</span></dd></div>
-            <div><dt>Climb left</dt><dd><span data-metric="climbLeft">–</span><span class="unit">m</span></dd></div>
-          </dl>
         </div>
 
         <div class="mode-pane" id="pane-erg" role="tabpanel" aria-labelledby="tab-erg" hidden>
@@ -384,14 +381,25 @@
           </div>
         </div>
 
-        <p class="status-line" id="status-line" role="status">No trainer connected.</p>
+        <div class="control-status">
+          <p class="hint" id="control-hint" role="status">Connect a trainer to start.</p>
+          <p class="status-line" id="status-line" role="status">No trainer connected.</p>
+        </div>
+
+        <div class="ride-actions">
+          <button type="button" class="button is-cta" id="btn-start" disabled><svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Start</span></button>
+          <button type="button" class="button" id="btn-pause" disabled><svg class="icon" aria-hidden="true"><use href="#i-pause"/></svg><span>Pause</span></button>
+          <button type="button" class="button is-danger is-outlined" id="btn-finish" disabled><svg class="icon" aria-hidden="true"><use href="#i-finish"/></svg><span>Finish</span></button>
+        </div>
       </section>
 
       <section class="panel rides" id="rides" aria-labelledby="rides-title">
-        <h2 class="panel-title" id="rides-title">Rides</h2>
-        <p class="hint"><a class="button is-small" href="/rides/export.zip">
-          <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Export all rides</span>
-        </a></p>
+        <div class="panel-head">
+          <h2 class="panel-title" id="rides-title">Rides</h2>
+          <a class="button is-small" href="/rides/export.zip">
+            <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Export all rides</span>
+          </a>
+        </div>
         <div id="ride-result"></div>
         {{template "rides_list" .RidesList}}
       </section>

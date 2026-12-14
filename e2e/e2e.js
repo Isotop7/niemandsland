@@ -321,6 +321,28 @@ async function rideFit(page, label) {
       if (r.height > 0 && r.bottom > window.innerHeight + 1) cut.push((el.id || el.className || el.tagName) + ' +' + Math.round(r.bottom - window.innerHeight));
     }
     const panes = Array.from(document.querySelectorAll('.control .mode-pane')).filter(function (el) { return !el.hidden; });
+    // The cockpit must not scroll anywhere: not the page, and not the
+    // control panel trading a scrollbar for its live numbers.
+    const panel = document.querySelector('#control');
+    const scrollers = [panel].concat(panes, [document.querySelector('#power-trim')]);
+    const innerScroll = scrollers.filter(function (el) {
+      return el && el.scrollHeight > el.clientHeight + 1;
+    }).map(function (el) { return (el.id || el.className) + ' ' + (el.scrollHeight - el.clientHeight); });
+    // Every live number has to be readable without scrolling.
+    const out = [];
+    for (const el of document.querySelectorAll('[data-metric]')) {
+      if (el.closest('[hidden]') || !el.getClientRects().length || scrolls(el)) continue;
+      const r = el.getBoundingClientRect();
+      if (r.bottom > window.innerHeight + 1 || r.top < -1) out.push((el.dataset.metric || el.className) + ' top ' + Math.round(r.top) + ' bottom ' + Math.round(r.bottom));
+    }
+    // The profile fills its cell instead of keeping a width-derived height.
+    const chartEl = document.querySelector('#route-result .chart');
+    const chartSvg = box('#route-result .chart svg');
+    const chartCs = chartEl ? getComputedStyle(chartEl) : null;
+    const chartInner = chartEl
+      ? chartEl.clientHeight - parseFloat(chartCs.paddingTop) - parseFloat(chartCs.paddingBottom)
+      : null;
+    const dot = box('#chart-dot');
     return {
       scroll: document.documentElement.scrollHeight - window.innerHeight,
       scrollY: window.scrollY,
@@ -328,12 +350,20 @@ async function rideFit(page, label) {
       lowest: Math.max(box('#control').bottom, box('.route').bottom) - window.innerHeight,
       mapHeight: map ? Math.round(map.height) : null,
       paneScroll: panes.map(function (el) { return el.scrollHeight - el.clientHeight; }),
+      innerScroll: innerScroll,
+      readoutsOut: out,
+      chartFill: chartInner !== null && chartSvg ? Math.round(chartInner - chartSvg.height) : null,
+      dotRound: dot ? Math.round(dot.width * 10) / 10 + 'x' + Math.round(dot.height * 10) / 10 : null,
       cut: cut.slice(0, 6),
     };
   });
   check(result.scroll <= 1 && result.scrollY === 0, label + ': the page does not scroll ' + JSON.stringify(result));
   check(result.sideBySide, label + ': the profile and the map share one row');
   check(result.lowest <= 1 && result.cut.length === 0, label + ': nothing is cut off ' + JSON.stringify(result.cut));
+  check(result.innerScroll.length === 0, label + ': the control panel does not scroll ' + JSON.stringify(result.innerScroll));
+  check(result.readoutsOut.length === 0, label + ': every live readout is in view ' + JSON.stringify(result.readoutsOut));
+  check(result.chartFill !== null && Math.abs(result.chartFill) <= 1, label + ': the profile fills its cell ' + JSON.stringify(result.chartFill));
+  check(result.dotRound === null || Math.abs(parseFloat(result.dotRound) - parseFloat(result.dotRound.split('x')[1])) <= 1, label + ': the cursor dot stays round ' + result.dotRound);
 }
 
 async function run() {
@@ -741,22 +771,32 @@ async function run() {
   check(await page.locator('[data-metric="powerTrim"]').textContent() === '0', 'Reset clears the adjustment');
   // Keep one step on for the layout audits: the trim line is part of the row.
   await page.click('[data-action="power-minus"]');
-  check(await page.locator('#raw-log').textContent().then(function (t) { return t.indexOf('simulation: grade') >= 0; }), 'control log lists simulation writes');
-  check(await page.locator('#raw').isVisible(), 'the Bluetooth panel stays visible during a ride while recording');
-  await page.evaluate(function () { document.getElementById('raw').open = true; });
+  // The log is a drawer during a ride: closed when the ride starts, opened
+  // from the Control panel head, and it never pushes the controls.
+  check(await page.locator('#raw').isHidden(), 'the log drawer starts closed during a ride');
+  check(await page.locator('#ble-log-ride').isVisible(), 'the Control panel offers the log while recording');
+  check((await page.locator('#ble-log-ride').textContent()).indexOf('Logging') >= 0, 'the ride button says capture is on');
+  await page.click('#ble-log-ride');
+  check(await page.locator('#raw').isVisible(), 'the Control panel opens the log drawer');
   await layoutAudit(page, 'desktop riding, log open');
   await rideFit(page, 'desktop riding, log open');
   check((await debugLog()).indexOf('control   tx 11') >= 0, 'simulation writes reach the debug log during a ride');
-  // Capture off hides the panel that holds its toggle; the Control panel head
-  // must offer the way back in.
+  await page.keyboard.press('Escape');
+  check(await page.locator('#raw').isHidden(), 'Escape closes the log drawer');
+  await layoutAudit(page, 'desktop riding, log closed');
+  await rideFit(page, 'desktop riding, log closed');
+  // Capture off hides the drawer too; the Control panel head still offers
+  // the way back in.
+  await page.click('#ble-log-ride');
   await page.evaluate(function () { document.getElementById('ble-log-toggle').click(); });
-  check(await page.locator('#raw').isHidden(), 'capture off hides the Bluetooth panel mid-ride');
+  check(await page.evaluate(function () { return document.body.dataset.bleLog; }) === 'off', 'the panel toggle stops capture');
+  check(await page.locator('#raw').isHidden(), 'capture off hides the Bluetooth drawer mid-ride');
   check(await page.locator('#ble-log-ride').isVisible(), 'the Control panel offers to start the log again');
   await layoutAudit(page, 'desktop riding, log off');
   await rideFit(page, 'desktop riding, log off');
   await page.click('#ble-log-ride');
   check(await page.evaluate(function () { return document.body.dataset.bleLog; }) === 'on', 'the ride button turns capture back on');
-  check(await page.locator('#raw').isVisible(), 'the Bluetooth panel comes back');
+  check(await page.locator('#raw').isVisible(), 'the log drawer comes back with capture');
   check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'true', 'the panel toggle reads on again');
   check((await debugLog()).indexOf('capture started') >= 0, 'the new capture marks its start');
   await layoutAudit(page, 'desktop riding, log back on');
@@ -765,6 +805,16 @@ async function run() {
   await page.screenshot({ path: path.join(SHOTS, '02-desktop-riding.png'), fullPage: true });
   await layoutAudit(page, 'desktop riding');
   await rideFit(page, 'desktop riding');
+
+  // A route request that resolves mid-ride must not replace the profile and
+  // the map under the engine.
+  const ridingRouteId = await page.locator('#route-result .route-card').getAttribute('data-route-id');
+  await page.evaluate(function () {
+    return window.htmx.ajax('GET', '/partials/route-empty', { target: '#route-result', swap: 'innerHTML' });
+  });
+  await page.waitForTimeout(500);
+  check(await page.locator('#route-result .route-card').getAttribute('data-route-id') === ridingRouteId, 'the route cannot change during a ride');
+  check(await page.evaluate(function () { return document.body.dataset.ride; }) === 'running', 'the ride keeps running after a refused route swap');
 
   await page.click('#btn-pause');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
@@ -1063,7 +1113,10 @@ async function run() {
   await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
   await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
   check(await page.evaluate(function () { return window.Ride.getState().source; }) === 'reference', 'the restored ride keeps its source');
-  check(await page.locator('#source-note').isVisible(), 'the restored ride shows the simulation note');
+  // In the cockpit the long note gives way to the source chip.
+  check(await page.locator('#source-chip').isVisible()
+    && (await page.locator('#source-chip').textContent()).indexOf('Reference power') === 0,
+  'the restored ride shows the simulated source');
   await page.waitForFunction(function () { return !document.querySelector('#btn-start').disabled; }, null, { timeout: 15000 });
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
@@ -1257,6 +1310,29 @@ async function run() {
     await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
     await page.waitForTimeout(500);
   }
+
+  // The Free pane is the tallest one, so it is checked at the shortest
+  // laptop the cockpit promises to fit.
+  console.log('== laptop free at 600');
+  await page.setViewportSize({ width: 1280, height: 600 });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
+  await page.click('#dev-trainer button[data-action="connect"]');
+  await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
+  await page.click('#tab-free');
+  await page.click('#pane-free [data-profile="intervals"]');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(2500);
+  await page.screenshot({ path: path.join(SHOTS, '04-laptop-free-short.png'), fullPage: true });
+  await layoutAudit(page, 'laptop free short');
+  await rideFit(page, 'laptop free short');
+  await page.click('#btn-finish');
+  await openSummary(page);
+  await page.click('#ride-summary-discard');
+  await page.waitForTimeout(500);
+  await page.click('#ride-summary-discard');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
 
   console.log('== favourites after reloads');
   await page.setViewportSize({ width: 375, height: 812 });

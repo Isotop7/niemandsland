@@ -8,6 +8,7 @@
 
   const SIM = root.SIM;
   const VIEW_WIDTH = 960;
+  const VIEW_HEIGHT = 300;
 
   let profile = null;
   let svg = null;
@@ -127,11 +128,14 @@
     const grade = (p.grade > 0 ? '+' : '') + p.grade.toFixed(1) + ' %';
     tip.textContent = (dist / 1000).toFixed(2) + ' km · ' + Math.round(p.ele) + ' m · ' + grade;
     tip.hidden = false;
+    // The cockpit stretches the profile vertically, so x and y have their
+    // own scales there. With the default aspect the two are equal.
     const box = svg.getBoundingClientRect();
     const wrapBox = wrap.getBoundingClientRect();
     const k = box.width / VIEW_WIDTH;
+    const ky = box.height / VIEW_HEIGHT;
     const left = box.left - wrapBox.left + x(dist) * k;
-    const top = box.top - wrapBox.top + y(p.ele) * k;
+    const top = box.top - wrapBox.top + y(p.ele) * ky;
     // Keep the tooltip inside the chart box.
     const half = tip.offsetWidth / 2;
     tip.style.left = SIM.clamp(left, half + 4, wrapBox.width - half - 4) + 'px';

@@ -1,0 +1,575 @@
+/*
+ * The ride cockpit.
+ *
+ * From 1024 px up a ride in progress stops scrolling: the metrics become one
+ * divided strip, the profile and the map share one row, and the control
+ * panel keeps its height without growing a scrollbar of its own. Paused and
+ * saving count as riding, so nothing jumps under the rider's hands.
+ *
+ * Below 1024 px the page stays stacked, the metrics stick to the top while
+ * riding, and the ride buttons stay fixed at the bottom.
+ */
+
+/* --- ride state at every width -------------------------------------------- */
+
+/* A running ride announces itself: a green Pause and a live dot next to the
+   Control title. */
+body[data-ride="running"] #btn-pause {
+  background: var(--nl-live);
+  border-color: transparent;
+  color: var(--nl-bg);
+}
+
+body[data-ride="running"] #btn-pause:hover:not(:disabled) {
+  background: var(--nl-live);
+  border-color: transparent;
+  color: var(--nl-bg);
+  filter: brightness(1.08);
+}
+
+body[data-ride="running"] #control-title::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 8px;
+  border-radius: 50%;
+  background: var(--nl-live);
+  animation: live-pulse 1.6s ease-in-out infinite;
+}
+
+/* A reference ride runs on a simulation, not on a trainer reading. */
+body[data-source="reference"][data-ride="running"] #control-title::before {
+  background: var(--nl-warn);
+  animation: none;
+}
+
+/* Start has no second use while riding: Pause and Finish take the row. */
+body:is([data-ride="running"], [data-ride="saving"], [data-ride="finished"]) .ride-actions #btn-start {
+  display: none;
+}
+
+body:is([data-ride="running"], [data-ride="saving"], [data-ride="finished"]) .ride-actions {
+  grid-template-columns: 1fr 1fr;
+}
+
+/* While riding the source is fixed; the picker gives way to the chip. */
+body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #source-picker {
+  display: none;
+}
+
+body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #source-chip {
+  display: block;
+}
+
+@keyframes live-pulse {
+  50% { opacity: 0.3; }
+}
+
+/* --- phones and tablets --------------------------------------------------- */
+
+@media (max-width: 1023px) {
+  /* The eight metrics stick to the top of the screen for the whole ride. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1px;
+    padding: 0;
+    background: var(--nl-border);
+    border: 1px solid var(--nl-border);
+    border-radius: var(--nl-radius-lg);
+    overflow: hidden;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles .tile {
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 0;
+    background: var(--nl-surface);
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-name {
+    display: none;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles .tile-name-short {
+    display: inline;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-value .num {
+    font-size: clamp(22px, 6vw, 30px);
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-sub,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-unit {
+    display: none;
+  }
+
+  /* The short label carries the unit, so the cell stays one line wide. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-label {
+    font-size: 12px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-label .icon {
+    display: none;
+  }
+
+  /* The route cells stay hidden on the desk; while riding they join the
+     cluster, so the strip is four by two on a portrait phone. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles .tile.is-route {
+    display: block;
+  }
+}
+
+/* A phone held sideways: eight cells in one row. */
+@media (min-width: 760px) and (max-width: 1023px) and (max-height: 480px) {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-value .num {
+    font-size: 22px;
+  }
+}
+
+/* --- the cockpit ---------------------------------------------------------- */
+
+@media (min-width: 1024px) {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) {
+    height: 100dvh;
+    overflow: hidden;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #main {
+    min-height: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .topbar-inner {
+    padding: 4px 12px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .page {
+    position: relative;
+    max-width: 1600px;
+    height: 100%;
+    min-height: 0;
+    padding: 12px;
+    gap: 12px;
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #ble-warning,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #resume-banner {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+
+  /* Configuration gives way to the route and the controls. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .planner,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .rides,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #suggestions,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route > .panel-title {
+    display: none;
+  }
+
+  /* The metrics: one divided strip, not eight cards. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles {
+    grid-row: 1;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 1px;
+    background: var(--nl-border);
+    border: 1px solid var(--nl-border);
+    border-radius: var(--nl-radius-lg);
+    overflow: hidden;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles .tile {
+    padding: 8px 12px 10px;
+    border: 0;
+    border-radius: 0;
+    background: var(--nl-surface);
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-value {
+    margin-top: 2px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-value .num {
+    font-size: clamp(34px, 6vh, 56px);
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-sub {
+    margin-top: 2px;
+    font-size: 12px;
+  }
+
+  /* The route and the side column share the remaining height. */
+  /* The workspace has a second row for the log, so opening it shortens the
+     profile and the map instead of covering them. The control column spans
+     both rows and keeps its height. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .workspace {
+    grid-row: 3;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) minmax(380px, max(380px, 30%));
+    grid-template-rows: minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: stretch;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .col-main,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .col-side {
+    display: contents;
+  }
+
+  /* Wrappers disappear so the head, chart, legend and map become cells of
+     the route panel's own grid. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #route-result,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-card {
+    display: contents;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 8px 16px;
+    min-height: 0;
+    padding: 12px;
+    /* The desk's `order` would place the control panel first now that the
+       column wrappers are transparent, so both are placed explicitly. */
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .control {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+
+  /* The head is one line: the name, its facts, nothing else. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-head {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    align-items: center;
+    margin: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-head > div {
+    display: flex;
+    align-items: baseline;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-name {
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 16px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-meta {
+    flex: 0 1 auto;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-estimate,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) [data-action="clear-route"] {
+    display: none;
+  }
+
+  /* The profile fills its cell. The SVG stretches, and text plus cursor
+     dots are counter-scaled so they keep their true shape. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .chart {
+    grid-column: 1;
+    grid-row: 2;
+    min-width: 0;
+    min-height: 0;
+    padding: 6px;
+    container-type: size;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .chart svg {
+    width: 100%;
+    height: 100%;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .chart text {
+    font-size: 24px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .chart text,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .chart-cursor circle,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .chart-hover circle {
+    --nl-chart-ky: calc(100cqb / 100cqw * 3.2);
+    transform: scaleY(calc(1 / var(--nl-chart-ky)));
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  @supports not (width: 1cqw) {
+    body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .chart svg {
+      height: auto;
+    }
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .legend {
+    grid-column: 1;
+    grid-row: 3;
+    margin: 0;
+    font-size: 12px;
+  }
+
+  /* The map keeps the height of the profile and the legend together. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-panel {
+    position: relative;
+    grid-column: 2;
+    grid-row: 2 / 4;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    margin: 0;
+    min-height: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-frame {
+    grid-row: 1;
+    min-height: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-map {
+    height: 100%;
+    min-height: 0;
+  }
+
+  /* The map bar moves inside the map frame: zoom out, scale, zoom in, and
+     the fit button below. Text labels give way to icons. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-bar {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 2;
+    display: grid;
+    grid-template-columns: 44px auto 44px;
+    gap: 4px;
+    margin: 0;
+    padding: 4px;
+    background: var(--nl-overlay);
+    border: 1px solid var(--nl-border);
+    border-radius: var(--nl-radius);
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-bar .button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-scale {
+    min-width: 0;
+    padding: 0 4px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-bar [data-action="map-route"] {
+    grid-column: 1 / -1;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-bar-label {
+    display: none;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-recenter {
+    top: 8px;
+    right: 8px;
+    width: 44px;
+    padding: 0;
+  }
+
+  /* The control panel keeps its natural height and never grows a scrollbar
+     of its own: the panes above it are sized to fit. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .control {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(8px, 1.2vh, 14px);
+    min-height: 0;
+    max-height: 100%;
+    padding: 12px;
+    /* Only a notice above the workspace can squeeze the column this far;
+       then it scrolls rather than letting its rows overlap. */
+    overflow: hidden auto;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .control .panel-head {
+    margin: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .control .mode-pane {
+    margin: 0;
+    min-height: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .power-trim {
+    margin: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .ride-actions {
+    margin: 0;
+  }
+
+  /* Hint and status share one slot; the hint is the one that moves. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .control-status {
+    margin-top: auto;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .control-status .hint {
+    min-height: 0;
+    margin: 0;
+    font-size: 13px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .status-line {
+    margin: 2px 0 0;
+    font-size: 12px;
+  }
+
+  /* Capture off: the panel is gone and the Control head offers the toggle. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #ble-log-ride {
+    display: inline-flex;
+  }
+
+  /* Capture on: the log docks under the route, in the workspace's second
+     row, so it shortens the profile and the map instead of covering them,
+     and never takes height from the controls. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .raw {
+    display: none;
+  }
+
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .raw[open] {
+    grid-column: 1;
+    grid-row: 2;
+    display: block;
+    height: min(28dvh, 300px);
+    padding: 10px 12px;
+    overflow: hidden;
+  }
+
+  /* The tools keep one row; the lines get the rest of the panel and scroll
+     inside it. The group filter belongs to the desk, where there is room. */
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .raw-body {
+    margin-top: 8px;
+    height: calc(min(28dvh, 300px) - 72px);
+    max-height: none;
+  }
+
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .raw[open] > .raw-body {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: hidden;
+  }
+
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .raw-filters,
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .raw-legacy {
+    display: none;
+  }
+
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #ble-debug-log {
+    min-height: 0;
+    max-height: none;
+    overflow: auto;
+  }
+
+  /* Toasts move bottom left, out of the control panel's way, and rise
+     above the log while it is open. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .toasts {
+    left: 24px;
+    right: auto;
+    bottom: 24px;
+    width: min(420px, calc(100vw - 48px));
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]):has(#raw[open]) .toasts {
+    bottom: calc(24px + min(28dvh, 300px));
+  }
+
+  /* The reference note is the chip's long form; the chip already says what
+     drives the ride, and the note would push the controls at a short
+     window. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #source-note {
+    display: none;
+  }
+
+  /* Free mode: a workout must not change under the rider, so the preset,
+     the interval shape and the knobs give way to the workout preview.
+     Manual resistance stays: it can be changed during the ride. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #pane-free > .seg-picker,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #shape-picker,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #hills-knobs,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #intervals-knobs {
+    display: none;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .profile-preview {
+    margin-top: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .profile-strip {
+    height: clamp(48px, 10vh, 88px);
+  }
+}
+
+/* A narrow desktop window: the cells are tight, so their icons give way and
+   the label stays on one line. */
+@media (min-width: 1024px) and (max-width: 1199px) {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles .tile-label .icon {
+    display: none;
+  }
+}
+
+/* A narrow desktop window: the device chips give up their names, so the
+   header stays one row and the panels keep the height. */
+@media (min-width: 1024px) and (max-width: 1259px) {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .device-name,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .device[data-state="off"] .device-state {
+    display: none;
+  }
+}
+
+/* A short window: the secondary lines give way so the controls keep their
+   height. Below 600 px of height the pane scrolls as a last resort. */
+@media (min-width: 1024px) and (max-height: 640px) {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-sub,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .status-line,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .profile-axis,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #profile-total,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #trim-hint {
+    display: none;
+  }
+
+  /* The workout strip keeps its shape, a little shorter. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .profile-strip {
+    height: 44px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile {
+    padding: 6px 10px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-value .num {
+    font-size: clamp(30px, 6vh, 44px);
+  }
+}
+
+@media (min-width: 1024px) and (max-height: 599px) {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .control .mode-pane {
+    overflow: hidden auto;
+  }
+}

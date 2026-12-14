@@ -87,6 +87,8 @@
     });
     el.append(text, close);
     box.append(el);
+    // The cockpit has little room: the oldest message gives way.
+    while (box.children.length > 3) box.firstElementChild.remove();
     setTimeout(function () {
       el.remove();
     }, kind === 'danger' ? 8000 : 5000);
@@ -201,6 +203,9 @@
   rawDetails = $('#raw');
   rawLegacy = $('.raw-legacy');
   if (rawDetails) rawDetails.addEventListener('toggle', paintRaw);
+  // In the cockpit the log takes its own row, so opening or closing it
+  // changes the map box; Leaflet only watches the window and must be told.
+  if (rawDetails) rawDetails.addEventListener('toggle', function () { RouteMap.refresh(); });
   if (rawLegacy) rawLegacy.addEventListener('toggle', paintRaw);
   const logToggle = $('#ble-log-toggle');
   const logPre = $('#ble-debug-log');
@@ -235,6 +240,13 @@
     logBadge.hidden = !st.enabled;
     logToggle.setAttribute('aria-pressed', String(st.enabled));
     $('span', logToggle).textContent = st.enabled ? 'Logging on' : 'Logging off';
+    // The cockpit's pill doubles as the drawer handle: it says what capture
+    // is doing and whether the log is showing.
+    const rideButton = $('#ble-log-ride');
+    if (rideButton) {
+      rideButton.textContent = st.enabled ? 'Logging · ' + st.entries : 'Start Bluetooth log';
+      rideButton.setAttribute('aria-expanded', String(st.enabled && rawDetails.open));
+    }
     logPaintedAt = performance.now();
     logDirty = false;
   }
@@ -277,9 +289,12 @@
   });
 
   // The cockpit hides the Bluetooth panel while capture is off, so the ride
-  // layout gets its own way back in.
+  // layout gets its own way in: the first press starts capture, the next
+  // opens and closes the log drawer.
   $('#ble-log-ride').addEventListener('click', function () {
-    setLogEnabled(true);
+    if (BLELog.enabled()) rawDetails.open = !rawDetails.open;
+    else setLogEnabled(true);
+    renderLog();
   });
 
   $('[data-action="ble-log-clear"]').addEventListener('click', function () {
@@ -451,12 +466,16 @@
     // The line is always rendered (CSS reserves its height), so the ride
     // buttons never move when a warning appears.
     hint.textContent = text;
+    // Hint and status line share one slot: while the hint has something to
+    // say, the trainer report underneath would only repeat it.
+    statusLine.hidden = text !== '';
   }
 
   // The route pane's source picker: the trainer, or a reference power for a
   // ride without one.
   const sourceButtons = $$('#source-picker [data-source]');
   const sourceNote = $('#source-note');
+  const sourceChip = $('#source-chip');
 
   function renderSource(s) {
     const editable = s.status === 'idle';
@@ -470,6 +489,11 @@
       : '';
     sourceNote.textContent = text;
     sourceNote.hidden = text === '';
+    // While riding the picker is gone; the chip says what drives the ride.
+    sourceChip.textContent = reference
+      ? 'Reference power · ' + Math.round(s.refPowerW) + ' W'
+      : 'Trainer';
+    sourceChip.hidden = s.mode !== 'route';
     // A ride that has ended is frozen; a reference ride has fixed what
     // drives it, so its mode cannot change while it runs.
     const lockTabs = s.status === 'finished' || s.status === 'saving'
@@ -856,7 +880,8 @@
     setMetric('eta', s.remaining > 0 && s.avgSpeed > 0.5 ? SIM.formatDuration(s.remaining / s.avgSpeed * 1000) : null);
     setMetric('grade', signed(s.targetGrade));
     setMetric('ele', int(s.ele));
-    setMetric('remaining', one(s.remaining / 1000));
+    // A free or ERG ride has no distance left to its route.
+    setMetric('remaining', s.mode === 'route' && s.route ? one(s.remaining / 1000) : null);
     setMetric('climbLeft', int(s.climbLeft));
     setMetric('ergTarget', s.ergTarget);
     setMetric('resTarget', one(s.resistance));
@@ -879,7 +904,12 @@
     document.body.dataset.source = s.source;
     // The layout follows the ride state, so the map box changes size with
     // it. Leaflet only watches the window, so it is told here.
-    if (rideChanged) RouteMap.refresh();
+    if (rideChanged) {
+      // A ride starts with the profile unobstructed; the log drawer is one
+      // click away.
+      if (rawDetails && s.status !== 'idle') rawDetails.open = false;
+      RouteMap.refresh();
+    }
     renderControls(s);
     renderSource(s);
     renderPower(s);
@@ -1187,6 +1217,29 @@
     }
   }
 
+  // A request that resolves while a ride is running must not replace the
+  // route under it: the engine keeps the route it started with, so the
+  // profile and the map would show a different one. The check runs before
+  // the swap, so nothing in the page changes.
+  document.body.addEventListener('htmx:beforeSwap', function (event) {
+    const target = event.detail.target;
+    if (!target || target.id !== 'route-result') return;
+    const s = Ride.getState();
+    if (!rideBusy(s)) return;
+    const doc = new DOMParser().parseFromString(event.detail.serverResponse || '', 'text/html');
+    const card = doc.querySelector('.route-card');
+    const id = card ? card.dataset.routeId : null;
+    // The ride's own route is fine, and so is a clear of the empty route
+    // placeholder. A paused ride whose route is still loading accepts the
+    // card it was restored for.
+    const own = id && (id === (s.route && s.route.id) || (!s.route && id === s.resumeRouteId));
+    if (own || (!card && !s.route)) return;
+    event.detail.shouldSwap = false;
+    toast('The route cannot change during a ride.', 'danger');
+    // The saved routes list may have changed with the request that lost.
+    window.htmx.ajax('GET', '/partials/routes', { target: '#routes-list', swap: 'outerHTML' });
+  });
+
   document.body.addEventListener('htmx:afterSwap', function (event) {
     const target = event.detail.target;
     if (target.id === 'route-result') onRouteSwapped(target);
@@ -1478,6 +1531,11 @@
     }
     closeSuggestions();
     closeSettings();
+    // An open log drawer covers part of the profile, so Escape closes it.
+    if (rawDetails && rawDetails.open && document.body.dataset.ride !== 'idle') {
+      rawDetails.open = false;
+      renderLog();
+    }
   });
 
   // Keep Tab inside a dialog while it is open.

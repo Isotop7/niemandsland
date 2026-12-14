@@ -98,7 +98,9 @@ Pull requests to `main` build the image and start it once, but not publish it.
 
 Map under elevation profile follow rider and light/dark theme. **−** and **+** change zoom step (100 m, 200 m, 500 m, 1 km, 2 km, 5 km, 10 km, 20 km, 50 km, or whole route); **Route** go straight back to whole route from any step. Dragging map look around; **Recentre** on map follow rider again. Point at map put circle on route line and move circle on height profile; point at profile move circle on map too. Profile colour climbs, flat stretches, descents.
 
-*Bluetooth data* panel show last trainer packet as hex with its flags and parsed fields, plus log of every command sent to trainer. Press **Logging off** to record everything the app sees over Bluetooth — every notification, control point write and reply with timings, connection reads, reconnects and swallowed errors — then **Copy** or **Download** it as a text file. Recording stays on across reloads and keeps the panel visible during a ride. First place look if device behave differently.
+*Bluetooth data* panel show last trainer packet as hex with its flags and parsed fields, plus log of every command sent to trainer. Press **Logging off** to record everything the app sees over Bluetooth — every notification, control point write and reply with timings, connection reads, reconnects and swallowed errors — then **Copy** or **Download** it as a text file. Recording stays on across reloads; during a ride it opens as a panel under the elevation profile, from the **Logging** button in the Control panel head. First place look if device behave differently.
+
+While a ride runs on a wide screen the page becomes a cockpit that fits the screen without scrolling: eight live numbers in one strip, the elevation profile beside the map, and the controls in a column that keeps Pause and Finish in reach. On a phone or tablet the numbers stick to the top and Pause and Finish stay pinned to the bottom.
 
 ## Suggested loops
 

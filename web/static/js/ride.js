@@ -1031,6 +1031,9 @@
       refPowerW: riding ? state.refPowerW : settings.estPowerW,
       estPowerW: settings.estPowerW,
       route: route,
+      // The route a restored ride is waiting for; app.js lets exactly that
+      // card through while the ride is paused without a route.
+      resumeRouteId: state.resumeRouteId,
       dist: state.dist,
       length: length,
       remaining: route ? Math.max(0, length - state.dist) : 0,
