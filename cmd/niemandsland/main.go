@@ -21,6 +21,7 @@ import (
 	"niemandsland/internal/cli"
 	"niemandsland/internal/server"
 	"niemandsland/internal/tlscert"
+	"niemandsland/internal/version"
 )
 
 func main() {
@@ -37,6 +38,7 @@ func main() {
 	for _, warning := range warnings {
 		logger.Printf("config: %s", warning)
 	}
+	logger.Printf("Niemandsland %s", version.Version)
 
 	cert, key, err := certificate(opts.CertFile, opts.KeyFile, opts.DataDir, logger)
 	if err != nil {
