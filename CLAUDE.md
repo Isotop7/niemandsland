@@ -11,7 +11,7 @@ task run                      # go run ./cmd/niemandsland -addr 127.0.0.1:8443 -
 task run ADDR=0.0.0.0:8443    # run tasks take ADDR and DATA variables
 task build                    # go build -o niemandsland ./cmd/niemandsland
 task test                     # go test ./...
-task test:js                  # node --test web/static/js/{ftms,sim,profiles,map,blelog}.test.js
+task test:js                  # node --test web/static/js/{ftms,sim,profiles,map,blelog,ride}.test.js
 task check                    # gofmt -l . && go vet ./...
 task e2e                      # builds, runs on 127.0.0.1:8444 with .e2e-data, drives e2e/e2e.js
 task clean                    # removes the binary and .e2e-data
@@ -48,7 +48,7 @@ Go 1.22, standard library only, no dependencies. `web/embed.go` embeds templates
 - `ftms.js`, `blelog.js`, `sim.js`, `profiles.js`, `map.js` are UMD and free of DOM and Bluetooth, which is why they run under `node --test`. Everything protocol-level (UUIDs, packet layouts, control point opcodes) is in `ftms.js`.
 - `ble.js` owns GATT connections, reconnection, and the control point write queue: one write at a time, each waiting for the trainer's indication with a 4 s timeout. Every interesting event also goes through its `trace()` helper into `BLELog`; the helper returns after one boolean test while logging is off.
 - `blelog.js` is the optional debug capture behind the *Bluetooth data* panel: two capped rings (60 000 notifications, 10 000 events), flat pre-formatted entries, enable state in `localStorage` (`niemandsland.bleDebug`). `ble.js` logs every notification with its raw hex, both directions of the control point with latency and timeouts, connect-time reads, reconnects and every error `optional()` would otherwise swallow. `app.js` repaints the log at most four times a second while the panel is open and offers Copy, Download and Clear. While recording, `body[data-ble-log="on"]` keeps the panel visible during a ride (`app.css`, ride layout block) — the default cockpit hides it. The panel body is capped and scrolls (52dvh outside a ride; 14dvh in the cockpit, where the log comes before its tools), so it never covers the ride controls; the older packet and control point views sit behind a closed *Older packet views* disclosure. The log is not persisted: download before reloading.
-- `ride.js` is the ride engine: state machine (`idle`, `running`, `paused`, `saving`), a 250 ms tick, one recorded sample per second, trainer control once per second, autosave to `localStorage` every 10 s.
+- `ride.js` is the ride engine: state machine (`idle`, `running`, `paused`, `saving`), a 250 ms tick, one recorded sample per second, trainer control once per second, autosave to `localStorage` every 10 s. `state.source` (`trainer` or `reference`) is orthogonal to `state.mode` and says what drives a route ride. The source picker in the Route pane chooses it; it is fixed at the start of a ride and returns to `trainer` after a save. A reference ride needs no trainer: distance advances at `SIM.referenceSpeed` from the settings' estimate power (snapshotted at `start()`), and every trainer command is skipped, including when a trainer connects or drops mid-ride. Strap heart rate and the cadence sensor still record; the name gets a `(reference power N W)` suffix.
 - `chart.js` moves the ride cursor and the hover circle on the server-rendered SVG; `app.js` wires DOM, htmx events, toasts and the settings dialog, and links the profile's hover to the map's (`Chart.onHover` ↔ `RouteMap.onHover`).
 - `map.js` has two views: `setRoute` for the active route (line, pins, rider, hover circle) and `setRoutes` for the candidate overview (one line per loop, start pin only, `highlightRoute` from card hover). `setPosition` and `setHover` are inert in the overview. The active route stays loaded while suggestions are shown; dismiss restores its map.
 - The planner has two tabs, `#tab-plan` and `#tab-suggest`, both inside one `#route-form`. From is shared; the plan pane holds Via, To and the profile, the suggest pane holds length and intensity. `setPlannerTab` toggles `#pane-plan`/`#pane-suggest`, toggles To's `required` and aborts a suggestion request if the rider leaves the tab. From 1024px up `#route-form` itself is the grid: in Plan mode `#pane-plan` is `display: contents`, so From (two columns) and Via share the first row and To, the bike profile and the Plan route button share the second; in Suggest mode From takes the whole row and `#pane-suggest` keeps its own three columns below. `data-planner` on the form carries the mode to the CSS. The ride-mode tabs share the `.mode-tabs` styling but are scoped to `#control`; never select `.mode-tabs` globally.
@@ -70,7 +70,7 @@ Point `i` is at distance `i * step`; the last point sits exactly at `length`. `S
 
 ### Gradient control
 
-Grade comes from the profile at the current distance, is clamped to the settings' maximum grade and the trainer's inclination range, eased 60 % of the way per control step, then sent with *Set Indoor Bike Simulation Parameters*. If the trainer answers "not supported", the engine remembers that and maps grade linearly onto *Set Target Resistance Level*. Distance integrates the trainer's reported speed; without a speed reading it is derived from power with `SIM.virtualSpeed`.
+Grade comes from the profile at the current distance, is clamped to the settings' maximum grade and the trainer's inclination range, eased 60 % of the way per control step, then sent with *Set Indoor Bike Simulation Parameters*. If the trainer answers "not supported", the engine remembers that and maps grade linearly onto *Set Target Resistance Level*. Distance integrates the trainer's reported speed; without a speed reading it is derived from power with `SIM.virtualSpeed`. A reference ride instead uses `SIM.referenceSpeed`, the same clamp (1 m/s to 60 km/h) the route time estimate uses, so a playback lasts about as long as the estimate on the card.
 
 ### Free-mode profiles
 
@@ -101,7 +101,7 @@ The whole feature is Go plus the existing card pipeline; `internal/suggest` is t
 
 ### Settings
 
-`data/settings.json` holds rider and bike weight, maximum grade, rolling resistance, estimate power and the BRouter URL. The page embeds them as JSON in `#boot` (`data-boot`); `app.js` passes the simulation values to `Ride.setSettings`. The wind coefficient is derived on the server: `0.0044 * (rider + bike)` kg. The BRouter URL is read per request, so a settings change applies to the next route without a restart.
+`data/settings.json` holds rider and bike weight, maximum grade, rolling resistance, estimate power and the BRouter URL. The page embeds them as JSON in `#boot` (`data-boot`); `app.js` passes the simulation values to `Ride.setSettings`. The estimate power doubles as the reference power of a ride without a trainer, so it must not be labelled as estimate-only. The wind coefficient is derived on the server: `0.0044 * (rider + bike)` kg. The BRouter URL is read per request, so a settings change applies to the next route without a restart.
 
 Map tiles never reach the browser from the provider: `internal/tiles` fetches `/tiles/osm/{z}/{x}/{y}.png` from a fixed OpenStreetMap URL, caches it under `data/tiles/osm/`, and serves it; the CSP stays `img-src 'self'`. There is one tile set; the dark theme inverts `.leaflet-tile-pane` with the `--nl-map-filter` token in `app.css`, so `map.js` reads `data-theme` from `<html>` and `RouteMap.setTheme` only records it. Cached tiles are served when the provider is unreachable.
 
@@ -112,7 +112,8 @@ The cockpit is dark by default and has a light theme for daylight. The colours a
 ## Testing conventions
 
 - Go tests never reach the network. `internal/geo` tests point `BRouter` and `Photon` structs at an `httptest` server. `internal/server` tests build the app with `Config.PhotonURL` and `Config.HTTPClient` from fakes, and save the fake BRouter URL as the `BRouterURL` setting, because that setting decides where routes are planned.
-- The e2e test installs a fake `navigator.bluetooth` with `addInitScript` (simulated FTMS trainer and heart rate strap), then rides, saves, downloads the FIT file and audits layout at four screen sizes.
+- The e2e test installs a fake `navigator.bluetooth` with `addInitScript` (simulated FTMS trainer and heart rate strap), then rides, saves, downloads the FIT file and audits layout at four screen sizes. Its reference-power section runs without a trainer and fast-forwards by replacing `window.SIM.referenceSpeed`; that only works because `ride.js` calls it as a property of `SIM`, and the substitute stays at 140 m/s because `ride.Validate` rejects speeds over 150 m/s.
+- `ride.js` has no UMD wrapper but is an IIFE reading `globalThis`, so `ride.test.js` loads it with `require` after stubbing `BLE`, `localStorage`, `fetch`, `setInterval` (to capture the tick) and `Date.now` (manual clock). Each test loads a fresh engine via `delete require.cache`.
 
 ## Constraints
 

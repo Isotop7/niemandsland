@@ -12,6 +12,7 @@ Built for Van Rysel D100, but speaks standard Bluetooth Fitness Machine Service,
 
 - **Routes**: address search (Photon), bike routing with elevation (BRouter). Both free, no API key. Profile resampled to equal 20 m steps and smoothed, so resistance change gradual.
 - **Suggested loops**: pick a length and easy, moderate or hard. App asks BRouter for loops from the start point, measures how much each one climbs, and shows the three closest. Pick one → normal route card.
+- **Reference power**: ride a route with no trainer. The Route pane offers *Trainer* or *Reference power*; the second plays the route at the power set in settings, and the saved ride is marked `(reference power N W)`.
 - **Trainer control** over Web Bluetooth (FTMS):
   - *Route*: trainer simulate gradient of route at your position.
   - *ERG*: hold target power.
@@ -19,7 +20,7 @@ Built for Van Rysel D100, but speaks standard Bluetooth Fitness Machine Service,
 - **Sensors**: heart rate strap (Bluetooth HRS), optional cadence sensor (CSC). Every field trainer send shown, raw packets one click away.
 - **Recording**: one sample per second. Ride end → server write FIT file; download it, upload to Strava.
 - **Map**: route on OpenStreetMap tiles, with start, finish, your position. The dark theme inverts the tile pane. Zoom set in metres (100 m up to 50 km, or whole route), stay there while map follow you.
-- **Time estimate**: route card show how long route take at power set in settings.
+- **Time estimate**: route card show how long route take at power set in settings. Same power play the route at reference power.
 - **Favourite places**: star next to From, Via or To saves place in that field; same star later fills any of the three fields with it.
 - **Extras**: saved routes, ride list, autosave in browser so reload not lose ride, screen wake lock while riding.
 
@@ -178,7 +179,7 @@ Server render HTML, htmx swap fragments (routes, suggestions, rides, settings, f
 
 ```sh
 task test       # go test ./...
-task test:js    # node --test web/static/js/{ftms,sim,map}.test.js
+task test:js    # node --test web/static/js/{ftms,sim,profiles,map,blelog,ride}.test.js
 ```
 
 Go tests cover FIT encoder (including round trip through small reader), profile builder, both upstream clients against fake servers, stores, certificate, every HTTP handler. JavaScript tests cover FTMS packet parser, control point commands, simulation helpers, map zoom maths; need Node 18 or newer, not required to run app.

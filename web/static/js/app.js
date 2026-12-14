@@ -371,7 +371,10 @@
 
   function renderControls(s) {
     const cap = BLE.capabilities();
+    // The trainer is needed unless the route is played at reference power.
+    const reference = s.mode === 'route' && s.source === 'reference';
     const ready = cap.connected && cap.controlPoint;
+    const canStart = reference ? !!s.route : ready;
     const idle = s.status === 'idle';
     const paused = s.status === 'paused';
     const running = s.status === 'running';
@@ -379,20 +382,54 @@
 
     // Only the label changes: the play icon in front of it must survive.
     startLabel.textContent = paused ? 'Resume' : 'Start';
-    startButton.disabled = saving || !(idle || paused) || !ready;
+    startButton.disabled = saving || !(idle || paused) || !canStart;
     pauseButton.disabled = !running;
     finishButton.disabled = idle || saving;
 
     // The status line already says that no trainer is connected; only
     // problems the rider can act on deserve a second line here.
     let text = '';
-    if (!cap.connected) text = '';
-    else if (!cap.controlPoint) text = 'This trainer cannot be controlled.';
+    if (reference) {
+      if (!s.route) text = idle ? 'Load a route to ride at reference power.' : 'The route of this ride is not loaded.';
+    } else if (!cap.connected) {
+      text = s.mode === 'route' ? 'Connect a trainer, or pick Reference power.' : 'Connect a trainer to start.';
+    } else if (!cap.controlPoint) text = 'This trainer cannot be controlled.';
     else if (s.controlError) text = 'Trainer: ' + s.controlError;
     else if (idle && s.mode === 'route' && !s.route) text = 'No route loaded: the ride will be free.';
     hint.textContent = text;
     hint.hidden = text === '';
   }
+
+  // The route pane's source picker: the trainer, or a reference power for a
+  // ride without one.
+  const sourceButtons = $$('#source-picker [data-source]');
+  const sourceNote = $('#source-note');
+
+  function renderSource(s) {
+    const editable = s.status === 'idle';
+    syncSegPicker(sourceButtons, 'source', s.source);
+    sourceButtons.forEach(function (button) {
+      button.disabled = !editable;
+    });
+    const reference = s.mode === 'route' && s.source === 'reference';
+    const text = reference
+      ? 'Simulated at ' + Math.round(s.refPowerW) + ' W, the power for time estimates in Settings. No trainer is used; a heart rate strap and cadence sensor still record.'
+      : '';
+    sourceNote.textContent = text;
+    sourceNote.hidden = text === '';
+    // A reference ride has fixed what drives it, so its mode cannot change.
+    const lockTabs = s.source === 'reference' && !editable;
+    $$('#control .mode-tabs [role="tab"]').forEach(function (tab) {
+      tab.disabled = lockTabs;
+    });
+  }
+
+  sourceButtons.forEach(function (button) {
+    button.addEventListener('click', function () {
+      Ride.setSource(button.dataset.source);
+      render();
+    });
+  });
 
   startButton.addEventListener('click', function () {
     try {
@@ -732,10 +769,19 @@
     const rideChanged = document.body.dataset.ride !== s.status;
     document.body.dataset.ride = s.status;
     document.body.dataset.mode = s.mode;
+    document.body.dataset.source = s.source;
     // The layout follows the ride state, so the map box changes size with
     // it. Leaflet only watches the window, so it is told here.
     if (rideChanged) RouteMap.refresh();
     renderControls(s);
+    renderSource(s);
+    // Without a trainer there is nothing to report, but a reference ride has
+    // to say where its numbers come from.
+    if (!statusParts.trainer) {
+      statusLine.textContent = s.mode === 'route' && s.source === 'reference'
+        ? 'No trainer used: the ride is simulated.'
+        : 'No trainer connected.';
+    }
     updateProfile(s);
     updateSuggestAvailability(s);
     // A ride owns the map: candidate loops give way when one starts.
@@ -782,6 +828,7 @@
     render();
   });
   Ride.on('mode', renderMode);
+  Ride.on('source', render);
   Ride.on('target', render);
   Ride.on('route', render);
   Ride.on('route-complete', function () {
@@ -1197,7 +1244,8 @@
       const b = JSON.parse(el.dataset.boot);
       Ride.setSettings(b);
       estimate = {
-        powerW: Number(b.estPowerW),
+        // The engine sanitises the power; the card estimate uses the same value.
+        powerW: Ride.getState().estPowerW,
         massKg: Number(b.riderKg) + Number(b.bikeKg),
         crr: Number(b.crr),
         cw: Number(b.cw),
@@ -1306,7 +1354,8 @@
     const minutes = Math.round(Number(saved.timerMs) / 60000);
     const text = $('#resume-text');
     text.textContent = 'An unfinished ride is saved in this browser: ' + km + ' km in ' + minutes + ' min'
-      + (saved.routeName ? ' on ' + saved.routeName : '') + '.';
+      + (saved.routeName ? ' on ' + saved.routeName : '')
+      + (saved.source === 'reference' ? ' at reference power' : '') + '.';
     resumeBanner.hidden = false;
   }
 
@@ -1320,7 +1369,9 @@
     if (saved.routeId) {
       window.htmx.ajax('GET', '/routes/' + encodeURIComponent(saved.routeId), { target: '#route-result', swap: 'innerHTML' });
     }
-    toast('Ride restored in the paused state. Check your trainer, then resume.');
+    toast(saved.source === 'reference'
+      ? 'Ride restored in the paused state. Press Resume to continue.'
+      : 'Ride restored in the paused state. Check your trainer, then resume.');
   });
 
   $('#discard-ride').addEventListener('click', function () {

@@ -231,6 +231,11 @@
         </div>
 
         <div class="mode-pane" id="pane-route" role="tabpanel" aria-labelledby="tab-route">
+          <div class="seg-picker is-two" id="source-picker" role="group" aria-label="Route ride source">
+            <button type="button" class="seg-option" data-source="trainer" aria-pressed="true">Trainer</button>
+            <button type="button" class="seg-option" data-source="reference" aria-pressed="false">Reference power</button>
+          </div>
+          <p class="hint" id="source-note" hidden></p>
           <dl class="readout">
             <div><dt>Speed</dt><dd><span data-metric="speed">–</span><span class="unit">km/h</span></dd></div>
             <div><dt>Elevation</dt><dd><span data-metric="ele">–</span><span class="unit">m</span></dd></div>

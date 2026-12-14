@@ -23,7 +23,7 @@ type Settings struct {
 	BikeKG     float64 `json:"bikeKg"`
 	MaxGrade   float64 `json:"maxGrade"`  // percent, clamps the route grade
 	Crr        float64 `json:"crr"`       // coefficient of rolling resistance
-	EstPowerW  float64 `json:"estPowerW"` // watts, for route time estimates only
+	EstPowerW  float64 `json:"estPowerW"` // watts, for route time estimates and reference-power rides
 	BRouterURL string  `json:"brouterUrl"`
 }
 

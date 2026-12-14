@@ -34,7 +34,7 @@ tasks:
   test:js:
     desc: Run the JavaScript unit tests (needs Node 18 or newer)
     cmds:
-      - node --test web/static/js/ftms.test.js web/static/js/sim.test.js web/static/js/profiles.test.js web/static/js/map.test.js web/static/js/blelog.test.js
+      - node --test web/static/js/ftms.test.js web/static/js/sim.test.js web/static/js/profiles.test.js web/static/js/map.test.js web/static/js/blelog.test.js web/static/js/ride.test.js
 
   check:
     desc: Check formatting and run go vet
