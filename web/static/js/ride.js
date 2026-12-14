@@ -86,7 +86,7 @@
     // What drives a route ride: the trainer, or a fixed reference power when
     // no trainer is used. Fixed at the start of a ride.
     source: 'trainer', // trainer | reference
-    refPowerW: DEFAULT_REF_POWER, // snapshot taken when the ride starts
+    refPowerW: DEFAULT_REF_POWER, // set on the plan screen, frozen by the ride
     route: null,
     dist: 0, // metres, odometer of the ride
     elapsedMs: 0,
@@ -619,6 +619,10 @@
 
   function setSettings(next) {
     if (!next) return;
+    // How the reference power sits relative to the settings decides whether a
+    // new estimate applies: an untouched value follows Settings, a rider's
+    // adjustment on the plan screen survives an unrelated settings change.
+    const wasEst = state.refPowerW === settings.estPowerW;
     settings = {
       riderKg: Number(next.riderKg),
       bikeKg: Number(next.bikeKg),
@@ -627,6 +631,7 @@
       cw: Number(next.cw),
       estPowerW: refPower(next.estPowerW),
     };
+    if (state.status === 'idle' && wasEst) state.refPowerW = settings.estPowerW;
     // A lower maximum grade narrows the profile; the clock keeps its place.
     if (state.profilePreset) {
       state.profile = PROFILES.build(state.profilePreset, state.profileParams, settings.maxGrade);
@@ -671,9 +676,9 @@
       }
     }
     resetRide();
-    // The power is fixed at the start, so a settings change mid-ride cannot
-    // rewrite the recorded watts.
-    state.refPowerW = settings.estPowerW;
+    // The reference power is whatever the plan screen shows; setSettings()
+    // leaves it alone once the ride is no longer idle, so a later settings
+    // change cannot rewrite the recorded watts.
     // The first block of a profile starts gently: the easing ramps from 0 %.
     if (state.mode === 'free' && state.profile) state.sentGrade = 0;
     const now = Date.now();
@@ -1028,7 +1033,7 @@
       status: state.status,
       mode: state.mode,
       source: state.source,
-      refPowerW: riding ? state.refPowerW : settings.estPowerW,
+      refPowerW: state.refPowerW,
       estPowerW: settings.estPowerW,
       route: route,
       // The route a restored ride is waiting for; app.js lets exactly that

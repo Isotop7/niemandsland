@@ -1150,6 +1150,12 @@ async function run() {
   check(await page.locator('#source-note').isVisible(), 'the pane says the ride is simulated');
   check((await page.locator('#source-note').textContent()).indexOf('150 W') >= 0, 'the note names the reference power');
   check(await page.locator('#btn-start').isEnabled(), 'Start is enabled without a trainer on reference power');
+  // The plan screen already sets the power the ride will play at.
+  await page.click('[data-action="power-plus"]');
+  check(await page.locator('[data-metric="refPowerW"]').textContent() === '160', 'reference power rises by 10 W while planning');
+  check((await page.locator('#source-note').textContent()).indexOf('160 W') >= 0, 'the note follows the plan-screen reference power');
+  await page.click('[data-action="power-reset"]');
+  check(await page.locator('[data-metric="refPowerW"]').textContent() === '150', 'Reset restores the reference power while planning');
 
   const refWrites = await page.evaluate(function () { return window.__mock.writes.length; });
   await page.click('#btn-start');

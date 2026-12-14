@@ -395,6 +395,36 @@ test('the reference power comes from the settings and is sanitised', () => {
   }
 });
 
+test('the plan screen sets the reference power the ride starts at', () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(1000));
+    h.Ride.setSource('reference');
+    assert.equal(h.Ride.getState().refPowerW, 150);
+    assert.equal(h.Ride.adjustPower(10), true);
+    assert.equal(h.Ride.getState().refPowerW, 160);
+    h.Ride.start();
+    assert.equal(h.Ride.getState().refPowerW, 160);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a settings change keeps an adjusted reference power while idle', () => {
+  const h = loadRide();
+  try {
+    h.Ride.setSettings({ riderKg: 75, bikeKg: 10, maxGrade: 10, crr: 0.004, cw: 0.374, estPowerW: 200 });
+    h.Ride.setSource('reference');
+    assert.equal(h.Ride.getState().refPowerW, 200);
+    assert.equal(h.Ride.adjustPower(10), true);
+    assert.equal(h.Ride.getState().refPowerW, 210);
+    h.Ride.setSettings({ riderKg: 75, bikeKg: 10, maxGrade: 10, crr: 0.004, cw: 0.374, estPowerW: 220 });
+    assert.equal(h.Ride.getState().refPowerW, 210);
+  } finally {
+    h.cleanup();
+  }
+});
+
 // --- power adjustment -----------------------------------------------------
 
 const MASS = 85;
