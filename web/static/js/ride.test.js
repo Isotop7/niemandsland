@@ -40,8 +40,19 @@ function loadRide(options) {
   const writes = [];
   const controls = [];
   const requests = [];
+  const held = [];
   const trainer = { connected: !!opts.trainer };
   const store = new Map(opts.store || []);
+  const ranges = Object.assign({ inclination: { min: -10, max: 10 } }, opts.ranges || {});
+  // A control command that only settles when the test releases it.
+  function command(kind, args) {
+    writes.push(kind === 'sim' ? 'sim' : kind);
+    controls.push({ kind: kind, args: Array.prototype.slice.call(args) });
+    if (opts.holdControl) {
+      return new Promise(function (resolve) { held.push(resolve); });
+    }
+    return Promise.resolve();
+  }
 
   globalThis.SIM = SIM;
   globalThis.PROFILES = PROFILES;
@@ -53,10 +64,10 @@ function loadRide(options) {
       return {
         connected: trainer.connected,
         controlPoint: trainer.connected,
-        simulation: true,
-        resistance: true,
+        simulation: opts.simulation !== false,
+        resistance: opts.resistance !== false,
         power: true,
-        ranges: { inclination: { min: -10, max: 10 } },
+        ranges: ranges,
       };
     },
     control: {
@@ -67,21 +78,9 @@ function loadRide(options) {
       pause() { writes.push('pause'); return Promise.resolve(); },
       stop() { writes.push('stop'); return Promise.resolve(); },
       reset() { writes.push('reset'); return Promise.resolve(); },
-      setSimulation() {
-        writes.push('sim');
-        controls.push({ kind: 'sim', args: Array.prototype.slice.call(arguments) });
-        return Promise.resolve();
-      },
-      setResistance() {
-        writes.push('resistance');
-        controls.push({ kind: 'resistance', args: Array.prototype.slice.call(arguments) });
-        return Promise.resolve();
-      },
-      setPower() {
-        writes.push('power');
-        controls.push({ kind: 'power', args: Array.prototype.slice.call(arguments) });
-        return Promise.resolve();
-      },
+      setSimulation() { return command('sim', arguments); },
+      setResistance() { return command('resistance', arguments); },
+      setPower() { return command('power', arguments); },
     },
   };
   globalThis.localStorage = {
@@ -156,6 +155,10 @@ function loadRide(options) {
     },
     emit(evt, payload) {
       (handlers[evt] || []).forEach(function (fn) { fn(payload); });
+    },
+    release() {
+      const list = held.splice(0, held.length);
+      list.forEach(function (resolve) { resolve(); });
     },
     cleanup() {
       Date.now = realNow;
@@ -431,6 +434,9 @@ test('power steps trim the grade of a route ride', async () => {
     assert.equal(h.Ride.adjustPower(-10), true);
     assert.equal(h.Ride.adjustPower(-10), true);
     assert.equal(h.Ride.getState().powerTrim, -20);
+    // Let the control write started by the step settle: a second write while
+    // one is in flight is dropped, by design.
+    await flush();
 
     await rideSecond(h, 230, 0);
     await rideSecond(h, 230, Number(lastSim(h)[1]));
@@ -449,6 +455,83 @@ test('power steps trim the grade of a route ride', async () => {
     assert.ok(Math.abs(Number(lastSim(h)[1])) < 0.05, 'sent grade ' + lastSim(h)[1]);
   } finally {
     h.cleanup();
+  }
+});
+
+test('an unchanged grade is not re-sent every second', async () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(gradedRoute(3000, 0));
+    h.Ride.start();
+    await flush();
+    const sent = function () {
+      return h.controls.filter(function (c) { return c.kind === 'sim'; }).length;
+    };
+    assert.equal(sent(), 1);
+    h.emit('bike', { data: { present: { speed: true, power: true }, speed: 30, power: 200 } });
+    h.advance(4000);
+    await flush();
+    assert.equal(sent(), 1, 'the same grade was written again');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a control write still in flight is not stacked', async () => {
+  const h = loadRide({ trainer: true, holdControl: true });
+  try {
+    h.Ride.setRoute(gradedRoute(3000, 0));
+    h.Ride.start();
+    await flush();
+    assert.equal(h.controls.length, 1);
+    // Seconds pass while the trainer has not answered: one write only.
+    h.advance(3000);
+    await flush();
+    assert.equal(h.controls.length, 1);
+    h.release();
+    await flush();
+    h.advance(1000);
+    await flush();
+    assert.equal(h.controls.length, 1, 'an unchanged grade is still skipped');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('trainer ranges decide the targets it is sent', async () => {
+  // No simulation: grade maps onto the resistance range the trainer reports.
+  const res = loadRide({ trainer: true, simulation: false, ranges: { resistance: { min: 0, max: 100 } } });
+  try {
+    res.Ride.setRoute(gradedRoute(3000, 10));
+    res.Ride.start();
+    await flush();
+    const levels = res.controls.filter(function (c) { return c.kind === 'resistance'; });
+    assert.equal(levels.length, 1);
+    assert.equal(levels[0].args[0], 100, 'a 0-100 trainer is not driven on 0-10');
+  } finally {
+    res.cleanup();
+  }
+
+  const erg = loadRide({ trainer: true, ranges: { power: { min: 50, max: 300 } } });
+  try {
+    erg.Ride.setMode('erg');
+    erg.Ride.setErgTarget(500);
+    assert.equal(erg.Ride.getState().ergTarget, 300);
+    erg.Ride.setErgTarget(10);
+    assert.equal(erg.Ride.getState().ergTarget, 50);
+  } finally {
+    erg.cleanup();
+  }
+
+  const manual = loadRide({ trainer: true, ranges: { resistance: { min: 0, max: 100 } } });
+  try {
+    manual.Ride.setMode('free');
+    manual.Ride.setResistance(50);
+    assert.equal(manual.Ride.getState().resistance, 50);
+    manual.Ride.setResistance(200);
+    assert.equal(manual.Ride.getState().resistance, 100);
+  } finally {
+    manual.cleanup();
   }
 });
 

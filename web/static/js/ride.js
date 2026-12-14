@@ -116,6 +116,12 @@
     profileSeconds: 0,
     simUnsupported: false,
     controlError: '',
+    // One control exchange at a time; the trainer is polled once a second and
+    // a slow answer must not stack a queue behind it.
+    controlInFlight: false,
+    // The last command actually acknowledged, so an unchanged target is not
+    // re-sent and does not need an indication.
+    lastControlKey: null,
     resumeRouteId: null,
     // Why the ride ended and what it recorded: frozen when finish() runs, so
     // the summary in the dialog is what gets saved even minutes later.
@@ -301,11 +307,23 @@
     emit('control-error', state.controlError);
   }
 
+  // Skip a command whose target has not changed since the last acknowledged
+  // one: fewer writes, fewer indications to lose, quieter debug log.
+  async function sendControl(key, write) {
+    if (state.lastControlKey === key) return;
+    await write();
+    state.lastControlKey = key;
+  }
+
   async function applyControl() {
     // A reference ride never drives a trainer, even if one connects mid-ride.
     if (isReference()) return;
     const cap = BLE.capabilities();
     if (!cap.connected || !cap.controlPoint) return;
+    // A write that is still waiting for its indication must not collect a
+    // second one; the next tick tries again.
+    if (state.controlInFlight) return;
+    state.controlInFlight = true;
     state.lastControlAt = Date.now();
     try {
       const wanted = wantedGrade();
@@ -316,10 +334,13 @@
         // Ease towards the target so the resistance never jumps.
         state.sentGrade = state.sentGrade == null ? wanted : state.sentGrade + (wanted - state.sentGrade) * 0.6;
         if (cap.simulation && !state.simUnsupported) {
+          // 0.01 % is the protocol resolution; a coarser write loses part
+          // of a 10 W step at speed.
+          const grade = round(state.sentGrade, 2);
           try {
-            // 0.01 % is the protocol resolution; a coarser write loses part
-            // of a 10 W step at speed.
-            await BLE.control.setSimulation(0, round(state.sentGrade, 2), settings.crr, settings.cw);
+            await sendControl('sim:' + grade + ':' + settings.crr + ':' + settings.cw, function () {
+              return BLE.control.setSimulation(0, grade, settings.crr, settings.cw);
+            });
           } catch (err) {
             if (/not supported/i.test(err.message)) {
               // Remember the refusal and fall back to resistance below.
@@ -331,20 +352,49 @@
         }
         if (!cap.simulation || state.simUnsupported) {
           if (!cap.resistance) throw new Error('This trainer accepts no resistance commands.');
-          const level = SIM.resistanceForGrade(state.sentGrade, limits, 0, 10);
-          await BLE.control.setResistance(round(level, 1));
+          const level = round(resistanceLevel(state.sentGrade, limits, cap), 1);
+          await sendControl('res:' + level, function () {
+            return BLE.control.setResistance(level);
+          });
         }
       } else if (state.mode === 'erg') {
         if (!cap.power) throw new Error('This trainer has no power target.');
-        await BLE.control.setPower(state.ergTarget);
+        const range = powerRange(cap);
+        const watts = SIM.clamp(state.ergTarget, range.lo, range.hi);
+        await sendControl('erg:' + watts, function () {
+          return BLE.control.setPower(watts);
+        });
       } else {
         if (!cap.resistance) throw new Error('This trainer has no resistance target.');
-        await BLE.control.setResistance(state.resistance);
+        await sendControl('res:' + state.resistance, function () {
+          return BLE.control.setResistance(state.resistance);
+        });
       }
       state.controlError = '';
     } catch (err) {
       reportControlError(err);
+    } finally {
+      state.controlInFlight = false;
     }
+  }
+
+  // The resistance range the trainer reports, or the FTMS default when it
+  // reports none. A 0-100 trainer must not be driven on 0-10.
+  function resistanceRange(cap) {
+    const r = cap.ranges && cap.ranges.resistance;
+    if (r && r.max > r.min) return { lo: r.min, hi: r.max };
+    return { lo: 0, hi: 25.5 };
+  }
+
+  function powerRange(cap) {
+    const r = cap.ranges && cap.ranges.power;
+    if (r && r.max > r.min) return { lo: Math.max(0, r.min), hi: r.max };
+    return { lo: 0, hi: 2000 };
+  }
+
+  function resistanceLevel(grade, limits, cap) {
+    const range = resistanceRange(cap);
+    return SIM.resistanceForGrade(grade, limits, range.lo, range.hi);
   }
 
   // Flat and free: 0 % grade and no wind, or no resistance on a trainer
@@ -354,6 +404,9 @@
     if (cap.simulation && !state.simUnsupported) await BLE.control.setSimulation(0, 0, settings.crr, settings.cw);
     else if (cap.resistance) await BLE.control.setResistance(0);
     state.sentGrade = null;
+    // The trainer is somewhere else now, so the next target is never a
+    // duplicate of the last acknowledged one.
+    state.lastControlKey = null;
   }
 
   async function applyNeutral() {
@@ -495,13 +548,17 @@
   }
 
   function setErgTarget(watts) {
-    state.ergTarget = SIM.clamp(Math.round(watts), 0, 2000);
+    // The trainer's own range decides what is accepted; a target above its
+    // maximum would be refused every second.
+    const range = powerRange(BLE.capabilities());
+    state.ergTarget = SIM.clamp(Math.round(watts), range.lo, range.hi);
     if (state.status === 'running' && state.mode === 'erg') applyControl();
     emit('target', state.ergTarget);
   }
 
   function setResistance(level) {
-    state.resistance = SIM.clamp(round(level, 1), 0, 25.5);
+    const range = resistanceRange(BLE.capabilities());
+    state.resistance = SIM.clamp(round(level, 1), range.lo, range.hi);
     if (state.status === 'running' && state.mode === 'free') applyControl();
     emit('target', state.resistance);
   }
@@ -588,6 +645,8 @@
     state.stats = SIM.newStats();
     state.sentGrade = null;
     state.controlError = '';
+    state.controlInFlight = false;
+    state.lastControlKey = null;
     state.lastSampleAt = 0;
     state.lastControlAt = 0;
     state.lastAutosaveAt = 0;
@@ -658,6 +717,9 @@
     state.lastWall = now;
     state.lastSampleAt = now;
     state.lastControlAt = 0;
+    // The trainer was neutralised for the pause; the first target after the
+    // resume must go out even if it matches the pre-pause one.
+    state.lastControlKey = null;
     pushEvent('start', now);
     if (!isReference()) {
       BLE.control.start().catch(function () {});
@@ -1046,6 +1108,8 @@
       live.speed = live.power = live.cadence = live.trainerHr = live.energy = live.resistance = null;
       live.speedAt = live.powerAt = null;
       state.sentGrade = null;
+      // A reconnected trainer lost its targets with the link.
+      state.lastControlKey = null;
       // A reference ride does not depend on the trainer; only a trainer ride
       // has to stop when it drops.
       if (state.status === 'running' && !isReference()) {
