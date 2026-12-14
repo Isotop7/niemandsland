@@ -100,7 +100,7 @@ Map under elevation profile follow rider and light/dark theme. **−** and **+**
 
 *Bluetooth data* panel show last trainer packet as hex with its flags and parsed fields, plus log of every command sent to trainer. Press **Logging off** to record everything the app sees over Bluetooth — every notification, control point write and reply with timings, connection reads, reconnects and swallowed errors — then **Copy** or **Download** it as a text file. Recording stays on across reloads; during a ride it opens as a panel under the elevation profile, from the **Logging** button in the Control panel head. First place look if device behave differently.
 
-While a ride runs on a wide screen the page becomes a cockpit that fits the screen without scrolling: eight live numbers in one strip, the elevation profile beside the map, and the controls in a column that keeps Pause and Finish in reach. On a phone or tablet the numbers stick to the top and Pause and Finish stay pinned to the bottom.
+While a ride runs on a wide screen the page becomes a cockpit that fits the screen without scrolling: eight live numbers in one strip, the elevation profile beside the map, and the controls in a column that keeps Pause and Finish in reach. The planning view fits the same way: the planner sits under the profile and map, and **Saved routes**, **Rides** and **Bluetooth data** wait in a tray at the bottom; click one to open its list over the workspace, Escape to close. On a phone or tablet the numbers stick to the top and Pause and Finish stay pinned to the bottom.
 
 ## Suggested loops
 
