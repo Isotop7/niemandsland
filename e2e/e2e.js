@@ -290,10 +290,18 @@ async function rideFit(page, label) {
     const chart = box('#route-result .chart');
     const map = box('#route-map');
     const cut = [];
+    // An element inside a scroll container can reach past the viewport and
+    // still be reachable: the container clips it and scrolls to it.
+    const scrolls = function (el) {
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        const s = getComputedStyle(p);
+        if ((s.overflowY === 'auto' || s.overflowY === 'scroll') && p.scrollHeight > p.clientHeight + 1) return true;
+      }
+      return false;
+    };
     for (const el of document.querySelectorAll('.page *')) {
-      // Map tiles are placed by Leaflet and may sit outside its box. The mode
-      // pane may scroll inside the control panel; that is reported on its own.
-      if (el.closest('[hidden]') || el.closest('.leaflet-container') || el.closest('.control .mode-pane')) continue;
+      // Map tiles are placed by Leaflet and may sit outside its box.
+      if (el.closest('[hidden]') || el.closest('.leaflet-container') || scrolls(el)) continue;
       const r = el.getBoundingClientRect();
       if (r.height > 0 && r.bottom > window.innerHeight + 1) cut.push((el.id || el.className || el.tagName) + ' +' + Math.round(r.bottom - window.innerHeight));
     }
@@ -369,7 +377,7 @@ async function run() {
   check(Math.abs(plannerRows.toBottom - plannerRows.submitBottom) < 1, 'Plan route sits in the To row');
 
   console.log('== devices');
-  await page.click('#raw summary');
+  await page.click('#raw > summary');
   await page.click('#ble-log-toggle');
   check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'true', 'debug logging turns on');
   check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug'); }) === '1', 'the logging choice is stored');

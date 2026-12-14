@@ -1552,11 +1552,11 @@ body[data-ride="running"] #control-title::before {
   transition: transform 150ms ease;
 }
 
-.raw[open] summary::before {
+.raw[open] > summary::before {
   transform: rotate(90deg);
 }
 
-.raw summary .panel-title {
+.raw > summary .panel-title {
   margin: 0;
 }
 
@@ -1567,8 +1567,45 @@ body[data-ride="running"] #control-title::before {
   display: none;
 }
 
+/* The panel is a console, not a second page: opened it never grows past most
+   of the viewport, and its body scrolls inside instead. */
 .raw-body {
   margin-top: 12px;
+}
+
+.raw[open] > .raw-body {
+  max-height: min(52dvh, 520px);
+  overflow-y: auto;
+}
+
+/* The packet and control point views predate the debug log and are closed by
+   default, so the panel opens as a log and not as three stacked panes. */
+.raw-legacy {
+  margin-top: 14px;
+  padding-top: 6px;
+  border-top: 1px solid var(--nl-border);
+}
+
+.raw-legacy > summary {
+  min-height: 32px;
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--nl-text-muted);
+}
+
+.raw-legacy[open] > summary::before {
+  transform: rotate(90deg);
+}
+
+.raw-legacy:not([open]) > :not(summary) {
+  display: none;
+}
+
+.raw-legacy pre {
+  max-height: 120px;
 }
 
 .raw h3 {
@@ -1633,6 +1670,25 @@ body[data-ride="running"] #control-title::before {
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--nl-text-muted);
+}
+
+/* The group filter is a small picker beside its label, not a form field. */
+.raw-filters .select {
+  flex: none;
+}
+
+.raw-filters .select select {
+  box-sizing: border-box;
+  width: 170px;
+  min-height: 44px;
+  height: 44px;
+  padding-block: 0;
+  padding-right: 32px;
+  font-size: 13px;
+}
+
+.raw-filters .select:not(.is-multiple):not(.is-loading)::after {
+  right: 12px;
 }
 
 .raw-count {
@@ -2528,19 +2584,33 @@ body[data-ride="running"] #control-title::before {
   body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .control {
     flex: 1 1 auto;
     min-height: 0;
+    overflow: hidden auto;
   }
 
+  /* The open panel takes a bounded slice of the side column, so the control
+     panel keeps the rest and scrolls instead of spilling under the log. */
   body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .raw {
     display: block;
     flex: 0 0 auto;
     max-width: 100%;
   }
 
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .raw[open] > .raw-body {
+    display: flex;
+    flex-direction: column;
+    max-height: 14dvh;
+    overflow-y: auto;
+  }
+
   body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .raw-legacy {
     display: none;
   }
 
+  /* The lines come first, so opening the panel during a ride shows the log
+     rather than its tools; the tools scroll up from below. */
   body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #ble-debug-log {
+    order: -1;
+    flex: none;
     max-height: 14vh;
   }
 
