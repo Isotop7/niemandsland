@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"niemandsland/internal/version"
 )
 
 func settingsForm(brouter string) url.Values {
@@ -37,6 +39,7 @@ func TestHistoryPage(t *testing.T) {
 	page := read(t, do(t, srv, http.MethodGet, "/history", nil))
 	for _, want := range []string{
 		"History", "Weekly moving time", "Weekly distance", "Weekly ascent",
+		"v" + version.Version,
 		"Power and heart rate, last 12 weeks", "Evening ride",
 		`class="history-svg"`, `role="img"`, `<title id="hist-time-title">`,
 		`hx-get="/rides/` + saved.ID + `/card"`, `id="ride-result"`,

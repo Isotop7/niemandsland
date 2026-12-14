@@ -160,3 +160,4 @@ Semantic tokens sit on top of the palette: `--nl-accent` (with `--nl-accent-ink`
 - HTTPS only: Web Bluetooth needs a secure context. Without `-cert` and `-key`, a self-signed certificate is created in `data/tls` on first start and renewed when it is close to expiry.
 - There is no login; the app is meant to stay on localhost.
 - The protocol code has been run only against a simulated trainer, not a physical Van Rysel D100.
+- The semantic version lives in `internal/version/version.go` and is shown in the Settings dialog footer. On every commit, check whether the version should be bumped.

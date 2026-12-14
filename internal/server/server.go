@@ -34,6 +34,7 @@ import (
 	"niemandsland/internal/settings"
 	"niemandsland/internal/suggest"
 	"niemandsland/internal/tiles"
+	"niemandsland/internal/version"
 	"niemandsland/web"
 )
 
@@ -331,9 +332,10 @@ type favSavedEvent struct {
 }
 
 var templateFuncs = template.FuncMap{
-	"km":  func(m float64) string { return strconv.FormatFloat(m/1000, 'f', 1, 64) },
-	"m":   func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) },
-	"pct": func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
+	"version": func() string { return version.Version },
+	"km":      func(m float64) string { return strconv.FormatFloat(m/1000, 'f', 1, 64) },
+	"m":       func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) },
+	"pct":     func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
 	"duration": func(ms int64) string {
 		total := ms / 1000
 		if total < 0 {

@@ -22,6 +22,7 @@ import (
 	"niemandsland/internal/fittest"
 	"niemandsland/internal/geo"
 	"niemandsland/internal/settings"
+	"niemandsland/internal/version"
 )
 
 // fakeUpstreams stands in for BRouter and Photon.
@@ -215,6 +216,7 @@ func TestIndex(t *testing.T) {
 		`data-metric="heartRate"`,
 		`hx-post="/routes"`,
 		`No route loaded`,
+		`v` + version.Version,
 		`No rides yet`,
 		`id="settings-form"`,
 		`/static/vendor/htmx.min.js`,

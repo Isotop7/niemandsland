@@ -563,6 +563,18 @@ body {
   background: var(--nl-surface);
 }
 
+.settings-foot {
+  justify-content: flex-end;
+  padding-block: 8px;
+}
+
+.settings-version {
+  color: var(--nl-text-muted);
+  font-family: var(--nl-font-num);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 /* Settings: two fields per row once the dialog has the width; the address
    and the actions take the full row. */
 @media (min-width: 600px) {
