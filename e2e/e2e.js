@@ -111,6 +111,49 @@ async function closeSheets(page) {
   });
 }
 
+// The public BRouter instance occasionally drops a request (for example when
+// its watchdog kills a route calculation). Retry the form submission until
+// the server returns a card instead of an error partial.
+async function planRoute(page, attempts) {
+  const max = attempts || 4;
+  for (let attempt = 1; attempt <= max; attempt++) {
+    const pair = await Promise.all([
+      page.waitForResponse(function (r) {
+        return r.request().method() === 'POST' && new URL(r.url()).pathname === '/routes';
+      }, { timeout: 90000 }),
+      page.click('#route-form button[type=submit]'),
+    ]);
+    const body = await pair[0].text();
+    if (body.indexOf('route-card') >= 0) {
+      await page.waitForSelector('#route-result .route-card', { timeout: 10000 });
+      return;
+    }
+    console.log('  route attempt ' + attempt + ' failed: ' + body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+    await page.waitForTimeout(1500);
+  }
+  throw new Error('route planning failed after ' + max + ' attempts');
+}
+
+async function suggestLoops(page, attempts) {
+  const max = attempts || 3;
+  for (let attempt = 1; attempt <= max; attempt++) {
+    const pair = await Promise.all([
+      page.waitForResponse(function (r) {
+        return r.request().method() === 'POST' && new URL(r.url()).pathname === '/suggestions';
+      }, { timeout: 150000 }),
+      page.click('#suggest-button'),
+    ]);
+    const body = await pair[0].text();
+    if (body.indexOf('suggestion-card') >= 0) {
+      await page.waitForSelector('#suggestions .suggestion-card', { timeout: 10000 });
+      return;
+    }
+    console.log('  suggestion attempt ' + attempt + ' failed: ' + body.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim());
+    await page.waitForTimeout(1500);
+  }
+  throw new Error('loop suggestions failed after ' + max + ' attempts');
+}
+
 // Injected before any page script: a fake Web Bluetooth stack.
 function mockBluetooth() {
   const SVC = { FTMS: 0x1826, HRS: 0x180d, DIS: 0x180a };
@@ -633,8 +676,7 @@ async function run() {
   await page.waitForSelector('#to-suggest [data-pick]', { timeout: 20000 });
   await page.locator('#to-suggest [data-pick]').first().click();
   await page.selectOption('#profile', 'trekking');
-  await page.click('#route-form button[type=submit]');
-  await page.waitForSelector('#route-result .route-card', { timeout: 60000 });
+  await planRoute(page);
   const routeName = await page.locator('.route-name').textContent();
   check(/Heidelberg.*→.*Königstuhl/.test(routeName), 'route card shows the name: ' + routeName);
   await deskFit(page, 'desktop route', { chart: true, map: true });
@@ -807,8 +849,7 @@ async function run() {
   check(await page.locator('#tab-suggest').getAttribute('aria-selected') === 'true', 'the Suggest tab is selected');
   await page.click('[data-suggest-length="10000"]');
   await page.click('[data-suggest-level="moderate"]');
-  await page.click('#suggest-button');
-  await page.waitForSelector('#suggestions .suggestion-card', { timeout: 150000 });
+  await suggestLoops(page);
   await deskFit(page, 'desktop suggestions', { chart: true, map: true });
   const cardCount = await page.locator('#suggestions .suggestion-card').count();
   check(cardCount >= 1 && cardCount <= 3, 'loops are suggested: ' + cardCount);
