@@ -89,6 +89,20 @@ async function finishTail(page) {
   });
 }
 
+// Every ride ending waits in the summary dialog; nothing is posted before Save.
+async function openSummary(page, title, timeout) {
+  await page.waitForSelector('#ride-summary-modal.is-active', { timeout: timeout || 60000 });
+  if (title) {
+    const got = await page.locator('#ride-summary-title').textContent();
+    check(got === title, 'the summary is titled "' + title + '": ' + got);
+  }
+}
+
+async function saveRide(page, title) {
+  await openSummary(page, title);
+  await page.click('#ride-summary-save');
+}
+
 // Injected before any page script: a fake Web Bluetooth stack.
 function mockBluetooth() {
   const SVC = { FTMS: 0x1826, HRS: 0x180d, DIS: 0x180a };
@@ -329,6 +343,8 @@ async function run() {
   // of each answer decides whether the map really loaded.
   const tileRequests = [];
   const tileResponses = [];
+  // Ride saves; nothing may reach the server before the dialog's Save.
+  const ridePosts = [];
   // The app serves a self-signed certificate, which the browser would
   // otherwise refuse.
   const context = await browser.newContext({
@@ -345,6 +361,7 @@ async function run() {
   page.on('dialog', function (d) { d.accept(); });
   page.on('request', function (request) {
     if (request.url().indexOf('/tiles/') >= 0) tileRequests.push(request.url());
+    if (request.method() === 'POST' && request.url().indexOf('/api/rides') >= 0) ridePosts.push(request.postData());
   });
   page.on('response', function (response) {
     if (response.url().indexOf('/tiles/') >= 0) tileResponses.push({ url: response.url(), status: response.status() });
@@ -755,12 +772,47 @@ async function run() {
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   await page.waitForTimeout(2500);
-  const rideRequest = page.waitForRequest(function (r) { return r.method() === 'POST' && r.url().indexOf('/api/rides') >= 0; });
+  const postsBeforeFinish = ridePosts.length;
   await page.click('#btn-finish');
+  await openSummary(page, 'Ride finished');
+  check(await page.locator('#ride-summary-keep').isVisible(), 'a manual finish offers Keep riding');
+  check(await page.locator('#ride-summary-actions #ride-summary-discard').isVisible(), 'the summary offers Discard');
+  check((await page.locator('#ride-summary-name').textContent()).length > 0, 'the summary names the ride');
+  check(await page.evaluate(function () {
+    return document.activeElement === document.querySelector('#ride-summary-modal .modal-card');
+  }), 'focus goes to the dialog, not to Save');
+  await layoutAudit(page, 'desktop summary');
+  await rideFit(page, 'desktop finished');
+  // A held Enter must not save either: the dialog, not the button, has focus.
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(300);
+  check(ridePosts.length === postsBeforeFinish, 'Enter on the dialog does not save');
+  check(await page.evaluate(function () { return document.body.dataset.ride; }) === 'finished', 'the ride waits for the decision');
+  // The page behind the dialog cannot start anything.
+  await page.evaluate(function () {
+    document.querySelector('#btn-start').click();
+    document.querySelector('[data-action="open-settings"]').click();
+  });
+  await page.waitForTimeout(200);
+  check(await page.evaluate(function () { return document.body.dataset.ride; }) === 'finished', 'Start does nothing behind the summary');
+  check(await page.locator('#settings-modal').isHidden(), 'Settings does not stack on the summary');
+  // Escape takes a manual finish back to the paused ride.
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
+  check(await page.locator('#ride-summary-modal').isHidden(), 'Escape returns to the paused ride');
+  check(ridePosts.length === postsBeforeFinish, 'nothing was posted');
+  check(await page.evaluate(function () {
+    return localStorage.getItem('niemandsland.autosave.v1') !== null;
+  }), 'the ride stays autosaved');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(1500);
+  await page.click('#btn-finish');
+  await saveRide(page, 'Ride finished');
   await page.waitForSelector('#ride-result .ride-saved', { timeout: 15000 });
   check(true, 'ride is saved and the card appears');
   // The trim changes what the trainer is told, never what the route recorded.
-  const ridePayload = JSON.parse((await rideRequest).postData());
+  const ridePayload = JSON.parse(ridePosts[ridePosts.length - 1]);
   const offTrack = ridePayload.samples.filter(function (s) {
     return s.grade != null && Math.abs(s.grade - Math.round(SIM.at(routeJSON, s.dist).grade * 100) / 100) > 0.02;
   });
@@ -825,8 +877,20 @@ async function run() {
   check(freeTrim.trim === -20 && freeTrim.sent < freeTrim.grade - 0.2, 'the workout is eased: ' + freeTrim.sent + ' vs ' + freeTrim.grade);
   check(/^On · 6\.0 %/.test(freeTrim.line), 'the workout still reports its own grade: ' + freeTrim.line);
   await page.click('[data-action="power-reset"]');
-  // The workout ends by itself and is saved, without pressing Finish.
-  await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 2; }, null, { timeout: 100000 });
+  // The workout ends by itself and waits in the summary, without Finish.
+  await openSummary(page, 'Workout complete');
+  check(await page.locator('#ride-summary-keep').isHidden(), 'a completed workout offers no way back');
+  check(await page.locator('#ride-summary-actions').evaluate(function (el) { return el.classList.contains('is-single'); }), 'Save takes the full row without Keep riding');
+  // Escape and the backdrop cannot dismiss it: there is nothing left to ride.
+  await page.keyboard.press('Escape');
+  await page.click('#ride-summary-modal .modal-background', { position: { x: 4, y: 4 } });
+  await page.waitForTimeout(200);
+  check(await page.locator('#ride-summary-modal').isVisible(), 'Escape and the backdrop do not dismiss a completed workout');
+  check(await page.evaluate(function () {
+    return document.activeElement === document.querySelector('#ride-summary-modal .modal-card');
+  }), 'focus stays in the dialog');
+  await page.click('#ride-summary-save');
+  await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 2; }, null, { timeout: 30000 });
   const savedWorkout = await page.locator('#rides-list .ride-item .ride-name').first().textContent();
   check(/^Staged intervals · 1 × 0\.5\/0\.5 min · 6 %$/.test(savedWorkout), 'the finished workout saves under its name: ' + savedWorkout);
   const workoutTail = await finishTail(page);
@@ -933,8 +997,11 @@ async function run() {
     window.__realRefSpeed = window.SIM.referenceSpeed;
     window.SIM.referenceSpeed = function () { return 140; };
   });
-  await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 3; }, null, { timeout: 180000 });
+  await openSummary(page, 'Route complete', 200000);
+  check(await page.locator('#ride-summary-keep').isHidden(), 'a completed route offers no way back');
   await page.evaluate(function () { window.SIM.referenceSpeed = window.__realRefSpeed; });
+  await page.click('#ride-summary-save');
+  await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 3; }, null, { timeout: 90000 });
   await page.waitForSelector('#ride-result .ride-saved', { timeout: 15000 });
   const refSavedName = await page.locator('#rides-list .ride-item .ride-name').first().textContent();
   check(/\(reference power 150 W\)$/.test(refSavedName), 'the saved ride is marked as simulated: ' + refSavedName);
@@ -974,6 +1041,7 @@ async function run() {
   await page.waitForTimeout(1500);
   check(await page.evaluate(function () { return document.body.dataset.ride; }) === 'running', 'a trainer drop does not pause the reference ride');
   await page.click('#btn-finish');
+  await saveRide(page, 'Ride finished');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
   await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 4; }, null, { timeout: 15000 });
 
@@ -996,6 +1064,7 @@ async function run() {
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   await page.waitForTimeout(2000);
   await page.click('#btn-finish');
+  await saveRide(page, 'Ride finished');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
   await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 5; }, null, { timeout: 15000 });
 
@@ -1111,7 +1180,34 @@ async function run() {
   check(Math.abs(parseFloat(tracking.shown) - tracking.wanted) <= 0.15, 'the grade readout matches the profile: ' + tracking.shown + ' vs ' + tracking.wanted.toFixed(2));
   await page.evaluate(function () { window.SIM.virtualSpeed = window.__realSpeed; });
   await page.click('#btn-finish');
+  await saveRide(page, 'Ride finished');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
+
+  console.log('== discard');
+  // Let the last saved card reach the list before the count is taken.
+  await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 6; }, null, { timeout: 15000 });
+  const ridesBeforeDiscard = await page.locator('#rides-list .ride-item').count();
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(1500);
+  await page.click('#btn-finish');
+  await openSummary(page, 'Ride finished');
+  await page.click('#ride-summary-discard');
+  check((await page.locator('#ride-summary-discard span').textContent()).indexOf('Really discard') === 0, 'the first Discard click only arms the button');
+  check(await page.evaluate(function () { return document.body.dataset.ride; }) === 'finished', 'an armed discard has not dropped the ride');
+  await page.waitForTimeout(500);
+  await page.click('#ride-summary-discard');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
+  check(await page.locator('#ride-summary-modal').isHidden(), 'the second Discard closes the dialog');
+  check(await page.evaluate(function () {
+    return localStorage.getItem('niemandsland.autosave.v1');
+  }) === null, 'a discarded ride is not offered for restore');
+  await page.waitForTimeout(300);
+  check(await page.locator('#rides-list .ride-item').count() === ridesBeforeDiscard, 'a discarded ride never reaches the list');
+  const discardTail = await finishTail(page);
+  check(discardTail.length === 3 && discardTail[0].op === 0x11 && discardTail[0].grade === 0
+    && discardTail[1].op === 0x08 && discardTail[2].op === 0x01,
+    'discarding still resets the bike: ' + JSON.stringify(discardTail));
 
   console.log('== reload keeps the route');
   await page.reload({ waitUntil: 'networkidle' });
@@ -1150,6 +1246,9 @@ async function run() {
       await page.evaluate(function () { document.getElementById('ble-log-toggle').click(); });
     }
     await page.click('#btn-finish');
+    await openSummary(page);
+    await layoutAudit(page, vp.name + ' summary');
+    await page.click('#ride-summary-save');
     await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
     await page.waitForTimeout(500);
   }

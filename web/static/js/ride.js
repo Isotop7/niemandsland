@@ -65,7 +65,8 @@
   };
 
   const state = {
-    status: 'idle', // idle | running | paused | saving
+    // finished waits for the rider to save or discard the ride.
+    status: 'idle', // idle | running | paused | finished | saving
     mode: 'route', // route | erg | free
     // What drives a route ride: the trainer, or a fixed reference power when
     // no trainer is used. Fixed at the start of a ride.
@@ -101,6 +102,10 @@
     simUnsupported: false,
     controlError: '',
     resumeRouteId: null,
+    // Why the ride ended and what it recorded: frozen when finish() runs, so
+    // the summary in the dialog is what gets saved even minutes later.
+    finishReason: null,
+    summary: null,
   };
 
   function round(v, digits) {
@@ -110,6 +115,11 @@
 
   function isReference() {
     return state.source === 'reference' && state.mode === 'route';
+  }
+
+  // A ride that has ended cannot be changed any more.
+  function locked() {
+    return state.status === 'saving' || state.status === 'finished';
   }
 
   // The trainer is not consulted on a reference ride: only the strap and the
@@ -366,12 +376,12 @@
 
     if (state.mode === 'route' && state.route && state.dist >= state.route.length) {
       emit('route-complete', { route: state.route });
-      finish();
+      finish('route');
       return;
     }
     if (state.mode === 'free' && state.profile && state.profileSeconds >= state.profile.total) {
       emit('profile-complete', { profile: state.profile });
-      finish();
+      finish('profile');
     }
   }
 
@@ -460,7 +470,7 @@
    */
   function adjustPower(deltaW) {
     const step = Math.round(Number(deltaW));
-    if (!Number.isFinite(step) || step === 0 || state.status === 'saving') return false;
+    if (!Number.isFinite(step) || step === 0 || locked()) return false;
     if (state.mode === 'erg') {
       setErgTarget(state.ergTarget + step);
       return true;
@@ -478,7 +488,7 @@
   }
 
   function resetPower() {
-    if (state.mode === 'erg' || state.status === 'saving') return false;
+    if (state.mode === 'erg' || locked()) return false;
     if (isReference()) {
       if (state.refPowerW === settings.estPowerW) return false;
       state.refPowerW = settings.estPowerW;
@@ -530,6 +540,8 @@
     state.lastSampleAt = 0;
     state.lastControlAt = 0;
     state.lastAutosaveAt = 0;
+    state.finishReason = null;
+    state.summary = null;
   }
 
   function start() {
@@ -615,23 +627,89 @@
   }
 
   function payload() {
+    // The identity comes from the summary, not from the live state: the
+    // dialog can stay open while a route swaps or the settings change.
+    const sum = state.summary || {};
     return {
-      name: rideName(),
-      routeId: state.mode === 'route' && state.route ? state.route.id : '',
-      routeName: state.mode === 'route' && state.route ? state.route.name : '',
-      timerMs: Math.max(MIN_TIMER_MS, Math.round(state.timerMs)),
+      name: sum.name || rideName(),
+      routeId: sum.routeId || '',
+      routeName: sum.routeName || '',
+      timerMs: Math.max(MIN_TIMER_MS, Math.round(sum.timerMs == null ? state.timerMs : sum.timerMs)),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       samples: state.samples,
       events: state.events,
     };
   }
 
-  async function finish() {
-    if (state.status !== 'running' && state.status !== 'paused') return;
+  // What the dialog shows and what payload() freezes. Taken after the
+  // closing sample, so a pause at the end is already part of it.
+  function summarize(reason) {
+    const power = SIM.stat(state.stats.power);
+    const hr = SIM.stat(state.stats.hr);
+    const cadence = SIM.stat(state.stats.cadence);
+    const speed = SIM.stat(state.stats.speed);
+    const climb = SIM.climb(state.samples);
+    const route = state.mode === 'route' && state.route ? state.route : null;
+    return {
+      name: rideName(),
+      reason: reason,
+      routeId: route ? route.id : '',
+      routeName: route ? route.name : '',
+      timerMs: Math.round(state.timerMs),
+      dist: state.dist,
+      avgPower: power.avg,
+      maxPower: power.max,
+      avgHr: hr.avg,
+      maxHr: hr.max,
+      avgCadence: cadence.avg,
+      maxCadence: cadence.max,
+      avgSpeed: state.timerMs > 0 ? state.dist / (state.timerMs / 1000) : null,
+      maxSpeed: speed.max,
+      ascent: climb.ascent,
+      descent: climb.descent,
+      hasElevation: climb.hasElevation,
+      samples: state.samples.length,
+    };
+  }
+
+  /*
+   * End the ride and wait for the rider: nothing is saved until save().
+   * A closing sample is taken first, also after a pause, so the stop event
+   * is covered; the trainer is paused and neutralised exactly like a pause.
+   * reason is manual, route or profile; only a manual finish can be undone.
+   */
+  function finish(reason) {
+    if (state.status !== 'running' && state.status !== 'paused') return false;
+    state.status = 'finished';
+    pushEvent('stop', recordSample());
+    if (!isReference()) {
+      BLE.control.pause().catch(reportControlError);
+      if (state.mode === 'route' || (state.mode === 'free' && state.profile)) applyNeutral();
+    }
+    state.finishReason = reason === 'route' || reason === 'profile' ? reason : 'manual';
+    state.summary = summarize(state.finishReason);
+    autosave();
+    emit('finished', state.summary);
+    emit('change', state.status);
+    return true;
+  }
+
+  // Back to the paused ride after a manual finish. A completed route or
+  // workout has nowhere to go back to: the tick would end it again at once.
+  function keepRiding() {
+    if (state.status !== 'finished' || state.finishReason !== 'manual') return false;
+    state.status = 'paused';
+    state.finishReason = null;
+    state.summary = null;
+    autosave();
+    emit('change', state.status);
+    return true;
+  }
+
+  async function save() {
+    if (state.status !== 'finished' || !state.summary) return false;
     state.status = 'saving';
     emit('change', state.status);
-    // A closing sample, also after a pause, so the stop event is covered.
-    pushEvent('stop', recordSample());
     // Not awaited: the write queue keeps the order flat, stop, reset while
     // the ride is being saved. A reference ride never touched the trainer.
     if (!isReference()) resetTrainer();
@@ -660,13 +738,31 @@
         emit('source', state.source);
       }
       emit('change', state.status);
+      return true;
     } catch (err) {
-      // Keep everything so the rider can try again.
-      state.status = 'paused';
+      // Keep everything so the rider can try again or discard.
+      state.status = 'finished';
       autosave();
       emit('save-error', err.message || String(err));
       emit('change', state.status);
+      return false;
     }
+  }
+
+  function discard() {
+    if (state.status !== 'finished') return false;
+    if (!isReference()) resetTrainer();
+    discardAutosave();
+    resetRide();
+    resetTrim();
+    state.status = 'idle';
+    emit('discarded');
+    if (state.source !== 'trainer') {
+      state.source = 'trainer';
+      emit('source', state.source);
+    }
+    emit('change', state.status);
+    return true;
   }
 
   // --- autosave ------------------------------------------------------------
@@ -833,6 +929,8 @@
       controlError: state.controlError,
       hasControl: BLE.control.hasControl(),
       samples: state.samples.length,
+      finishReason: state.finishReason,
+      summary: state.summary,
     };
   }
 
@@ -892,6 +990,9 @@
     pause: pause,
     resume: resume,
     finish: finish,
+    keepRiding: keepRiding,
+    save: save,
+    discard: discard,
     loadAutosave: loadAutosave,
     restore: restore,
     discardAutosave: discardAutosave,

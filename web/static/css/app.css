@@ -434,6 +434,35 @@ body {
   background: var(--nl-surface);
 }
 
+/* --- ride summary --------------------------------------------------------- */
+
+.ride-summary-name {
+  margin: 0 0 16px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+#ride-summary-error {
+  margin-bottom: 16px;
+}
+
+/* Save and Keep riding share a row, Discard takes its own so the armed label
+   wraps inside the button instead of moving the button under the pointer. */
+.ride-summary-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.ride-summary-actions .button {
+  white-space: normal;
+}
+
+.ride-summary-actions #ride-summary-discard,
+.ride-summary-actions.is-single #ride-summary-save {
+  grid-column: 1 / -1;
+}
+
 /* --- top bar -------------------------------------------------------------- */
 
 .topbar {
@@ -2622,37 +2651,37 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
    Phones and tablets keep the stacked page and the fixed ride buttons. */
 
 @media (min-width: 1024px) {
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) {
     height: 100dvh;
     overflow: hidden;
     display: grid;
     grid-template-rows: auto minmax(0, 1fr);
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #main {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #main {
     min-height: 0;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .page {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .page {
     height: 100%;
     min-height: 0;
     grid-template-rows: auto minmax(0, 1fr);
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .tiles {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles {
     grid-row: 1;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .workspace {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .workspace {
     grid-row: 2;
     min-height: 0;
   }
 
   /* While riding, configuration gives way to the route and the controls. */
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .planner,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .rides,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .raw,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #suggestions {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .planner,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .rides,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .raw,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #suggestions {
     display: none;
   }
 
@@ -2660,7 +2689,7 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
      a ride: collapsed it costs one row, opened it takes height from the
      control panel, which scrolls instead. Only the new log shows then, and
      it is capped, so the cockpit still fits the screen. */
-  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .control {
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .control {
     flex: 1 1 auto;
     min-height: 0;
     overflow: hidden auto;
@@ -2668,26 +2697,26 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
 
   /* The open panel takes a bounded slice of the side column, so the control
      panel keeps the rest and scrolls instead of spilling under the log. */
-  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .raw {
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .raw {
     display: block;
     flex: 0 0 auto;
     max-width: 100%;
   }
 
-  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .raw[open] > .raw-body {
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .raw[open] > .raw-body {
     display: flex;
     flex-direction: column;
     max-height: 14dvh;
     overflow-y: auto;
   }
 
-  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .raw-legacy {
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .raw-legacy {
     display: none;
   }
 
   /* The lines come first, so opening the panel during a ride shows the log
      rather than its tools; the tools scroll up from below. */
-  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #ble-debug-log {
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #ble-debug-log {
     order: -1;
     flex: none;
     max-height: 14vh;
@@ -2695,20 +2724,20 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
 
   /* With capture off the panel above is hidden and with it the only toggle,
      so the Control panel head takes over. */
-  body:not([data-ble-log="on"]):is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #ble-log-ride {
+  body:not([data-ble-log="on"]):is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #ble-log-ride {
     display: inline-flex;
   }
 
   /* The profile and the map share one row. The wrappers between the panel
      and the chart turn transparent, so the route head, the chart, the legend
      and the map become cells of the panel's own grid. */
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .col-main,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .col-side {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .col-main,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .col-side {
     align-self: stretch;
     min-height: 0;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .route {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route {
     flex: 1 1 auto;
     display: grid;
     grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
@@ -2717,20 +2746,20 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
     min-height: 0;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .route > .panel-title {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route > .panel-title {
     display: none;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #route-result,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .route-card {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #route-result,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-card {
     display: contents;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .route-head {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-head {
     grid-column: 1 / -1;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .chart {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .chart {
     grid-column: 1;
     grid-row: 2;
     min-width: 0;
@@ -2738,16 +2767,16 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
 
   /* The chart is narrower than usual: its labels grow in user units so
      that they stay readable at that size. */
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .chart text {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .chart text {
     font-size: 20px;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .legend {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .legend {
     grid-column: 1;
     grid-row: 3;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .map-panel {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-panel {
     grid-column: 2;
     grid-row: 2 / 5;
     margin-top: 0;
@@ -2756,16 +2785,16 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
     grid-template-rows: auto minmax(0, 1fr) auto;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .map-bar {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-bar {
     flex-wrap: wrap;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .map-frame {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-frame {
     min-height: 0;
   }
 
   /* The map fills the row instead of keeping its fixed height. */
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .route-map {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-map {
     height: 100%;
     min-height: 0;
   }
@@ -2773,13 +2802,13 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
   /* The controls keep their natural height but never outgrow the viewport:
      a pane that is still too tall for a very short window scrolls inside
      the panel, not the page. */
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .control {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .control {
     display: flex;
     flex-direction: column;
     max-height: 100%;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .control .mode-pane {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .control .mode-pane {
     min-height: 0;
     overflow: hidden auto;
   }
@@ -2787,18 +2816,18 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
   /* Free mode: a workout must not change under the rider, so the preset, the
      interval shape and the knobs are locked and give way to the preview of
      the workout. Manual resistance stays: it can be changed during the ride. */
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #pane-free > .seg-picker,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #shape-picker,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #hills-knobs,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) #intervals-knobs {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #pane-free > .seg-picker,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #shape-picker,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #hills-knobs,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #intervals-knobs {
     display: none;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .profile-preview {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .profile-preview {
     margin-top: 0;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .profile-strip {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .profile-strip {
     height: 72px;
   }
 }
@@ -2806,19 +2835,19 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
 /* A narrow desktop window: the device chips give up their names, so the
    header stays one row and the panels keep the height. */
 @media (min-width: 1024px) and (max-width: 1259px) {
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .device-name,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .device[data-state="off"] .device-state {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .device-name,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .device[data-state="off"] .device-state {
     display: none;
   }
 }
 
 /* A laptop screen: the metrics give a little height to the panels. */
 @media (min-width: 1024px) and (max-height: 800px) {
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .tile {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile {
     padding: 8px 12px;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"]) .tile-value .num {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-value .num {
     font-size: 40px;
   }
 }

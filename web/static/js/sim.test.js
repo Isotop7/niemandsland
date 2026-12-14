@@ -157,6 +157,23 @@ test('running statistics', () => {
   assert.deepEqual(SIM.stat(stats.speed), { avg: 8.5, max: 9 });
 });
 
+test('climb sums the elevation between adjacent samples', () => {
+  const samples = [
+    { ts: 1000, ele: 100 },
+    { ts: 2000, ele: 105 },
+    { ts: 3000, ele: 103 },
+    { ts: 4000, ele: 110 },
+    // A gap over ten seconds is a pause, not a climb.
+    { ts: 20000, ele: 200 },
+    // A sample without an elevation breaks the chain it starts.
+    { ts: 21000 },
+    { ts: 22000, ele: 50 },
+  ];
+  assert.deepEqual(SIM.climb(samples), { ascent: 12, descent: 2, hasElevation: true });
+  assert.deepEqual(SIM.climb([]), { ascent: 0, descent: 0, hasElevation: false });
+  assert.deepEqual(SIM.climb([{ ts: 1 }, { ts: 2 }]), { ascent: 0, descent: 0, hasElevation: false });
+});
+
 test('duration format', () => {
   assert.equal(SIM.formatDuration(0), '0:00');
   assert.equal(SIM.formatDuration(59000), '0:59');

@@ -389,13 +389,14 @@
     const idle = s.status === 'idle';
     const paused = s.status === 'paused';
     const running = s.status === 'running';
-    const saving = s.status === 'saving';
+    // The ride is over but not saved yet, or is being saved.
+    const ended = s.status === 'saving' || s.status === 'finished';
 
     // Only the label changes: the play icon in front of it must survive.
     startLabel.textContent = paused ? 'Resume' : 'Start';
-    startButton.disabled = saving || !(idle || paused) || !canStart;
+    startButton.disabled = ended || !(idle || paused) || !canStart;
     pauseButton.disabled = !running;
-    finishButton.disabled = idle || saving;
+    finishButton.disabled = idle || ended;
 
     // The status line already says that no trainer is connected; only
     // problems the rider can act on deserve a second line here.
@@ -428,8 +429,10 @@
       : '';
     sourceNote.textContent = text;
     sourceNote.hidden = text === '';
-    // A reference ride has fixed what drives it, so its mode cannot change.
-    const lockTabs = s.source === 'reference' && !editable;
+    // A ride that has ended is frozen; a reference ride has fixed what
+    // drives it, so its mode cannot change while it runs.
+    const lockTabs = s.status === 'finished' || s.status === 'saving'
+      || (s.source === 'reference' && !editable);
     $$('#control .mode-tabs [role="tab"]').forEach(function (tab) {
       tab.disabled = lockTabs;
     });
@@ -458,9 +461,9 @@
   });
 
   finishButton.addEventListener('click', function () {
-    const s = Ride.getState();
-    if (s.timerMs > 120000 && !window.confirm('Finish the ride and save it?')) return;
-    Ride.finish();
+    // The summary dialog asks whether to save; nothing is saved here.
+    Ride.finish('manual');
+    render();
   });
 
   // Mode tabs.
@@ -516,10 +519,14 @@
     const reference = s.mode === 'route' && s.source === 'reference';
     // Manual resistance has no grade and no honest watt figure.
     const manual = !erg && !reference && s.targetGrade == null;
-    const locked = s.status === 'saving' || manual;
+    // The sliders stay live while riding; only an ended ride freezes them.
+    const frozen = s.status === 'saving' || s.status === 'finished';
+    const locked = frozen || manual;
     powerButtons.forEach(function (button) {
       button.disabled = locked;
     });
+    ergRange.disabled = frozen;
+    resRange.disabled = frozen;
     powerReset.hidden = erg;
     powerReset.disabled = locked || (reference ? s.refPowerW === s.estPowerW : s.powerTrim === 0);
     $$('#power-value [data-metric]').forEach(function (el) {
@@ -841,6 +848,7 @@
       const box = $('#suggestions');
       if (box && box.children.length) dismissSuggestions();
     }
+    syncSummary(s);
   }
 
   setInterval(render, REFRESH_MS);
@@ -883,19 +891,10 @@
   Ride.on('source', render);
   Ride.on('target', render);
   Ride.on('route', render);
-  Ride.on('route-complete', function () {
-    toast('Route complete. Saving the ride…');
-  });
-  Ride.on('profile-complete', function () {
-    toast('Workout complete. Saving the ride…');
-  });
   Ride.on('saved', function (data) {
     // The saved card in the Rides panel already confirms the save.
     window.htmx.ajax('GET', '/rides/' + encodeURIComponent(data.id) + '/card', { target: '#ride-result', swap: 'innerHTML' });
     window.htmx.ajax('GET', '/partials/rides', { target: '#rides-list', swap: 'outerHTML' });
-  });
-  Ride.on('save-error', function (message) {
-    toast('Could not save the ride: ' + message + ' Press Finish to try again.', 'danger');
   });
 
   // --- chart and map hover -------------------------------------------------
@@ -980,7 +979,8 @@
   let suggestPending = false;
 
   function rideBusy(s) {
-    return s.status === 'running' || s.status === 'paused' || s.status === 'saving';
+    return s.status === 'running' || s.status === 'paused'
+      || s.status === 'finished' || s.status === 'saving';
   }
 
   // A ride must not have its route swapped underneath it.
@@ -1335,6 +1335,8 @@
   });
 
   function openSettings() {
+    // The ride summary owns the screen while it is open.
+    if (summaryModal && !summaryModal.hidden) return;
     modalOpener = document.activeElement;
     modal.hidden = false;
     modal.classList.add('is-active');
@@ -1374,14 +1376,22 @@
 
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;
+    // The ride summary is the topmost dialog and decides for itself whether
+    // Escape may close it.
+    if (summaryModal && !summaryModal.hidden) {
+      event.preventDefault();
+      dismissSummary();
+      return;
+    }
     closeSuggestions();
     closeSettings();
   });
 
-  // Keep Tab inside the settings dialog while it is open.
-  modal.addEventListener('keydown', function (event) {
+  // Keep Tab inside a dialog while it is open.
+  function trapTab(event) {
     if (event.key !== 'Tab') return;
-    const focusable = $$('button, input, select, a[href]', modal).filter(function (el) {
+    const container = event.currentTarget;
+    const focusable = $$('button, input, select, a[href]', container).filter(function (el) {
       // checkVisibility also finds links in an open popover, which have no offsetParent.
       return !el.disabled && (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : el.offsetParent !== null);
     });
@@ -1395,6 +1405,138 @@
       event.preventDefault();
       first.focus();
     }
+  }
+
+  modal.addEventListener('keydown', trapTab);
+
+  // --- ride summary ---------------------------------------------------------
+
+  // A finished ride waits here: save it, discard it, or go back to it after a
+  // manual finish. The dialog follows the engine's status, so a missed event
+  // cannot leave it stuck open.
+  const summaryModal = $('#ride-summary-modal');
+  const summaryCard = $('.modal-card', summaryModal);
+  const summaryActions = $('#ride-summary-actions');
+  const summaryTitle = $('#ride-summary-title');
+  const summaryName = $('#ride-summary-name');
+  const summaryError = $('#ride-summary-error');
+  const summaryErrorText = $('#ride-summary-error-text');
+  const summarySave = $('#ride-summary-save');
+  const summaryKeep = $('#ride-summary-keep');
+  const summaryDiscard = $('#ride-summary-discard');
+  // Everything behind the dialog, made inert while it is open.
+  const pageShell = $$('body > *:not(.sprite):not(#boot):not(#toasts):not(.modal)');
+  const DISCARD_ARMED = 'Really discard? This cannot be undone';
+  // A fast double click must not arm and discard in one go.
+  const DISCARD_ARM_MS = 400;
+  let summaryOpener = null;
+  let discardArmedAt = 0;
+
+  function setSummaryValue(name, value) {
+    const el = $('[data-summary="' + name + '"]', summaryModal);
+    if (el) el.textContent = value == null || value === '' ? '–' : String(value);
+  }
+
+  function setSummaryRow(id, visible) {
+    const row = $('#' + id, summaryModal);
+    if (row) row.hidden = !visible;
+  }
+
+  function setDiscardArmed(armed) {
+    $('span', summaryDiscard).textContent = armed ? DISCARD_ARMED : 'Discard';
+    discardArmedAt = armed ? Date.now() : 0;
+  }
+
+  function resetSummary() {
+    setDiscardArmed(false);
+    summaryError.hidden = true;
+    summaryErrorText.textContent = '';
+  }
+
+  function openSummary(s) {
+    const sum = s.summary;
+    if (!sum) return;
+    summaryOpener = document.activeElement;
+    closeSettings();
+    summaryTitle.textContent = sum.reason === 'route' ? 'Route complete'
+      : sum.reason === 'profile' ? 'Workout complete' : 'Ride finished';
+    summaryName.textContent = sum.name;
+    setSummaryValue('time', SIM.formatDuration(sum.timerMs));
+    setSummaryValue('distance', two(sum.dist / 1000));
+    setSummaryValue('ascent', int(sum.ascent));
+    setSummaryValue('avgSpeed', one(sum.avgSpeed == null ? null : sum.avgSpeed * 3.6));
+    setSummaryValue('avgPower', int(sum.avgPower));
+    setSummaryValue('maxPower', int(sum.maxPower));
+    setSummaryValue('avgHr', int(sum.avgHr));
+    setSummaryValue('avgCadence', int(sum.avgCadence));
+    // A ride without a track has no climb to report.
+    setSummaryRow('ride-summary-ascent', sum.hasElevation);
+    summaryKeep.hidden = sum.reason !== 'manual';
+    summaryActions.classList.toggle('is-single', summaryKeep.hidden);
+    resetSummary();
+    summaryModal.hidden = false;
+    summaryModal.classList.add('is-active');
+    pageShell.forEach(function (el) { el.inert = true; });
+    // Not Save: a held Enter from Finish would save without intent.
+    summaryCard.focus();
+  }
+
+  function closeSummary() {
+    if (summaryModal.hidden) return;
+    summaryModal.hidden = true;
+    summaryModal.classList.remove('is-active');
+    pageShell.forEach(function (el) { el.inert = false; });
+    const target = summaryOpener && summaryOpener.isConnected && !summaryOpener.disabled
+      ? summaryOpener : $('#btn-start');
+    summaryOpener = null;
+    if (target && !target.disabled) target.focus();
+  }
+
+  function syncSummary(s) {
+    const want = s.status === 'finished' || s.status === 'saving';
+    if (want && summaryModal.hidden) openSummary(s);
+    else if (!want && !summaryModal.hidden) closeSummary();
+    if (summaryModal.hidden) return;
+    const saving = s.status === 'saving';
+    summarySave.disabled = saving;
+    summaryKeep.disabled = saving;
+    summaryDiscard.disabled = saving;
+    $('span', summarySave).textContent = saving ? 'Saving…' : 'Save';
+  }
+
+  // Escape and the backdrop go back to the paused ride, which only a manual
+  // finish allows; otherwise the focus stays in the dialog.
+  function dismissSummary() {
+    if (!Ride.keepRiding()) summaryCard.focus();
+  }
+
+  summarySave.addEventListener('click', function () {
+    setDiscardArmed(false);
+    summaryCard.focus();
+    Ride.save();
+  });
+  summaryKeep.addEventListener('click', function () {
+    Ride.keepRiding();
+  });
+  summaryDiscard.addEventListener('click', function () {
+    if (Ride.getState().status !== 'finished') return;
+    if (!discardArmedAt) {
+      setDiscardArmed(true);
+      return;
+    }
+    if (Date.now() - discardArmedAt < DISCARD_ARM_MS) return;
+    Ride.discard();
+  });
+  $('[data-action="ride-summary-dismiss"]', summaryModal).addEventListener('click', dismissSummary);
+  summaryModal.addEventListener('keydown', trapTab);
+
+  Ride.on('finished', resetSummary);
+  Ride.on('save-error', function (message) {
+    summaryError.hidden = false;
+    summaryErrorText.textContent = 'The ride could not be saved: ' + message;
+  });
+  Ride.on('discarded', function () {
+    toast('Ride discarded.');
   });
 
   // --- unfinished ride -----------------------------------------------------

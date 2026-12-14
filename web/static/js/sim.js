@@ -189,6 +189,25 @@
     return { avg: stat.n ? stat.sum / stat.n : null, max: stat.max };
   }
 
+  // Metres climbed and descended between consecutive samples that both carry
+  // an elevation and are at most ten seconds apart, as internal/ride counts
+  // them. A pause therefore adds nothing to the climb.
+  function climb(samples) {
+    let ascent = 0;
+    let descent = 0;
+    let hasElevation = false;
+    for (let i = 1; i < samples.length; i++) {
+      const s = samples[i];
+      const p = samples[i - 1];
+      if (s.ele == null || p.ele == null || s.ts - p.ts > 10000) continue;
+      hasElevation = true;
+      const d = s.ele - p.ele;
+      if (d > 0) ascent += d;
+      else descent -= d;
+    }
+    return { ascent: ascent, descent: descent, hasElevation: hasElevation };
+  }
+
   // h:mm:ss, or m:ss below an hour.
   function formatDuration(ms) {
     if (ms == null || !Number.isFinite(ms) || ms < 0) return '–';
@@ -213,6 +232,7 @@
     newStats: newStats,
     addSample: addSample,
     stat: stat,
+    climb: climb,
     formatDuration: formatDuration,
     clamp: clamp,
     lerp: lerp,

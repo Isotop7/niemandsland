@@ -115,6 +115,43 @@
       </section>
     </div>
   </div>
+
+  <div id="ride-summary-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="ride-summary-title" hidden>
+    <div class="modal-background" data-action="ride-summary-dismiss"></div>
+    <div class="modal-card" role="document" tabindex="-1">
+      <header class="modal-card-head">
+        <h2 class="modal-card-title" id="ride-summary-title">Ride finished</h2>
+      </header>
+      <section class="modal-card-body">
+        <div class="notice is-danger" id="ride-summary-error" role="alert" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+          <p id="ride-summary-error-text"></p>
+        </div>
+        <p class="ride-summary-name" id="ride-summary-name"></p>
+        <dl class="readout">
+          <div><dt>Time</dt><dd><span data-summary="time">–</span></dd></div>
+          <div><dt>Distance</dt><dd><span data-summary="distance">–</span><span class="unit">km</span></dd></div>
+          <div id="ride-summary-ascent"><dt>Ascent</dt><dd><span data-summary="ascent">–</span><span class="unit">m</span></dd></div>
+          <div><dt>Avg speed</dt><dd><span data-summary="avgSpeed">–</span><span class="unit">km/h</span></dd></div>
+          <div><dt>Avg power</dt><dd><span data-summary="avgPower">–</span><span class="unit">W</span></dd></div>
+          <div><dt>Max power</dt><dd><span data-summary="maxPower">–</span><span class="unit">W</span></dd></div>
+          <div><dt>Avg heart rate</dt><dd><span data-summary="avgHr">–</span><span class="unit">bpm</span></dd></div>
+          <div><dt>Avg cadence</dt><dd><span data-summary="avgCadence">–</span><span class="unit">rpm</span></dd></div>
+        </dl>
+      </section>
+      <footer class="modal-card-foot ride-summary-actions" id="ride-summary-actions">
+        <button type="button" class="button is-primary" id="ride-summary-save">
+          <svg class="icon" aria-hidden="true"><use href="#i-finish"/></svg><span>Save</span>
+        </button>
+        <button type="button" class="button" id="ride-summary-keep">
+          <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg><span>Keep riding</span>
+        </button>
+        <button type="button" class="button is-danger is-outlined" id="ride-summary-discard">
+          <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Discard</span>
+        </button>
+      </footer>
+    </div>
+  </div>
 </body>
 </html>
 {{end}}

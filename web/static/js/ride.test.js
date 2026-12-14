@@ -89,8 +89,15 @@ function loadRide(options) {
     setItem(k, v) { store.set(k, String(v)); },
     removeItem(k) { store.delete(k); },
   };
+  const server = { fail: !!opts.failSave };
   globalThis.fetch = function (url, init) {
     requests.push(JSON.parse(init.body));
+    if (server.fail) {
+      return Promise.resolve({
+        ok: false,
+        json: function () { return Promise.resolve({ error: 'boom' }); },
+      });
+    }
     return Promise.resolve({
       ok: true,
       json: function () { return Promise.resolve({ id: '20260101-120000-abcd' }); },
@@ -117,6 +124,7 @@ function loadRide(options) {
     requests,
     store,
     now: function () { return now; },
+    setFail(fail) { server.fail = !!fail; },
     advance(ms) {
       const target = now + ms;
       while (now < target) {
@@ -250,14 +258,20 @@ test('pause and resume of a reference ride never touch the trainer', () => {
   }
 });
 
-test('completing a reference ride saves it with a marker', async () => {
+test('completing a reference ride waits for the rider, then saves with a marker', async () => {
   const h = loadRide();
   try {
     h.Ride.setRoute(route(200, 'Loop'));
     h.Ride.setSource('reference');
     h.Ride.start();
     h.advance(40000);
-    await flush();
+
+    // The end of the route stops the ride; nothing is posted until Save.
+    assert.equal(h.Ride.getState().status, 'finished');
+    assert.equal(h.Ride.getState().finishReason, 'route');
+    assert.equal(h.requests.length, 0);
+
+    assert.equal(await h.Ride.save(), true);
     await flush();
 
     assert.equal(h.requests.length, 1);
@@ -500,14 +514,18 @@ test('manual resistance has no power to adjust', () => {
   }
 });
 
-test('saving blocks the power control', () => {
+test('an ended or saving ride blocks the power control', async () => {
   const h = loadRide({ trainer: true });
   try {
     h.Ride.setRoute(route(1000));
     h.Ride.start();
     h.Ride.finish();
+    assert.equal(h.Ride.getState().status, 'finished');
+    assert.equal(h.Ride.adjustPower(-10), false);
+    const pending = h.Ride.save();
     assert.equal(h.Ride.getState().status, 'saving');
     assert.equal(h.Ride.adjustPower(-10), false);
+    assert.equal(await pending, true);
   } finally {
     h.cleanup();
   }
@@ -582,6 +600,188 @@ test('samples keep the true profile grade while the trim is active', async () =>
     for (const s of samples) {
       assert.equal(s.grade, 6, 'sample grade ' + s.grade);
     }
+  } finally {
+    h.cleanup();
+  }
+});
+
+// --- ending a ride --------------------------------------------------------
+
+test('the summary mirrors the ride and what is saved', () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(200, 'Loop'));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    h.advance(40000);
+
+    const s = h.Ride.getState();
+    const sum = s.summary;
+    assert.equal(s.finishReason, 'route');
+    assert.equal(sum.name, 'Loop (reference power 150 W)');
+    assert.equal(sum.reason, 'route');
+    assert.equal(sum.routeId, 'r1');
+    assert.equal(sum.routeName, 'Loop');
+    assert.ok(sum.dist >= 200, 'dist ' + sum.dist);
+    assert.ok(sum.timerMs > 0);
+    assert.equal(sum.avgPower, 150);
+    assert.equal(sum.maxPower, 150);
+    assert.equal(sum.hasElevation, true);
+    assert.equal(sum.ascent, 0);
+    assert.equal(sum.descent, 0);
+    assert.ok(sum.samples > 1);
+    assert.ok(sum.avgSpeed > 0 && sum.maxSpeed > 0);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a climb in the route reaches the summary', () => {
+  const h = loadRide();
+  try {
+    const r = route(400, 'Hill');
+    r.ele = r.ele.map(function (_, i) { return 100 + i * 20; });
+    h.Ride.setRoute(r);
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    h.advance(60000);
+
+    const sum = h.Ride.getState().summary;
+    assert.equal(h.Ride.getState().status, 'finished');
+    // 100 m to 180 m over the whole route.
+    assert.ok(sum.ascent > 70 && sum.ascent <= 80.1, 'ascent ' + sum.ascent);
+    assert.equal(sum.descent, 0);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('keep riding returns a manually ended ride to the paused state', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(route(2000));
+    h.Ride.start();
+    h.advance(2000);
+    const samples = h.Ride.getState().samples;
+    assert.equal(h.Ride.finish(), true);
+    assert.equal(h.Ride.getState().status, 'finished');
+    assert.equal(h.Ride.getState().finishReason, 'manual');
+
+    assert.equal(h.Ride.keepRiding(), true);
+    assert.equal(h.Ride.getState().status, 'paused');
+    // The closing sample stays; nothing was posted.
+    assert.equal(h.Ride.getState().samples, samples + 1);
+    assert.equal(h.requests.length, 0);
+
+    h.Ride.resume();
+    assert.equal(h.Ride.getState().status, 'running');
+    h.advance(1000);
+    h.Ride.finish();
+    assert.equal(h.Ride.getState().finishReason, 'manual');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('keep riding is refused after a completed route or workout', () => {
+  const routeH = loadRide();
+  try {
+    routeH.Ride.setRoute(route(200));
+    routeH.Ride.setSource('reference');
+    routeH.Ride.start();
+    routeH.advance(40000);
+    assert.equal(routeH.Ride.getState().finishReason, 'route');
+    assert.equal(routeH.Ride.keepRiding(), false);
+    assert.equal(routeH.Ride.getState().status, 'finished');
+  } finally {
+    routeH.cleanup();
+  }
+
+  const workout = loadRide({ trainer: true });
+  try {
+    workout.Ride.setMode('free');
+    workout.Ride.setProfile('hills', { duration: 300 });
+    workout.Ride.start();
+    workout.advance(305000);
+    assert.equal(workout.Ride.getState().status, 'finished');
+    assert.equal(workout.Ride.getState().finishReason, 'profile');
+    assert.equal(workout.Ride.keepRiding(), false);
+    assert.equal(workout.Ride.getState().status, 'finished');
+  } finally {
+    workout.cleanup();
+  }
+});
+
+test('discarding an ended ride resets the trainer and forgets the ride', async () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(route(1000));
+    h.Ride.start();
+    h.advance(2000);
+    assert.ok(h.Ride.getState().samples > 0);
+    assert.equal(h.Ride.finish(), true);
+
+    assert.equal(h.Ride.discard(), true);
+    // The reset is queued behind the neutral write, so let the promises run.
+    await flush();
+    const s = h.Ride.getState();
+    assert.equal(s.status, 'idle');
+    assert.equal(s.dist, 0);
+    assert.equal(s.timerMs, 0);
+    assert.equal(s.samples, 0);
+    assert.equal(s.summary, null);
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.store.has(AUTOSAVE_KEY), false);
+    // The ride end still resets the trainer.
+    assert.deepEqual(h.writes.slice(-2), ['stop', 'reset']);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a failed save keeps the ended ride and can be retried', async () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(200, 'Loop'));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    h.advance(40000);
+    const samples = h.Ride.getState().samples;
+
+    const errors = [];
+    h.Ride.on('save-error', function (message) { errors.push(message); });
+    h.setFail(true);
+    assert.equal(await h.Ride.save(), false);
+    assert.equal(h.Ride.getState().status, 'finished');
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /boom/);
+    assert.equal(h.Ride.getState().samples, samples);
+    assert.ok(h.store.has(AUTOSAVE_KEY));
+
+    // The retry sends exactly what the first attempt did.
+    h.setFail(false);
+    assert.equal(await h.Ride.save(), true);
+    assert.equal(h.requests.length, 2);
+    assert.deepEqual(h.requests[0], h.requests[1]);
+    assert.equal(h.Ride.getState().status, 'idle');
+    assert.equal(h.store.has(AUTOSAVE_KEY), false);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('save and discard only work on an ended ride', async () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(route(1000));
+    h.Ride.start();
+    assert.equal(await h.Ride.save(), false);
+    assert.equal(h.Ride.discard(), false);
+    assert.equal(h.Ride.keepRiding(), false);
+    h.Ride.finish();
+    // A finished ride cannot be finished again.
+    assert.equal(h.Ride.finish(), false);
+    assert.equal(await h.Ride.save(), true);
   } finally {
     h.cleanup();
   }

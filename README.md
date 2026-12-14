@@ -93,7 +93,7 @@ Pull requests to `main` build the image and start it once, but not publish it.
 
 1. **Connect** trainer, and heart rate strap if have one. Trainer not show up? Use *Scan all* next to it.
 2. **Plan a route**: type start and destination, pick suggestions, choose bike profile, *Plan route*. Star next to a field opens favourite places: pick one to fill the field, or give it a name and *Save* to keep what is in the field. Saved places stay on the server, usable in From, Via and To. Or load saved route. Only want a loop? Set the From field, choose length and intensity, press *Suggest loops*. The crosshair button next to From fills it with your current position.
-3. Pick mode, press **Start**. Trainer follow route. **Pause** and **Resume** hold ride; **Finish** saves it.
+3. Pick mode, press **Start**. Trainer follow route. **Pause** and **Resume** hold ride; **Finish** ends it and opens a summary with **Save** and **Discard**.
 4. Press **Download FIT file**, upload in Strava under *My Activities, Upload*.
 
 Map under elevation profile follow rider and light/dark theme. **−** and **+** change zoom step (100 m, 200 m, 500 m, 1 km, 2 km, 5 km, 10 km, 20 km, 50 km, or whole route); **Route** go straight back to whole route from any step. Dragging map look around; **Recentre** on map follow rider again. Point at map put circle on route line and move circle on height profile; point at profile move circle on map too. Profile colour climbs, flat stretches, descents.
