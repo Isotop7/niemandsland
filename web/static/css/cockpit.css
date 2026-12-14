@@ -171,9 +171,16 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
   /* Configuration gives way to the route and the controls. */
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .planner,
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .rides,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #routes-sheet,
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #suggestions,
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route > .panel-title {
     display: none;
+  }
+
+  /* The tray wrapper disappears so its one visible child, the Bluetooth
+     panel, becomes a workspace grid item and keeps the docked-log layout. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .desk-tray {
+    display: contents;
   }
 
   /* The metrics: one divided strip, not eight cards. */

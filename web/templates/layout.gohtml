@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
   <link rel="stylesheet" href="/static/css/app.css">
   <link rel="stylesheet" href="/static/css/cockpit.css">
+  <link rel="stylesheet" href="/static/css/desk.css">
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/leaflet/leaflet.js" defer></script>
   <script src="/static/js/ftms.js" defer></script>
@@ -23,7 +24,7 @@
   <script src="/static/js/map.js" defer></script>
   <script src="/static/js/app.js" defer></script>
 </head>
-<body>
+<body data-ride="idle">
   <a class="skip-link" href="#main">Skip to main content</a>
   <span id="boot" data-boot="{{.Boot}}" hidden></span>
 

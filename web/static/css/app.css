@@ -1778,6 +1778,79 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   justify-self: start;
 }
 
+/* --- tray and sheets ------------------------------------------------------ */
+
+/* Saved routes, rides and Bluetooth live in one tray of collapsed headers.
+   On a phone the bodies expand inline; the wide desk lifts them over the
+   workspace (desk.css). */
+.desk-tray {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.panel.sheet:not(.raw) {
+  padding: 0;
+}
+
+.sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  margin: 0;
+  cursor: pointer;
+  list-style: none;
+}
+
+.sheet-head::-webkit-details-marker {
+  display: none;
+}
+
+.sheet-head::before {
+  content: "";
+  flex: none;
+  width: 0;
+  height: 0;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+  border-left: 8px solid var(--nl-text-muted);
+  transition: transform 150ms ease;
+}
+
+.sheet[open] > .sheet-head::before {
+  transform: rotate(90deg);
+}
+
+.sheet-head .panel-title {
+  margin: 0;
+}
+
+.sheet-count {
+  margin-left: auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--nl-text-muted);
+}
+
+/* Chromium keeps the content of a closed <details> in layout, which would
+   put boxes below the viewport in the layout audit. */
+.sheet:not([open]) > .sheet-body {
+  display: none;
+}
+
+.sheet-body {
+  padding: 0 16px 16px;
+}
+
+.sheet-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
 /* --- raw Bluetooth view --------------------------------------------------- */
 
 .raw summary {

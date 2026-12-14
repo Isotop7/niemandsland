@@ -182,7 +182,7 @@
             </div>
 
             <div class="form-actions">
-              <button type="submit" class="button is-primary">Plan route</button>
+              <button type="submit" class="button is-primary" aria-label="Plan route"><svg class="icon" aria-hidden="true"><use href="#i-route"/></svg><span>Plan route</span></button>
               <span id="route-spinner" class="htmx-indicator spinner" aria-hidden="true"></span>
             </div>
           </div>
@@ -219,9 +219,6 @@
             </div>
           </div>
         </form>
-
-        <h3 class="panel-subtitle">Saved routes</h3>
-        {{template "routes_list" .RoutesList}}
       </section>
     </div>
 
@@ -393,18 +390,36 @@
         </div>
       </section>
 
-      <section class="panel rides" id="rides" aria-labelledby="rides-title">
-        <div class="panel-head">
-          <h2 class="panel-title" id="rides-title">Rides</h2>
-          <a class="button is-small" href="/rides/export.zip">
-            <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Export all rides</span>
-          </a>
-        </div>
-        <div id="ride-result"></div>
-        {{template "rides_list" .RidesList}}
-      </section>
+    </div>
 
-      <details class="panel raw" id="raw">
+    <div class="desk-tray">
+      <details class="panel sheet" id="routes-sheet" data-sheet="routes">
+        <summary class="sheet-head">
+          <span class="panel-title">Saved routes</span>
+          <span class="sheet-count" data-sheet-count="routes"></span>
+        </summary>
+        <div class="sheet-body">
+          {{template "routes_list" .RoutesList}}
+        </div>
+      </details>
+
+      <details class="panel sheet rides" id="rides" data-sheet="rides">
+        <summary class="sheet-head">
+          <span class="panel-title" id="rides-title">Rides</span>
+          <span class="sheet-count" data-sheet-count="rides"></span>
+        </summary>
+        <div class="sheet-body">
+          <div class="sheet-tools">
+            <a class="button is-small" href="/rides/export.zip">
+              <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Export all rides</span>
+            </a>
+          </div>
+          <div id="ride-result"></div>
+          {{template "rides_list" .RidesList}}
+        </div>
+      </details>
+
+      <details class="panel raw sheet" id="raw" data-sheet="raw">
         <summary>
           <span class="panel-title">Bluetooth data</span>
           <span class="raw-badge" id="ble-log-badge" hidden>logging</span>

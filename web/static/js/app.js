@@ -1050,6 +1050,9 @@
       }
       dismissSuggestions();
     }
+    // Plan and Suggest have different heights, so the route panel and its
+    // map change with the tab.
+    refreshMapSoon();
   }
 
   plannerTabs.forEach(function (tab, index, tabs) {
@@ -1210,6 +1213,8 @@
     Chart.attach(card, profile);
     updateEstimate();
     RouteMap.setRoute(profile);
+    // A route picked from the saved-routes sheet gets out of its own way.
+    closeSheet($('#routes-sheet'), true);
     try {
       localStorage.setItem(ACTIVE_ROUTE_KEY, profile.id);
     } catch (err) {
@@ -1248,11 +1253,17 @@
       setSuggestExpanded(target.id.slice(0, -8), target.children.length > 0);
     }
     if (target.id === 'rides-list' || target.id === 'ride-result') localTime();
+    if (target.id === 'ride-result') {
+      updateSheetCounts();
+      // A saved ride answers from inside the Rides sheet, so open it.
+      if ($('.ride-saved', target)) openSheet($('#rides'), deskMQ.matches);
+    }
     if (target.id === 'settings-body') {
       // The server rejected the form: put the cursor on the first problem.
       const invalid = $('[aria-invalid="true"]', target);
       if (invalid) invalid.focus();
     }
+    updateSheetCounts();
   });
 
   document.body.addEventListener('htmx:responseError', function (event) {
@@ -1529,8 +1540,17 @@
       dismissSummary();
       return;
     }
+    // A place list or dialog sits above a desk sheet; close that first.
     closeSuggestions();
     closeSettings();
+    // A desk sheet covers the workspace; Escape returns to the tray.
+    const openDeskSheet = document.body.dataset.ride === 'idle'
+      ? sheets.filter(function (el) { return el.open; })[0] : null;
+    if (openDeskSheet) {
+      event.preventDefault();
+      closeSheet(openDeskSheet, true);
+      return;
+    }
     // An open log drawer covers part of the profile, so Escape closes it.
     if (rawDetails && rawDetails.open && document.body.dataset.ride !== 'idle') {
       rawDetails.open = false;
@@ -1718,6 +1738,8 @@
       + (saved.routeName ? ' on ' + saved.routeName : '')
       + (saved.source === 'reference' ? ' at reference power' : '') + '.';
     resumeBanner.hidden = false;
+    // The banner takes a row above the desk; the route panel below shrinks.
+    refreshMapSoon();
   }
 
   $('#resume-ride').addEventListener('click', function () {
@@ -1727,6 +1749,7 @@
       return;
     }
     resumeBanner.hidden = true;
+    refreshMapSoon();
     bannerDiscardAt = 0;
     const discardLabel = $('span', $('#discard-ride'));
     if (discardLabel) discardLabel.textContent = 'Discard';
@@ -1754,6 +1777,7 @@
     if (label) label.textContent = 'Discard';
     Ride.discardAutosave();
     resumeBanner.hidden = true;
+    refreshMapSoon();
   });
 
   // --- theme ----------------------------------------------------------------
@@ -1788,6 +1812,76 @@
 
   // --- start-up ------------------------------------------------------------
 
+  // --- desk sheets ---------------------------------------------------------
+
+  // Saved routes, rides and Bluetooth are collapsed rows in one tray. On a
+  // wide screen one opens at a time as a sheet over the workspace; below
+  // 1024 the two lists open inline, as before.
+  const deskMQ = window.matchMedia('(min-width: 1024px)');
+  const sheets = $$('[data-sheet]');
+
+  function sheetSummary(el) {
+    return el ? $('summary', el) : null;
+  }
+
+  function closeSheet(el, focus) {
+    if (!el || !el.open) return;
+    el.open = false;
+    if (focus) {
+      const summary = sheetSummary(el);
+      if (summary) summary.focus();
+    }
+  }
+
+  function closeSheets(except, focus) {
+    sheets.forEach(function (el) {
+      if (el !== except) closeSheet(el, focus && !except);
+    });
+  }
+
+  function openSheet(el, focus) {
+    if (!el) return;
+    if (deskMQ.matches) closeSheets(el, false);
+    el.open = true;
+    if (focus) {
+      const summary = sheetSummary(el);
+      if (summary) summary.focus();
+    }
+  }
+
+  function syncSheets() {
+    if (deskMQ.matches) {
+      closeSheets(null, false);
+      return;
+    }
+    openSheet($('#routes-sheet'), false);
+    openSheet($('#rides'), false);
+  }
+
+  sheets.forEach(function (el) {
+    el.addEventListener('toggle', function () {
+      if (el.open && deskMQ.matches) closeSheets(el, false);
+    });
+  });
+  if (deskMQ.addEventListener) deskMQ.addEventListener('change', syncSheets);
+
+  function updateSheetCounts() {
+    const routes = $('[data-sheet-count="routes"]');
+    const rides = $('[data-sheet-count="rides"]');
+    if (routes) routes.textContent = String($$('#routes-list .route-item').length);
+    if (rides) rides.textContent = String($$('#rides-list .ride-item').length);
+  }
+
+  document.body.addEventListener('htmx:afterSettle', function () {
+    updateSheetCounts();
+  });
+
+  // The map box changes height when the planner swaps panes or a notice
+  // appears; Leaflet measures only on invalidateSize.
+  function refreshMapSoon() {
+    requestAnimationFrame(function () { RouteMap.refresh(); });
+  }
+
   function localTime() {
     $$('time[datetime]').forEach(function (el) {
       const d = new Date(el.dateTime);
@@ -1810,6 +1904,8 @@
     renderMode(Ride.getState().mode);
     localTime();
     render();
+    syncSheets();
+    updateSheetCounts();
 
     const saved = Ride.loadAutosave();
     if (saved) showResumeBanner(saved);
