@@ -475,6 +475,7 @@ async function run() {
   check(await page.evaluate(function () { return document.fonts.check('700 16px "Fira Sans"'); }), 'Fira Sans is loaded');
   check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'false', 'debug logging starts off');
   check(await page.locator('#ble-log-ride').isHidden(), 'no ride log button while idle');
+  check(await page.locator('#ride-tools').isHidden(), 'no ride tools drawer while idle');
   check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug') === null; }), 'no stored logging choice on first load');
   check(await page.locator('#ble-debug-log').textContent() === 'Logging is off.', 'the debug log says it is off');
   await page.screenshot({ path: path.join(SHOTS, '01-desktop-empty.png'), fullPage: true });
@@ -893,6 +894,53 @@ async function run() {
   await layoutAudit(page, 'desktop riding');
   await rideFit(page, 'desktop riding');
 
+  // The cockpit drops the header from the layout and keeps it as an overlay
+  // drawer, so the profile and the map take the height. The chips are the
+  // same nodes, full size, one click away.
+  check(await page.locator('.topbar').isHidden(), 'the cockpit hides the topbar while riding');
+  check(await page.locator('#ride-tools').isVisible(), 'the Control head offers devices and settings');
+  const chartBefore = await page.evaluate(function () {
+    return document.querySelector('#route-result .chart').getBoundingClientRect().toJSON();
+  });
+  await page.click('#ride-tools');
+  check(await page.locator('.topbar').isVisible(), 'the ride tools drawer opens');
+  check(await page.locator('#dev-trainer .device-name').isVisible(), 'the drawer keeps the trainer name');
+  check(await page.locator('#dev-trainer .device-state').isVisible(), 'the drawer keeps the trainer state');
+  check(await page.locator('#dev-trainer button[data-action="connect"]').isVisible(), 'the drawer keeps Connect');
+  check(await page.locator('.topbar .theme-toggle').isVisible(), 'the drawer keeps the theme switch');
+  check(await page.locator('.topbar [data-action="open-settings"]').isVisible(), 'the drawer keeps Settings');
+  const chartAfter = await page.evaluate(function () {
+    return document.querySelector('#route-result .chart').getBoundingClientRect().toJSON();
+  });
+  check(chartBefore.top === chartAfter.top && chartBefore.height === chartAfter.height,
+    'opening the drawer does not reflow the profile');
+  await layoutAudit(page, 'desktop riding, tools open');
+  await rideFit(page, 'desktop riding, tools open');
+  // One Escape closes Settings, the next closes the drawer; focus comes back.
+  await page.click('.topbar [data-action="open-settings"]');
+  await page.waitForSelector('#settings-modal.is-active #settings-form');
+  await page.keyboard.press('Escape');
+  check(await page.locator('#settings-modal').isHidden(), 'Escape closes Settings first');
+  check(await page.locator('.topbar').isVisible(), 'the drawer stays open under Settings');
+  await page.keyboard.press('Escape');
+  check(await page.locator('.topbar').isHidden(), 'the second Escape closes the drawer');
+  check(await page.evaluate(function () { return document.activeElement.id; }) === 'ride-tools', 'focus returns to the drawer trigger');
+
+  // A narrow cockpit keeps the full chips in the drawer instead of hiding
+  // names to squeeze an in-flow header.
+  await page.setViewportSize({ width: 1200, height: 700 });
+  await page.waitForTimeout(300);
+  await page.click('#ride-tools');
+  check(await page.locator('#dev-trainer .device-name').isVisible(), 'a narrow cockpit keeps the trainer name');
+  check(await page.locator('#dev-trainer .device-state').isVisible(), 'a narrow cockpit keeps the trainer state');
+  check(await page.evaluate(function () {
+    const r = document.querySelector('.topbar').getBoundingClientRect();
+    return r.bottom <= window.innerHeight + 1;
+  }), 'the drawer fits a narrow cockpit');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(300);
+
   // A route request that resolves mid-ride must not replace the profile and
   // the map under the engine.
   const ridingRouteId = await page.locator('#route-result .route-card').getAttribute('data-route-id');
@@ -973,6 +1021,9 @@ async function run() {
   await closeSheets(page);
   await page.waitForTimeout(150);
   await deskFit(page, 'desktop saved', { chart: true, map: true });
+  check(await page.locator('.topbar').isVisible(), 'the desk gets the topbar back after a save');
+  check(await page.locator('#ride-tools').isHidden(), 'the drawer trigger belongs to the cockpit');
+  check(await page.evaluate(function () { return document.body.dataset.rideTools !== 'on'; }), 'the drawer flag clears when the ride ends');
   await page.screenshot({ path: path.join(SHOTS, '03-desktop-saved.png'), fullPage: true });
 
   console.log('== modes');
@@ -1172,6 +1223,8 @@ async function run() {
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   await page.waitForFunction(function () { return Number(document.querySelector('[data-metric="distance"]').textContent) > 0.02; }, null, { timeout: 15000 });
   const inertWrites = await page.evaluate(function () { return window.__mock.writes.length; });
+  // The chips live in the ride drawer now.
+  await page.click('#ride-tools');
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; }, null, { timeout: 10000 });
   await page.waitForTimeout(3000);
@@ -1192,6 +1245,8 @@ async function run() {
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'off'; });
   await page.waitForTimeout(1500);
   check(await page.evaluate(function () { return document.body.dataset.ride; }) === 'running', 'a trainer drop does not pause the reference ride');
+  await page.keyboard.press('Escape');
+  check(await page.locator('.topbar').isHidden(), 'the drawer closes before the finish');
   await page.click('#btn-finish');
   await saveRide(page, 'Ride finished');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });

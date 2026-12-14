@@ -141,15 +141,45 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
     height: 100dvh;
     overflow: hidden;
     display: grid;
-    grid-template-rows: auto minmax(0, 1fr);
+    /* The topbar is out of flow in the cockpit, so #main owns the only row. */
+    grid-template-rows: minmax(0, 1fr);
   }
 
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #main {
     min-height: 0;
   }
 
+  /* The header leaves the flow for the whole ride: the chart and the map
+     take its row. It comes back as an overlay drawer from the Control head,
+     which keeps the full device chips and the settings within reach. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .topbar {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 35;
+    display: none;
+    max-height: 100dvh;
+    overflow-y: auto;
+    box-shadow: var(--nl-shadow);
+  }
+
+  body[data-ride-tools="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .topbar {
+    display: block;
+  }
+
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .topbar-inner {
     padding: 4px 12px;
+  }
+
+  /* Full chips in the drawer, even on a narrow desktop or a short window. */
+  body[data-ride-tools="on"] .topbar .devices {
+    display: flex;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #ride-tools {
+    display: inline-flex;
+    min-width: 44px;
+    padding-inline: 0;
+    justify-content: center;
   }
 
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .page {
@@ -537,15 +567,6 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
    the label stays on one line. */
 @media (min-width: 1024px) and (max-width: 1199px) {
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles .tile-label .icon {
-    display: none;
-  }
-}
-
-/* A narrow desktop window: the device chips give up their names, so the
-   header stays one row and the panels keep the height. */
-@media (min-width: 1024px) and (max-width: 1259px) {
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .device-name,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .device[data-state="off"] .device-state {
     display: none;
   }
 }

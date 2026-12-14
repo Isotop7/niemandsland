@@ -145,6 +145,37 @@
     }
   });
 
+  // --- ride tools drawer ---------------------------------------------------
+
+  // The cockpit drops the topbar from the layout and keeps it as an overlay
+  // drawer so the chart and the map get the height. The chips and the
+  // Settings button are the same nodes, not copies.
+  const topbar = $('#topbar');
+  const rideTools = $('#ride-tools');
+
+  function rideInCockpit(status) {
+    return status === 'running' || status === 'paused' || status === 'saving' || status === 'finished';
+  }
+
+  function rideToolsOpen() {
+    return document.body.dataset.rideTools === 'on';
+  }
+
+  function setRideTools(open, moveFocus) {
+    document.body.dataset.rideTools = open ? 'on' : 'off';
+    rideTools.setAttribute('aria-expanded', String(open));
+    if (open) {
+      const first = $$('button:not(:disabled)', topbar)[0];
+      if (first) first.focus();
+    } else if (moveFocus && topbar.contains(document.activeElement)) {
+      rideTools.focus();
+    }
+  }
+
+  rideTools.addEventListener('click', function () {
+    setRideTools(!rideToolsOpen(), true);
+  });
+
   // --- raw Bluetooth view --------------------------------------------------
 
   const rawPacket = $('#raw-packet');
@@ -902,6 +933,9 @@
     document.body.dataset.ride = s.status;
     document.body.dataset.mode = s.mode;
     document.body.dataset.source = s.source;
+    // The drawer belongs to the cockpit; leaving it restores the topbar to
+    // the flow and must not leave the overlay flag behind.
+    if (!rideInCockpit(s.status) && rideToolsOpen()) setRideTools(false, false);
     // The layout follows the ride state, so the map box changes size with
     // it. Leaflet only watches the window, so it is told here.
     if (rideChanged) {
@@ -1541,8 +1575,16 @@
       return;
     }
     // A place list or dialog sits above a desk sheet; close that first.
+    const settingsWasOpen = !modal.hidden;
     closeSuggestions();
     closeSettings();
+    if (settingsWasOpen) return;
+    // Then the ride's header drawer, so one Escape closes one layer.
+    if (rideToolsOpen()) {
+      event.preventDefault();
+      setRideTools(false, true);
+      return;
+    }
     // A desk sheet covers the workspace; Escape returns to the tray.
     const openDeskSheet = document.body.dataset.ride === 'idle'
       ? sheets.filter(function (el) { return el.open; })[0] : null;

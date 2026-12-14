@@ -226,7 +226,13 @@
       <section class="panel control" id="control" aria-labelledby="control-title">
         <div class="panel-head">
           <h2 class="panel-title" id="control-title">Control</h2>
-          <button type="button" class="button is-small" id="ble-log-ride" aria-controls="raw" aria-expanded="false">Start Bluetooth log</button>
+          <div class="panel-head-tools">
+            <button type="button" class="button is-small" id="ble-log-ride" aria-controls="raw" aria-expanded="false">Start Bluetooth log</button>
+            <button type="button" class="button is-small" id="ride-tools" aria-controls="topbar" aria-expanded="false"
+                    aria-label="Devices and settings" title="Devices and settings">
+              <svg class="icon" aria-hidden="true"><use href="#i-bluetooth"/></svg>
+            </button>
+          </div>
         </div>
 
         <div class="mode-tabs" role="tablist" aria-label="Ride mode">
