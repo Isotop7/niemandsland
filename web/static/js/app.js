@@ -10,6 +10,7 @@
   const SIM = window.SIM;
   const Chart = window.Chart;
   const ACTIVE_ROUTE_KEY = 'niemandsland.activeRoute';
+  const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
   const REFRESH_MS = 250;
 
   const $ = function (sel, root) { return (root || document).querySelector(sel); };
@@ -1481,6 +1482,13 @@
   });
 
   document.addEventListener('click', function (event) {
+    const strava = event.target.closest('[data-action="strava-upload"]');
+    if (strava) {
+      const win = window.open(STRAVA_UPLOAD_URL, '_blank');
+      if (win) win.opener = null;
+      else toast('Strava upload page was blocked. The FIT file is downloading; open strava.com/upload/select.', 'danger');
+      return;
+    }
     const star = event.target.closest('[data-action="toggle-favourites"]');
     if (star) {
       toggleFavourites(star.dataset.field);

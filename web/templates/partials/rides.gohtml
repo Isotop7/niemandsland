@@ -40,6 +40,11 @@
   <a class="button is-small" href="/rides/{{.ID}}/fit" download aria-label="Download the FIT file of {{.Name}}">
     <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>FIT</span>
   </a>
+  <a class="button is-small" href="/rides/{{.ID}}/fit" download
+     data-action="strava-upload" title="Download FIT and open Strava upload"
+     aria-label="Download the FIT file of {{.Name}} and open Strava upload">
+    <span>Strava</span>
+  </a>
   <button type="button" class="icon-button" data-action="rename-row" aria-label="Rename ride {{.Name}}">
     <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
   </button>
@@ -61,6 +66,10 @@
   <a class="button is-primary" href="/rides/{{.ID}}/fit" download>
     <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download FIT file</span>
   </a>
-  <p class="hint">Import the file in Strava under My Activities, Upload.</p>
+  <a class="button" href="/rides/{{.ID}}/fit" download
+     data-action="strava-upload" title="Download FIT and open Strava upload">
+    <span>Upload to Strava</span>
+  </a>
+  <p class="hint">Upload to Strava downloads the FIT file and opens Strava's upload page; pick the file there.</p>
 </article>
 {{end}}

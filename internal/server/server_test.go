@@ -907,12 +907,13 @@ func TestRideLifecycle(t *testing.T) {
 	}
 
 	card := read(t, do(t, srv, http.MethodGet, created.CardURL, nil))
-	if !strings.Contains(card, "Ride saved.") || !strings.Contains(card, created.FITURL) || !strings.Contains(card, "0.1 km") {
+	if !strings.Contains(card, "Ride saved.") || !strings.Contains(card, created.FITURL) || !strings.Contains(card, "0.1 km") ||
+		!strings.Contains(card, `data-action="strava-upload"`) || !strings.Contains(card, "Upload to Strava") {
 		t.Errorf("ride card:\n%s", card)
 	}
 
 	list := read(t, do(t, srv, http.MethodGet, "/partials/rides", nil))
-	for _, want := range []string{"Evening ride", "0.1 km", "0:09", "200 W", "140 bpm", created.FITURL} {
+	for _, want := range []string{"Evening ride", "0.1 km", "0:09", "200 W", "140 bpm", created.FITURL, `data-action="strava-upload"`} {
 		if !strings.Contains(list, want) {
 			t.Errorf("rides list lacks %q:\n%s", want, list)
 		}
