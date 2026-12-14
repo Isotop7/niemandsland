@@ -351,11 +351,15 @@ async function rideFit(page, label) {
       ? chartEl.clientHeight - parseFloat(chartCs.paddingTop) - parseFloat(chartCs.paddingBottom)
       : null;
     const dot = box('#chart-dot');
+    const raw = document.querySelector('#raw');
+    const logDocked = !!(raw && raw.open && getComputedStyle(raw).display !== 'none');
     return {
       scroll: document.documentElement.scrollHeight - window.innerHeight,
       scrollY: window.scrollY,
       sideBySide: !!chart && !!map && chart.right <= map.left + 1 && chart.top < map.bottom && map.top < chart.bottom,
       lowest: Math.max(box('#control').bottom, box('.route').bottom) - window.innerHeight,
+      bottomGap: Math.round(Math.abs(box('#control').bottom - box('.route').bottom)),
+      logDocked: logDocked,
       mapHeight: map ? Math.round(map.height) : null,
       paneScroll: panes.map(function (el) { return el.scrollHeight - el.clientHeight; }),
       innerScroll: innerScroll,
@@ -368,6 +372,7 @@ async function rideFit(page, label) {
   check(result.scroll <= 1 && result.scrollY === 0, label + ': the page does not scroll ' + JSON.stringify(result));
   check(result.sideBySide, label + ': the profile and the map share one row');
   check(result.lowest <= 1 && result.cut.length === 0, label + ': nothing is cut off ' + JSON.stringify(result.cut));
+  check(result.logDocked || result.bottomGap <= 1, label + ': the route and the control end together ' + result.bottomGap);
   check(result.innerScroll.length === 0, label + ': the control panel does not scroll ' + JSON.stringify(result.innerScroll));
   check(result.readoutsOut.length === 0, label + ': every live readout is in view ' + JSON.stringify(result.readoutsOut));
   check(result.chartFill !== null && Math.abs(result.chartFill) <= 1, label + ': the profile fills its cell ' + JSON.stringify(result.chartFill));

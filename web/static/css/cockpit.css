@@ -275,6 +275,9 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
     grid-template-rows: auto minmax(0, 1fr) auto;
     gap: 8px 16px;
     min-height: 0;
+    /* Bulma gives a non-last-child panel a bottom margin; the route has to
+       stretch to the row's bottom edge to meet the Control panel. */
+    margin: 0;
     padding: 12px;
     /* The desk's `order` would place the control panel first now that the
        column wrappers are transparent, so both are placed explicitly. */
@@ -284,6 +287,13 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
 
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .control {
     grid-column: 2;
+    grid-row: 1;
+  }
+
+  /* The docked log gives the workspace a second row; only then does the
+     control column span both. With the log closed both panels share row 1
+     and end on the same bottom edge. */
+  body[data-ble-log="on"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .workspace:has(#raw[open]) .control {
     grid-row: 1 / span 2;
   }
 
