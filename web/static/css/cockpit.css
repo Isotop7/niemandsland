@@ -350,6 +350,22 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
     height: 100%;
   }
 
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #live-chart {
+    grid-column: 1;
+    grid-row: 2 / 4;
+    height: auto;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 6px;
+  }
+
+  /* Without a route there is no map to share the row with. */
+  body[data-chart="live"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #route-panel:not(:has(#map-panel:not([hidden]))) #live-chart {
+    grid-column: 1 / -1;
+    grid-row: 1 / -1;
+  }
+
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .chart text {
     font-size: 24px;
   }

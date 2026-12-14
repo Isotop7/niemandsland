@@ -9,6 +9,7 @@
   const Ride = window.Ride;
   const SIM = window.SIM;
   const Chart = window.Chart;
+  const LiveChart = window.LiveChart;
   const ACTIVE_ROUTE_KEY = 'niemandsland.activeRoute';
   const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
   const REFRESH_MS = 250;
@@ -31,6 +32,8 @@
       paintRange(input);
     });
   });
+
+  if (LiveChart) LiveChart.attach($('#live-chart'));
 
   const metricEls = {};
   $$('[data-metric]').forEach(function (el) {
@@ -932,8 +935,64 @@
     }
   }
 
+  // The route profile is the default view on a route ride; free and ERG
+  // rides open the live chart unless a route profile is not available at
+  // all. The rider's Profile/Live choice lasts until the next ride starts.
+  let chartView = null;
+
+  function profileChartAvailable() {
+    return !!$('#route-result .chart svg[data-length]');
+  }
+
+  function syncChartView(s) {
+    const active = s.status !== 'idle';
+    const hasProfile = profileChartAvailable();
+    const view = !active ? 'profile'
+      : !hasProfile ? 'live'
+        : (chartView || (s.mode === 'route' ? 'profile' : 'live'));
+    document.body.dataset.chart = view;
+
+    const liveEl = $('#live-chart');
+    const liveOn = active && view === 'live';
+    if (liveEl) liveEl.hidden = !liveOn;
+
+    const sw = $('[data-chart-switch]');
+    if (sw) {
+      sw.hidden = !(active && hasProfile);
+      $$('[data-chart-mode]', sw).forEach(function (btn) {
+        btn.setAttribute('aria-pressed', btn.dataset.chartMode === view ? 'true' : 'false');
+      });
+    }
+
+    if (!LiveChart) return;
+    if (liveOn) {
+      LiveChart.render(Ride.getSamples(), {
+        power: s.live.power,
+        hr: s.live.hr,
+        cadence: s.live.cadence,
+        speed: s.live.speed,
+        grade: s.targetGrade != null ? s.targetGrade : s.grade,
+      }, {
+        active: true,
+        running: s.status === 'running',
+        timerMs: s.timerMs,
+      });
+    } else {
+      LiveChart.setActive(false);
+    }
+  }
+
+  document.addEventListener('click', function (event) {
+    const btn = event.target && event.target.closest ? event.target.closest('[data-chart-mode]') : null;
+    if (!btn) return;
+    chartView = btn.dataset.chartMode;
+    render();
+  });
+
   function render() {
     const s = Ride.getState();
+    const previousStatus = document.body.dataset.ride;
+    if (previousStatus === 'idle' && s.status !== 'idle') chartView = null;
     setMetric('power', int(s.live.power));
     setMetric('avgPower', int(s.avgPower));
     setMetric('maxPower', int(s.maxPower));
@@ -981,6 +1040,7 @@
     document.body.dataset.ride = s.status;
     document.body.dataset.mode = s.mode;
     document.body.dataset.source = s.source;
+    syncChartView(s);
     // The drawer belongs to the cockpit; leaving it restores the topbar to
     // the flow and must not leave the overlay flag behind.
     if (!rideInCockpit(s.status) && rideToolsOpen()) setRideTools(false, false);

@@ -208,6 +208,11 @@
   --nl-descent: var(--nl-cyan);
   --nl-focus: #2563eb;
   --nl-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+  --nl-series-power: var(--nl-accent);
+  --nl-series-hr: var(--nl-danger);
+  --nl-series-cadence: var(--nl-route);
+  --nl-series-speed: var(--nl-live);
+  --nl-series-grade: var(--nl-warn);
 
   --nl-space-1: 4px;
   --nl-space-2: 8px;
@@ -293,6 +298,11 @@
   --nl-descent: #38bdf8;
   --nl-focus: #60a5fa;
   --nl-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  --nl-series-power: var(--nl-accent);
+  --nl-series-hr: var(--nl-danger);
+  --nl-series-cadence: var(--nl-route);
+  --nl-series-speed: var(--nl-live);
+  --nl-series-grade: var(--nl-warn);
 }
 
 /* Bulma theme overrides. The page is dark: it is a bike computer. */
@@ -1580,6 +1590,141 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 }
 
 .chart-tip {
+  position: absolute;
+  transform: translateX(-50%);
+  padding: 6px 10px;
+  background: var(--nl-surface-3);
+  border: 1px solid var(--nl-border-strong);
+  border-radius: 8px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* --- live ride chart ------------------------------------------------------ */
+
+.chart-mode {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chart-mode-btn {
+  padding-inline: 10px;
+}
+
+.chart-mode-btn[aria-pressed="true"] {
+  background: var(--nl-accent);
+  border-color: var(--nl-accent);
+  color: var(--nl-accent-ink);
+}
+
+body[data-chart="live"] #route-result .chart,
+body[data-chart="live"] #route-result .legend,
+body[data-chart="live"] #route-result:not(:has(.route-card)) {
+  display: none;
+}
+
+.live-chart {
+  position: relative;
+  height: 300px;
+  padding: 8px;
+  background: var(--nl-bg);
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius);
+}
+
+.live-chart svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 8px;
+  touch-action: pan-y;
+}
+
+.live-chart svg:focus-visible {
+  outline: 2px solid var(--nl-focus);
+  outline-offset: 2px;
+}
+
+.live-chart text {
+  fill: var(--nl-text-muted);
+  font-family: var(--nl-font);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.live-lane-name,
+.live-lane-now {
+  fill: var(--nl-text);
+  font-weight: 600;
+}
+
+.live-empty {
+  fill: var(--nl-text-muted);
+  font-size: 14px;
+}
+
+.live-grid {
+  stroke: var(--nl-border);
+  stroke-width: 1;
+}
+
+.live-grid.is-base {
+  stroke: var(--nl-border-strong);
+}
+
+.live-line,
+.live-tip-line {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  /* The plot group scales in x only; keep the stroke two pixels wide. */
+  vector-effect: non-scaling-stroke;
+}
+
+.live-dot {
+  stroke: var(--nl-bg);
+  stroke-width: 2;
+}
+
+.live-axis line {
+  stroke: var(--nl-border-strong);
+  stroke-width: 1;
+}
+
+.live-hover line {
+  stroke: var(--nl-text);
+  stroke-width: 1.5;
+}
+
+.live-hover-dot {
+  stroke: var(--nl-bg);
+  stroke-width: 2;
+}
+
+.live-line.is-power, .live-tip-line.is-power { stroke: var(--nl-series-power); }
+.live-line.is-hr, .live-tip-line.is-hr { stroke: var(--nl-series-hr); }
+.live-line.is-cadence, .live-tip-line.is-cadence { stroke: var(--nl-series-cadence); }
+.live-line.is-speed, .live-tip-line.is-speed { stroke: var(--nl-series-speed); }
+.live-line.is-grade, .live-tip-line.is-grade { stroke: var(--nl-series-grade); }
+
+.live-dot.is-power, .live-hover-dot.is-power { fill: var(--nl-series-power); }
+.live-dot.is-hr, .live-hover-dot.is-hr { fill: var(--nl-series-hr); }
+.live-dot.is-cadence, .live-hover-dot.is-cadence { fill: var(--nl-series-cadence); }
+.live-dot.is-speed, .live-hover-dot.is-speed { fill: var(--nl-series-speed); }
+.live-dot.is-grade, .live-hover-dot.is-grade { fill: var(--nl-series-grade); }
+
+.live-lane.is-power .live-lane-now { fill: var(--nl-series-power); }
+.live-lane.is-hr .live-lane-now { fill: var(--nl-series-hr); }
+.live-lane.is-cadence .live-lane-now { fill: var(--nl-series-cadence); }
+.live-lane.is-speed .live-lane-now { fill: var(--nl-series-speed); }
+.live-lane.is-grade .live-lane-now { fill: var(--nl-series-grade); }
+
+.live-chart-tip {
   position: absolute;
   transform: translateX(-50%);
   padding: 6px 10px;
@@ -3248,4 +3393,30 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 /* The history page has its own document flow, not the fixed desk. */
 body[data-history="on"] .devices {
   display: none;
+}
+
+/* Stacked rides: the route head and a ride row have too many controls for
+   one line on a phone. Wrapping keeps each target full size and the page
+   inside the viewport. */
+@media (max-width: 1023px) {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-head {
+    flex-wrap: wrap;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-head > div:first-child {
+    flex: 1 1 160px;
+    min-width: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-actions {
+    flex-wrap: wrap;
+  }
+
+  .ride-item {
+    flex-wrap: wrap;
+  }
+
+  .ride-open {
+    flex: 1 1 100%;
+  }
 }

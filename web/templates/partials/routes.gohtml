@@ -7,6 +7,10 @@
       <p class="route-estimate">Estimated time <b data-route-estimate>–</b> <span>at <span data-route-power>–</span> W</span></p>
     </div>
     <div class="route-actions">
+      <div class="chart-mode" data-chart-switch hidden role="group" aria-label="Ride chart view">
+        <button type="button" class="button is-small chart-mode-btn" data-chart-mode="profile" aria-pressed="true">Profile</button>
+        <button type="button" class="button is-small chart-mode-btn" data-chart-mode="live" aria-pressed="false">Live</button>
+      </div>
       <a class="button is-small" href="/routes/{{.Route.ID}}/gpx" download aria-label="Download GPX of {{.Route.Name}}">
         <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>GPX</span>
       </a>

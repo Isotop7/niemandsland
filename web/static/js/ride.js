@@ -1210,9 +1210,16 @@
     }
   });
 
+  // The live chart reads the recorded samples. The array belongs to the
+  // engine: callers must not keep it or mutate it.
+  function getSamples() {
+    return state.samples;
+  }
+
   root.Ride = {
     on: on,
     getState: getState,
+    getSamples: getSamples,
     setRoute: setRoute,
     setMode: setMode,
     setSource: setSource,

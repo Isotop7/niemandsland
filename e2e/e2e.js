@@ -312,10 +312,17 @@ async function layoutAudit(page, label) {
 // A ride in progress on a wide screen is a cockpit that fits the viewport:
 // the page does not scroll, the height profile and the map share one row,
 // and nothing is cut off at the bottom.
-async function rideFit(page, label) {
+async function rideFit(page, label, want) {
+  want = want || {};
   const result = await page.evaluate(function () {
     const box = function (sel) { const el = document.querySelector(sel); return el ? el.getBoundingClientRect() : null; };
-    const chart = box('#route-result .chart');
+    const shown = function (el) {
+      return !!(el && !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none');
+    };
+    const liveEl = document.querySelector('#live-chart');
+    const profileEl = document.querySelector('#route-result .chart');
+    const chartEl = shown(liveEl) ? liveEl : (shown(profileEl) ? profileEl : null);
+    const chart = chartEl ? chartEl.getBoundingClientRect() : null;
     const map = box('#route-map');
     const cut = [];
     // An element inside a scroll container can reach past the viewport and
@@ -348,14 +355,15 @@ async function rideFit(page, label) {
       const r = el.getBoundingClientRect();
       if (r.bottom > window.innerHeight + 1 || r.top < -1) out.push((el.dataset.metric || el.className) + ' top ' + Math.round(r.top) + ' bottom ' + Math.round(r.bottom));
     }
-    // The profile fills its cell instead of keeping a width-derived height.
-    const chartEl = document.querySelector('#route-result .chart');
-    const chartSvg = box('#route-result .chart svg');
+    // The visible chart (profile or live) fills its cell instead of keeping
+    // a width-derived height.
+    const chartSvgEl = chartEl ? chartEl.querySelector('svg') : null;
+    const chartSvg = chartSvgEl ? chartSvgEl.getBoundingClientRect() : null;
     const chartCs = chartEl ? getComputedStyle(chartEl) : null;
     const chartInner = chartEl
       ? chartEl.clientHeight - parseFloat(chartCs.paddingTop) - parseFloat(chartCs.paddingBottom)
       : null;
-    const dot = box('#chart-dot');
+    const dot = shown(profileEl) ? box('#chart-dot') : null;
     const raw = document.querySelector('#raw');
     const logDocked = !!(raw && raw.open && getComputedStyle(raw).display !== 'none');
     return {
@@ -375,7 +383,7 @@ async function rideFit(page, label) {
     };
   });
   check(result.scroll <= 1 && result.scrollY === 0, label + ': the page does not scroll ' + JSON.stringify(result));
-  check(result.sideBySide, label + ': the profile and the map share one row');
+  if (want.map !== false) check(result.sideBySide, label + ': the profile and the map share one row');
   check(result.lowest <= 1 && result.cut.length === 0, label + ': nothing is cut off ' + JSON.stringify(result.cut));
   check(result.logDocked || result.bottomGap <= 1, label + ': the route and the control end together ' + result.bottomGap);
   check(result.innerScroll.length === 0, label + ': the control panel does not scroll ' + JSON.stringify(result.innerScroll));
@@ -936,6 +944,58 @@ async function run() {
   await layoutAudit(page, 'desktop riding');
   await rideFit(page, 'desktop riding');
 
+  console.log('== live chart');
+  check(await page.locator('[data-chart-switch]').isVisible(), 'the route ride offers the Profile/Live switch');
+  await page.click('[data-chart-mode="live"]');
+  await page.waitForSelector('#live-chart:not([hidden]) .live-lane');
+  check(await page.locator('#route-result .chart').isHidden(), 'Live hides the elevation profile');
+  const liveBefore = await page.evaluate(function () {
+    const lanes = Array.from(document.querySelectorAll('#live-chart .live-lane'));
+    return {
+      keys: lanes.map(function (el) { return el.className; }),
+      paths: document.querySelectorAll('#live-chart .live-line').length,
+      d: (document.querySelector('#live-chart .live-line') || {}).getAttribute
+        ? document.querySelector('#live-chart .live-line').getAttribute('d')
+        : '',
+      samples: window.Ride.getState().samples,
+      now: (document.querySelector('#live-chart .live-lane.is-power .live-lane-now') || {}).textContent || '',
+      top: document.querySelector('[data-metric="power"]').textContent,
+    };
+  });
+  check(liveBefore.keys.length === 5, 'all five topbar series have a lane: ' + JSON.stringify(liveBefore.keys));
+  check(liveBefore.paths >= 4 && liveBefore.d.length > 10, 'live lanes carry drawn paths');
+  check(/\d W/.test(liveBefore.now) && liveBefore.now.indexOf(liveBefore.top) >= 0, 'the power lane shows the live watts: ' + liveBefore.now);
+  await page.waitForFunction(function (n) { return window.Ride.getState().samples > n; }, liveBefore.samples, { timeout: 5000 });
+  await page.waitForTimeout(150);
+  const liveAfter = await page.evaluate(function () {
+    return {
+      d: document.querySelector('#live-chart .live-line').getAttribute('d'),
+      samples: window.Ride.getState().samples,
+    };
+  });
+  check(liveAfter.d !== liveBefore.d, 'the live chart grows with the ride');
+  const motion = await page.evaluate(function () {
+    return new Promise(function (resolve) {
+      const dot = function () { return document.querySelector('#live-chart .live-dot.is-power'); };
+      const before = dot() ? dot().getAttribute('cx') : null;
+      setTimeout(function () {
+        resolve({ before: before, after: dot() ? dot().getAttribute('cx') : null });
+      }, 140);
+    });
+  });
+  check(motion.before != null && motion.after != null && motion.before !== motion.after,
+    'the live tip glides between samples: ' + JSON.stringify(motion));
+  await layoutAudit(page, 'desktop riding, live chart');
+  await rideFit(page, 'desktop riding, live chart');
+  const liveBox = await page.locator('#live-chart svg').boundingBox();
+  await page.mouse.move(liveBox.x + liveBox.width * 0.6, liveBox.y + liveBox.height * 0.5);
+  check(await page.locator('.live-chart-tip').isVisible(), 'pointing at the live chart shows the time tooltip');
+  check(await page.locator('.live-chart-tip').textContent().then(function (t) { return t.indexOf('W') >= 0 && t.indexOf('·') >= 0; }), 'the tooltip lists the series at that moment');
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: path.join(SHOTS, '08-live-chart.png'), fullPage: true });
+  await page.click('[data-chart-mode="profile"]');
+  check(await page.locator('#route-result .chart').isVisible() && await page.locator('#live-chart').isHidden(), 'Profile brings the elevation chart back');
+
   // The cockpit drops the header from the layout and keeps it as an overlay
   // drawer, so the profile and the map take the height. The chips are the
   // same nodes, full size, one click away.
@@ -996,13 +1056,34 @@ async function run() {
   await page.click('#btn-pause');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
   check(await page.locator('#btn-start').textContent() === 'Resume', 'paused: Start becomes Resume');
+  await page.click('[data-chart-mode="live"]');
+  await page.waitForSelector('#live-chart:not([hidden]) .live-lane');
+  const pausedBefore = await page.evaluate(function () {
+    return {
+      samples: window.Ride.getState().samples,
+      d: (document.querySelector('#live-chart .live-line') || {}).getAttribute
+        ? document.querySelector('#live-chart .live-line').getAttribute('d')
+        : '',
+    };
+  });
   await rideFit(page, 'desktop paused');
+  await layoutAudit(page, 'desktop paused, live chart');
   const gradeAtPause = await page.evaluate(function () { return window.__mock.devices[0].model.grade; });
   await page.waitForTimeout(1500);
+  const pausedAfter = await page.evaluate(function () {
+    return {
+      samples: window.Ride.getState().samples,
+      d: (document.querySelector('#live-chart .live-line') || {}).getAttribute
+        ? document.querySelector('#live-chart .live-line').getAttribute('d')
+        : '',
+    };
+  });
+  check(pausedAfter.samples === pausedBefore.samples && pausedAfter.d === pausedBefore.d, 'a pause stops the live chart growing');
   check(await page.evaluate(function () { return window.__mock.devices[0].model.running === false; }), 'trainer paused');
   console.log('  grade at pause', gradeAtPause);
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.click('[data-chart-mode="profile"]');
   await page.waitForTimeout(2500);
   const postsBeforeFinish = ridePosts.length;
   await page.click('#btn-finish');
@@ -1053,7 +1134,7 @@ async function run() {
   });
   check(offTrack.length === 0, 'samples keep the true route grade: ' + JSON.stringify(offTrack.slice(0, 3)));
   await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 1; }, null, { timeout: 10000 }).then(function () { check(true, 'ride appears in the list'); }, function () { check(false, 'ride appears in the list (count ' + document.querySelectorAll('#rides-list .ride-item').length + ')'); });
-  const fitHref = await page.locator('#ride-result a[download]').getAttribute('href');
+  const fitHref = await page.locator('#ride-result a[download]').first().getAttribute('href');
   const fit = await page.request.get(BASE + fitHref);
   const fitBody = await fit.body();
   check(fit.status() === 200 && fitBody.slice(8, 12).toString() === '.FIT', 'FIT file downloads');
@@ -1089,6 +1170,8 @@ async function run() {
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   await page.waitForTimeout(4000);
+  check(await page.locator('#live-chart').isVisible() && await page.locator('#route-result .chart').isHidden(), 'a free ride opens the live chart');
+  check(await page.locator('#live-chart .live-lane').count() >= 1, 'the free ride live chart has lanes');
   await rideFit(page, 'free profile riding');
   const sentGrade = await page.evaluate(function () {
     const w = window.__mock.writes.filter(function (x) { return x.op === 0x11; });
@@ -1254,7 +1337,7 @@ async function run() {
   const refSavedName = await page.locator('#rides-list .ride-item .ride-name').first().textContent();
   check(/\(reference power 150 W\)$/.test(refSavedName), 'the saved ride is marked as simulated: ' + refSavedName);
   check(await page.evaluate(function () { return window.__mock.writes.length; }) === refWrites, 'the whole ride sent no trainer commands');
-  const refFitHref = await page.locator('#ride-result a[download]').getAttribute('href');
+  const refFitHref = await page.locator('#ride-result a[download]').first().getAttribute('href');
   const refFit = await page.request.get(BASE + refFitHref);
   const refFitBody = await refFit.body();
   check(refFit.status() === 200 && refFitBody.slice(8, 12).toString() === '.FIT', 'the simulated ride downloads as FIT');
@@ -1558,6 +1641,34 @@ async function run() {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
+
+  console.log('== free ride without a route');
+  await page.click('[data-action="clear-route"]');
+  await page.waitForFunction(function () { return !document.querySelector('#route-result .route-card'); });
+  check(await page.locator('#map-panel').isHidden(), 'clearing the route hides the map');
+  await page.click('#dev-trainer button[data-action="connect"]');
+  await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
+  await page.click('#tab-free');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(2500);
+  check(await page.locator('#live-chart').isVisible(), 'a free ride without a route shows the live chart');
+  check(await page.locator('#route-result').isHidden(), 'the empty route placeholder gives way to the live chart');
+  check(await page.locator('#live-chart .live-lane').count() >= 2, 'the no-route live chart has the available lanes');
+  const soloFit = await page.evaluate(function () {
+    const live = document.querySelector('#live-chart').getBoundingClientRect();
+    const panel = document.querySelector('#route-panel').getBoundingClientRect();
+    return { width: panel.width - live.width };
+  });
+  check(Math.abs(soloFit.width) < 30, 'the no-route live chart spans the route panel: ' + JSON.stringify(soloFit));
+  await layoutAudit(page, 'desktop free without route');
+  await rideFit(page, 'desktop free without route', { map: false });
+  await page.click('#btn-finish');
+  await openSummary(page);
+  await page.click('#ride-summary-discard');
+  await page.waitForTimeout(500);
+  await page.click('#ride-summary-discard');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
 
   console.log('== favourites after reloads');
   await page.setViewportSize({ width: 375, height: 812 });
