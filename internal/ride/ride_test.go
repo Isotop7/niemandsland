@@ -425,30 +425,35 @@ func TestEncodeFITMixedPositionIsVirtual(t *testing.T) {
 }
 
 func TestEncodeFITLocalTimestamp(t *testing.T) {
-	loc, err := time.LoadLocation("Europe/Berlin")
-	if err != nil {
-		t.Skip("time zone database not available")
+	// East and west of UTC: a negative offset must be applied, not dropped.
+	for _, zone := range []string{"Europe/Berlin", "America/New_York"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Skip("time zone database not available")
+		}
+		r := sampleRide()
+		r.TimeZone = zone
+		s, _ := Summarize(r, "id")
+		data, err := EncodeFIT(r, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		act := fittest.Data(fittest.Parse(t, data), 34)[0]
+		_, offset := time.UnixMilli(baseMS + 9000).In(loc).Zone()
+		if got, want := act.U32(t, 5), fit.Timestamp(baseMS/1000+9)+uint32(offset); got != want {
+			t.Errorf("%s: local_timestamp = %d, want %d (offset %d s)", zone, got, want, offset)
+		}
 	}
+
 	r := sampleRide()
-	r.TimeZone = "Europe/Berlin"
+	// An unknown zone must not break the file.
+	r.TimeZone = "Mars/Olympus"
 	s, _ := Summarize(r, "id")
 	data, err := EncodeFIT(r, s)
 	if err != nil {
 		t.Fatal(err)
 	}
 	act := fittest.Data(fittest.Parse(t, data), 34)[0]
-	_, offset := time.UnixMilli(baseMS + 9000).In(loc).Zone()
-	if got, want := act.U32(t, 5), fit.Timestamp(baseMS/1000+9)+uint32(offset); got != want {
-		t.Errorf("local_timestamp = %d, want %d (offset %d s)", got, want, offset)
-	}
-
-	// An unknown zone must not break the file.
-	r.TimeZone = "Mars/Olympus"
-	data, err = EncodeFIT(r, s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	act = fittest.Data(fittest.Parse(t, data), 34)[0]
 	if got, want := act.U32(t, 5), fit.Timestamp(baseMS/1000+9); got != want {
 		t.Errorf("local_timestamp with unknown zone = %d, want %d", got, want)
 	}
