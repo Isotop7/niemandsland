@@ -15,7 +15,6 @@ import (
 	"log"
 	"math/rand"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -25,8 +24,11 @@ import (
 	"unicode/utf8"
 
 	"niemandsland/internal/chart"
+	"niemandsland/internal/climbs"
 	"niemandsland/internal/favourites"
+	"niemandsland/internal/fsutil"
 	"niemandsland/internal/geo"
+	"niemandsland/internal/history"
 	"niemandsland/internal/ride"
 	"niemandsland/internal/routes"
 	"niemandsland/internal/settings"
@@ -48,12 +50,19 @@ type Config struct {
 	// degrees. Tests set it to keep the request reproducible; nil means a
 	// random bearing, so pressing the button again explores other sides.
 	SuggestBearing func() float64
+	// AllowedHosts lists the Host names (optionally host:port) the app
+	// answers to. Empty means loopback only.
+	AllowedHosts []string
+	// AllowPrivateBRouter permits a BRouter URL on loopback or a private
+	// network. Off by default.
+	AllowPrivateBRouter bool
 }
 
 // Server wires the stores, the upstream services and the templates.
 type Server struct {
 	cfg         Config
 	tpl         *template.Template
+	historyTpl  *template.Template
 	routes      *routes.Store
 	rides       *ride.Store
 	settings    *settings.Store
@@ -62,6 +71,7 @@ type Server struct {
 	brouter     *geo.BRouter
 	photon      *geo.Photon
 	bearing     func() float64
+	allowed     hostAllowlist
 	handler     http.Handler
 	log         *log.Logger
 }
@@ -84,9 +94,17 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	tpl, err := template.New("").Funcs(templateFuncs).ParseFS(web.FS, "templates/*.gohtml", "templates/partials/*.gohtml")
+	tpl, err := template.New("").Funcs(templateFuncs).ParseFS(web.FS,
+		"templates/layout.gohtml", "templates/index.gohtml", "templates/partials/*.gohtml")
 	if err != nil {
 		return nil, fmt.Errorf("parse templates: %w", err)
+	}
+	historyTpl, err := tpl.Clone()
+	if err != nil {
+		return nil, fmt.Errorf("clone templates: %w", err)
+	}
+	if _, err := historyTpl.ParseFS(web.FS, "templates/history.gohtml"); err != nil {
+		return nil, fmt.Errorf("parse history template: %w", err)
 	}
 	static, err := fs.Sub(web.FS, "static")
 	if err != nil {
@@ -97,17 +115,20 @@ func New(cfg Config) (*Server, error) {
 	if bearing == nil {
 		bearing = func() float64 { return float64(rand.Intn(360)) }
 	}
+	allowed := newHostAllowlist(cfg.AllowedHosts)
 	s := &Server{
 		cfg:         cfg,
 		tpl:         tpl,
+		historyTpl:  historyTpl,
 		routes:      routeStore,
 		rides:       rideStore,
 		settings:    settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
 		favourites:  favourites.NewStore(filepath.Join(cfg.DataDir, "favourites.json")),
 		suggestions: suggest.NewStore(20, 30*time.Minute),
-		brouter:     &geo.BRouter{Client: cfg.HTTPClient},
+		brouter:     &geo.BRouter{Client: cfg.HTTPClient, AllowPrivate: cfg.AllowPrivateBRouter},
 		photon:      &geo.Photon{BaseURL: cfg.PhotonURL, Client: cfg.HTTPClient},
 		bearing:     bearing,
+		allowed:     allowed,
 		log:         logger,
 	}
 
@@ -127,6 +148,8 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /partials/route-empty", s.handleRouteEmpty)
 	mux.HandleFunc("POST /routes", s.handleRouteCreate)
 	mux.HandleFunc("GET /routes/{id}", s.handleRouteGet)
+	mux.HandleFunc("PATCH /routes/{id}", s.handleRouteRename)
+	mux.HandleFunc("GET /routes/{id}/gpx", s.handleRouteGPX)
 	mux.HandleFunc("DELETE /routes/{id}", s.handleRouteDelete)
 
 	mux.HandleFunc("POST /suggestions", s.handleSuggest)
@@ -137,17 +160,21 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /rides/export.zip", s.handleRidesExport)
 	mux.HandleFunc("GET /rides/{id}/card", s.handleRideCard)
 	mux.HandleFunc("GET /rides/{id}/fit", s.handleRideFIT)
+	mux.HandleFunc("PATCH /rides/{id}", s.handleRideRename)
 	mux.HandleFunc("DELETE /rides/{id}", s.handleRideDelete)
+
+	mux.HandleFunc("GET /history", s.handleHistory)
 
 	mux.HandleFunc("GET /settings", s.handleSettings)
 	mux.HandleFunc("POST /settings", s.handleSettingsSave)
+	mux.HandleFunc("POST /settings/reset", s.handleSettingsReset)
 
 	// Map tiles come from a fixed OpenStreetMap URL through the app; its
 	// disk cache under data/tiles/osm serves them again without a network.
 	tileHandler := tiles.NewHandler(filepath.Join(cfg.DataDir, "tiles"), cfg.HTTPClient, logger)
 	mux.Handle("GET /tiles/", tileHandler)
 
-	s.handler = securityHeaders(sameOriginOnly(mux))
+	s.handler = securityHeaders(sameOriginOnly(allowed, mux))
 	return s, nil
 }
 
@@ -170,18 +197,35 @@ var profileOptions = []profileOption{
 	{"shortest", "Shortest"},
 }
 
+type routeRow struct {
+	routes.Summary
+	Editing  bool
+	EditName string
+	Error    string
+}
+
+type rideRow struct {
+	ride.Summary
+	Editing  bool
+	EditName string
+	Error    string
+}
+
 type routesListData struct {
 	OOB    bool
-	Routes []routes.Summary
+	Routes []routeRow
 	// Error is set when the directory could not be read; the list then says
 	// so instead of claiming there are no saved routes.
 	Error string
+	// Warning names files that could not be read, instead of hiding them.
+	Warning string
 }
 
 type ridesListData struct {
-	OOB   bool
-	Rides []ride.Summary
-	Error string
+	OOB     bool
+	Rides   []rideRow
+	Error   string
+	Warning string
 }
 
 type settingsFormData struct {
@@ -189,25 +233,60 @@ type settingsFormData struct {
 	Errors   map[string]string
 	// Error is a form-wide failure that belongs to no single field.
 	Error string
-	Saved bool
-	Boot  string
+	// LoadError is set when the stored settings could not be read; the form
+	// shows defaults and only an explicit reset may replace a corrupt file.
+	LoadError string
+	Corrupt   bool
+	Saved     bool
+	Boot      string
+}
+
+type historyPageData struct {
+	Report       history.Report
+	RidesList    ridesListData
+	TimeBars     chart.HistoryBars
+	DistanceBars chart.HistoryBars
+	AscentBars   chart.HistoryBars
+	PowerLine    chart.HistoryLine
+	HRLine       chart.HistoryLine
 }
 
 type pageData struct {
-	Boot         string
-	Theme        string
-	Profiles     []profileOption
-	RoutesList   routesListData
-	RidesList    ridesListData
-	SettingsForm settingsFormData
+	Boot            string
+	Theme           string
+	Profiles        []profileOption
+	RoutesList      routesListData
+	RidesList       ridesListData
+	SettingsForm    settingsFormData
+	SettingsWarning string
+	History         *historyPageData
+	HistoryPage     bool
 }
 
 type routeCardData struct {
 	Route      *routes.Route
 	Chart      chart.Chart
+	Climbs     []climbs.Climb
 	JSON       string
 	OOB        bool
 	RoutesList routesListData
+}
+
+// routeCardData builds the card for a saved route: the profile feeds both
+// the chart and the climb list so bands and entries always agree.
+func newRouteCardData(route *routes.Route, json string, oob bool, list routesListData) routeCardData {
+	profile := route.GeoProfile()
+	c := chart.New(profile)
+	found := climbs.Detect(profile)
+	c.SetClimbs(found)
+	return routeCardData{
+		Route:      route,
+		Chart:      c,
+		Climbs:     found,
+		JSON:       json,
+		OOB:        oob,
+		RoutesList: list,
+	}
 }
 
 type suggestionCard struct {
@@ -273,6 +352,12 @@ var templateFuncs = template.FuncMap{
 		}
 		return strconv.Itoa(*p)
 	},
+	"avg": func(p *float64) string {
+		if p == nil {
+			return "–"
+		}
+		return strconv.FormatFloat(*p, 'f', 0, 64)
+	},
 }
 
 // bootJSON is the settings the browser needs for the simulation.
@@ -284,7 +369,8 @@ func bootJSON(set settings.Settings) string {
 		Crr       float64 `json:"crr"`
 		Cw        float64 `json:"cw"`
 		EstPowerW float64 `json:"estPowerW"`
-	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW})
+		FTPW      float64 `json:"ftpW"`
+	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.FTPW})
 	if err != nil {
 		return "{}"
 	}
@@ -294,8 +380,12 @@ func bootJSON(set settings.Settings) string {
 // --- helpers ---------------------------------------------------------------
 
 func (s *Server) render(w http.ResponseWriter, name string, data any) {
+	s.renderTpl(w, s.tpl, name, data)
+}
+
+func (s *Server) renderTpl(w http.ResponseWriter, tpl *template.Template, name string, data any) {
 	var buf bytes.Buffer
-	if err := s.tpl.ExecuteTemplate(&buf, name, data); err != nil {
+	if err := tpl.ExecuteTemplate(&buf, name, data); err != nil {
 		s.log.Printf("render %s: %v", name, err)
 		http.Error(w, "template error", http.StatusInternalServerError)
 		return
@@ -367,46 +457,110 @@ func sentence(msg string) string {
 	return msg
 }
 
-func (s *Server) loadSettings() settings.Settings {
+func (s *Server) loadSettings() (settings.Settings, error) {
 	set, err := s.settings.Load()
 	if err != nil {
 		s.log.Printf("settings: %v", err)
 	}
-	return set
+	return set, err
 }
 
 // --- page ------------------------------------------------------------------
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	set := s.loadSettings()
+	set, setErr := s.loadSettings()
+	form := settingsFormData{Settings: set, Errors: map[string]string{}}
+	var warning string
+	if setErr != nil {
+		form.LoadError = "The saved settings could not be read. The values below are defaults."
+		form.Corrupt = errors.Is(setErr, settings.ErrCorrupt)
+		warning = "Saved settings could not be read; defaults are in use. Open Settings to reset them."
+	}
 	s.render(w, "layout", pageData{
-		Boot:         bootJSON(set),
-		Theme:        themeFor(r),
-		Profiles:     profileOptions,
-		RoutesList:   s.routesList(false),
-		RidesList:    s.ridesList(false),
-		SettingsForm: settingsFormData{Settings: set, Errors: map[string]string{}},
+		Boot:            bootJSON(set),
+		Theme:           themeFor(r),
+		Profiles:        profileOptions,
+		RoutesList:      s.routesList(false),
+		RidesList:       s.ridesList(false),
+		SettingsForm:    form,
+		SettingsWarning: warning,
 	})
 }
 
+type skippedItem struct {
+	ID     string
+	Reason string
+}
+
+func skippedWarning(noun string, skipped []skippedItem) string {
+	if len(skipped) == 0 {
+		return ""
+	}
+	plural := "file"
+	if len(skipped) != 1 {
+		plural = "files"
+	}
+	shown := skipped
+	extra := 0
+	if len(shown) > 5 {
+		extra = len(shown) - 5
+		shown = shown[:5]
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d %s %s could not be read: ", len(skipped), noun, plural)
+	for i, s := range shown {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		b.WriteString(s.ID)
+		if s.Reason != "" {
+			b.WriteString(" (")
+			b.WriteString(s.Reason)
+			b.WriteString(")")
+		}
+	}
+	if extra > 0 {
+		fmt.Fprintf(&b, " and %d more", extra)
+	}
+	b.WriteString(".")
+	return b.String()
+}
+
 // The two list helpers keep a read failure visible instead of rendering an
-// empty list that looks like an empty history.
+// empty list that looks like an empty history. Files that were skipped get
+// a warning above the usable entries.
 func (s *Server) routesList(oob bool) routesListData {
-	list, err := s.routes.List()
+	listing, err := s.routes.ListDetailed()
 	if err != nil {
 		s.log.Printf("list routes: %v", err)
 		return routesListData{OOB: oob, Error: "Saved routes could not be listed."}
 	}
-	return routesListData{OOB: oob, Routes: list}
+	items := make([]skippedItem, len(listing.Skipped))
+	for i, sk := range listing.Skipped {
+		items[i] = skippedItem{ID: sk.ID, Reason: sk.Reason}
+	}
+	rows := make([]routeRow, len(listing.Routes))
+	for i, sum := range listing.Routes {
+		rows[i] = routeRow{Summary: sum}
+	}
+	return routesListData{OOB: oob, Routes: rows, Warning: skippedWarning("saved route", items)}
 }
 
 func (s *Server) ridesList(oob bool) ridesListData {
-	list, err := s.rides.List()
+	listing, err := s.rides.ListDetailed()
 	if err != nil {
 		s.log.Printf("list rides: %v", err)
 		return ridesListData{OOB: oob, Error: "Saved rides could not be listed."}
 	}
-	return ridesListData{OOB: oob, Rides: list}
+	items := make([]skippedItem, len(listing.Skipped))
+	for i, sk := range listing.Skipped {
+		items[i] = skippedItem{ID: sk.ID, Reason: sk.Reason}
+	}
+	rows := make([]rideRow, len(listing.Rides))
+	for i, sum := range listing.Rides {
+		rows[i] = rideRow{Summary: sum}
+	}
+	return ridesListData{OOB: oob, Rides: rows, Warning: skippedWarning("ride summary", items)}
 }
 
 // themeCookie holds the colour scheme the rider picked in the header.
@@ -487,7 +641,8 @@ func (s *Server) handleRouteCreate(w http.ResponseWriter, r *http.Request) {
 	places = append(places, to)
 
 	brouter := *s.brouter
-	brouter.BaseURL = s.loadSettings().BRouterURL
+	set, _ := s.loadSettings()
+	brouter.BaseURL = set.BRouterURL
 	result, err := brouter.Route(ctx, places, profile)
 	if err != nil {
 		s.routeError(w, err)
@@ -501,17 +656,14 @@ func (s *Server) handleRouteCreate(w http.ResponseWriter, r *http.Request) {
 
 	route := routes.New(shortLabel(from)+" → "+shortLabel(to), profile, from, to, via, profilePoints)
 	if err := s.routes.Save(route); err != nil {
-		s.log.Printf("save route: %v", err)
-		s.routeError(w, errors.New("the route could not be saved"))
-		return
+		if !fsutil.Installed(err) {
+			s.log.Printf("save route: %v", err)
+			s.routeError(w, errors.New("the route could not be saved"))
+			return
+		}
+		s.log.Printf("save route: installed without durable sync: %v", err)
 	}
-	s.render(w, "route_card", routeCardData{
-		Route:      route,
-		Chart:      chart.New(profilePoints),
-		JSON:       route.ClientJSON(),
-		OOB:        true,
-		RoutesList: s.routesList(true),
-	})
+	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, s.routesList(true)))
 }
 
 // suggestLengths are the loop lengths the interface offers, in metres.
@@ -567,7 +719,8 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	level := suggest.ParseLevel(r.FormValue("intensity"))
 
 	brouter := *s.brouter
-	brouter.BaseURL = s.loadSettings().BRouterURL
+	appSettings, _ := s.loadSettings()
+	brouter.BaseURL = appSettings.BRouterURL
 	candidates, err := suggest.Generate(ctx, &brouter, suggest.Options{
 		Start:        from,
 		Profile:      profile,
@@ -646,17 +799,14 @@ func (s *Server) handleSuggestPick(w http.ResponseWriter, r *http.Request) {
 	}
 	route := set.Candidates[idx].Route
 	if err := s.routes.Save(route); err != nil {
-		s.log.Printf("save suggested route: %v", err)
-		s.suggestPickError(w, "The route could not be saved.")
-		return
+		if !fsutil.Installed(err) {
+			s.log.Printf("save suggested route: %v", err)
+			s.suggestPickError(w, "The route could not be saved.")
+			return
+		}
+		s.log.Printf("save suggested route: installed without durable sync: %v", err)
 	}
-	s.render(w, "route_card", routeCardData{
-		Route:      route,
-		Chart:      chart.New(route.GeoProfile()),
-		JSON:       route.ClientJSON(),
-		OOB:        true,
-		RoutesList: s.routesList(true),
-	})
+	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, s.routesList(true)))
 }
 
 // resolvePlace reads a place from the form: the coordinates of a picked
@@ -716,11 +866,67 @@ func (s *Server) handleRouteGet(w http.ResponseWriter, r *http.Request) {
 		s.render(w, "route_error", errorData{Message: "That route no longer exists."})
 		return
 	}
-	s.render(w, "route_card", routeCardData{
-		Route: route,
-		Chart: chart.New(route.GeoProfile()),
-		JSON:  route.ClientJSON(),
-	})
+	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), false, routesListData{}))
+}
+
+func (s *Server) handleRouteRename(w http.ResponseWriter, r *http.Request) {
+	if !requireHTMX(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "the form could not be read", http.StatusBadRequest)
+		return
+	}
+	id := r.PathValue("id")
+	raw := r.FormValue("name")
+	route, err := s.routes.Get(id)
+	if err != nil {
+		if !errors.Is(err, routes.ErrNotFound) {
+			s.log.Printf("rename route: %v", err)
+		}
+		http.Error(w, "route not found", http.StatusNotFound)
+		return
+	}
+	sum := route.Summary()
+	name, cerr := fsutil.CleanName(raw)
+	if cerr != nil {
+		s.render(w, "route_row", routeRow{Summary: sum, Editing: true, EditName: raw, Error: sentence(cerr.Error())})
+		return
+	}
+	updated, err := s.routes.Rename(id, name)
+	if err != nil {
+		if fsutil.Installed(err) {
+			s.log.Printf("rename route: installed without durable sync: %v", err)
+		} else {
+			s.log.Printf("rename route: %v", err)
+			s.render(w, "route_row", routeRow{Summary: sum, Editing: true, EditName: raw, Error: "The route could not be renamed."})
+			return
+		}
+	}
+	s.render(w, "route_row", routeRow{Summary: updated})
+}
+
+func (s *Server) handleRouteGPX(w http.ResponseWriter, r *http.Request) {
+	route, err := s.routes.Get(r.PathValue("id"))
+	if err != nil {
+		if !errors.Is(err, routes.ErrNotFound) {
+			s.log.Printf("gpx route: %v", err)
+		}
+		http.Error(w, "route not found", http.StatusNotFound)
+		return
+	}
+	data, err := route.GPX()
+	if err != nil {
+		s.log.Printf("gpx route: %v", err)
+		http.Error(w, "the GPX file could not be built", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/gpx+xml; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="niemandsland-route-`+route.ID+`.gpx"`)
+	if _, err := w.Write(data); err != nil {
+		s.log.Printf("gpx route: write: %v", err)
+	}
 }
 
 func (s *Server) handleRouteDelete(w http.ResponseWriter, r *http.Request) {
@@ -838,17 +1044,21 @@ func (s *Server) handleFavouriteCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	list, existed, err := s.favourites.Add(favourites.Favourite{Name: name, Label: place.Label, Lat: place.Lat, Lon: place.Lon})
 	if err != nil {
-		s.log.Printf("save favourite: %v", err)
-		if errors.Is(err, favourites.ErrFull) {
-			s.renderFavourites(w, field, fmt.Sprintf("The list is full (%d). Delete one first.", favourites.MaxFavourites), nil)
+		if fsutil.Installed(err) {
+			s.log.Printf("save favourite: installed without durable sync: %v", err)
+		} else {
+			s.log.Printf("save favourite: %v", err)
+			if errors.Is(err, favourites.ErrFull) {
+				s.renderFavourites(w, field, fmt.Sprintf("The list is full (%d). Delete one first.", favourites.MaxFavourites), nil)
+				return
+			}
+			if errors.Is(err, favourites.ErrCorrupt) {
+				s.renderFavourites(w, field, "The favourites file could not be read. Fix or delete data/favourites.json.", nil)
+				return
+			}
+			s.renderFavourites(w, field, sentence(err.Error()), nil)
 			return
 		}
-		if errors.Is(err, favourites.ErrCorrupt) {
-			s.renderFavourites(w, field, "The favourites file could not be read. Fix or delete data/favourites.json.", nil)
-			return
-		}
-		s.renderFavourites(w, field, sentence(err.Error()), nil)
-		return
 	}
 	note := "Saved as " + name + "."
 	if existed {
@@ -881,11 +1091,15 @@ func (s *Server) handleFavouriteDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	list, err := s.favourites.Remove(r.PathValue("id"))
 	if err != nil {
-		if !errors.Is(err, favourites.ErrNotFound) {
-			s.log.Printf("delete favourite: %v", err)
+		if fsutil.Installed(err) {
+			s.log.Printf("delete favourite: installed without durable sync: %v", err)
+		} else {
+			if !errors.Is(err, favourites.ErrNotFound) {
+				s.log.Printf("delete favourite: %v", err)
+			}
+			s.renderFavourites(w, field, "That favourite no longer exists.", nil)
+			return
 		}
-		s.renderFavourites(w, field, "That favourite no longer exists.", nil)
-		return
 	}
 	s.render(w, "favourites_list", favouritesData{Field: field, Items: list})
 }
@@ -925,9 +1139,13 @@ func (s *Server) handleRideCreate(w http.ResponseWriter, r *http.Request) {
 		sum, err = s.rides.Save(&payload)
 	}
 	if err != nil {
-		s.log.Printf("save ride: %v", err)
-		writeJSONError(w, http.StatusInternalServerError, "The ride could not be stored.")
-		return
+		if fsutil.Installed(err) {
+			s.log.Printf("save ride: installed without durable sync: %v", err)
+		} else {
+			s.log.Printf("save ride: %v", err)
+			writeJSONError(w, http.StatusInternalServerError, "The ride could not be stored.")
+			return
+		}
 	}
 	writeRideSaved(w, http.StatusCreated, sum)
 }
@@ -943,7 +1161,7 @@ func writeRideSaved(w http.ResponseWriter, status int, sum ride.Summary) {
 // handleRidesExport streams every stored ride as a ZIP of its FIT file and
 // summary JSON, the two files a backup needs.
 func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
-	list, err := s.rides.List()
+	listing, err := s.rides.ListDetailed()
 	if err != nil {
 		s.log.Printf("export rides: %v", err)
 		http.Error(w, "rides could not be listed", http.StatusInternalServerError)
@@ -953,7 +1171,23 @@ func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Disposition", `attachment; filename="niemandsland-rides.zip"`)
 	zw := zip.NewWriter(w)
 	defer zw.Close()
-	for _, sum := range list {
+	if len(listing.Skipped) > 0 {
+		buf := &strings.Builder{}
+		buf.WriteString("These summary files were skipped because they could not be read:\n")
+		for _, sk := range listing.Skipped {
+			fmt.Fprintf(buf, "%s: %s\n", sk.ID, sk.Reason)
+		}
+		dst, err := zw.Create("skipped.txt")
+		if err != nil {
+			s.log.Printf("export skipped.txt: %v", err)
+			return
+		}
+		if _, err := io.WriteString(dst, buf.String()); err != nil {
+			s.log.Printf("export skipped.txt: %v", err)
+			return
+		}
+	}
+	for _, sum := range listing.Rides {
 		for _, f := range []struct {
 			ext  string
 			path func(string) (string, error)
@@ -1021,6 +1255,43 @@ func (s *Server) handleRideFIT(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, path)
 }
 
+func (s *Server) handleRideRename(w http.ResponseWriter, r *http.Request) {
+	if !requireHTMX(w, r) {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "the form could not be read", http.StatusBadRequest)
+		return
+	}
+	id := r.PathValue("id")
+	raw := r.FormValue("name")
+	sum, err := s.rides.Get(id)
+	if err != nil {
+		if !errors.Is(err, ride.ErrNotFound) {
+			s.log.Printf("rename ride: %v", err)
+		}
+		http.Error(w, "ride not found", http.StatusNotFound)
+		return
+	}
+	name, cerr := fsutil.CleanName(raw)
+	if cerr != nil {
+		s.render(w, "ride_row", rideRow{Summary: sum, Editing: true, EditName: raw, Error: sentence(cerr.Error())})
+		return
+	}
+	updated, err := s.rides.Rename(id, name)
+	if err != nil {
+		if fsutil.Installed(err) {
+			s.log.Printf("rename ride: installed without durable sync: %v", err)
+		} else {
+			s.log.Printf("rename ride: %v", err)
+			s.render(w, "ride_row", rideRow{Summary: sum, Editing: true, EditName: raw, Error: "The ride could not be renamed."})
+			return
+		}
+	}
+	s.render(w, "ride_row", rideRow{Summary: updated})
+}
+
 func (s *Server) handleRideDelete(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
@@ -1035,14 +1306,95 @@ func (s *Server) handleRideDelete(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "rides_list", s.ridesList(false))
 }
 
+// --- history ---------------------------------------------------------------
+
+func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
+	set, setErr := s.loadSettings()
+	form := settingsFormData{Settings: set, Errors: map[string]string{}}
+	var warning string
+	if setErr != nil {
+		form.LoadError = "The saved settings could not be read. The values below are defaults."
+		form.Corrupt = errors.Is(setErr, settings.ErrCorrupt)
+		warning = "Saved settings could not be read; defaults are in use. Open Settings to reset them."
+	}
+
+	listing, listErr := s.rides.ListDetailed()
+	ridesList := ridesListData{}
+	if listErr != nil {
+		s.log.Printf("history: %v", listErr)
+		ridesList = ridesListData{Error: "Saved rides could not be listed."}
+	} else {
+		items := make([]skippedItem, len(listing.Skipped))
+		for i, sk := range listing.Skipped {
+			items[i] = skippedItem{ID: sk.ID, Reason: sk.Reason}
+		}
+		rows := make([]rideRow, len(listing.Rides))
+		for i, sum := range listing.Rides {
+			rows[i] = rideRow{Summary: sum}
+		}
+		ridesList = ridesListData{Rides: rows, Warning: skippedWarning("ride summary", items)}
+	}
+
+	rep := history.Build(listing.Rides, time.Now(), time.Local)
+	data := &historyPageData{Report: rep, RidesList: ridesList}
+	n := len(rep.Weeks)
+	labels := make([]string, n)
+	times := make([]float64, n)
+	distances := make([]float64, n)
+	ascents := make([]float64, n)
+	for i, wk := range rep.Weeks {
+		labels[i] = wk.Label
+		times[i] = float64(wk.TimeMS) / 60000
+		distances[i] = wk.Distance / 1000
+		ascents[i] = wk.Ascent
+	}
+	format0 := func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) }
+	format1 := func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) }
+	data.TimeBars = chart.Bars(times, labels, format0)
+	data.DistanceBars = chart.Bars(distances, labels, format1)
+	data.AscentBars = chart.Bars(ascents, labels, format0)
+
+	rn := len(rep.Recent)
+	recentLabels := make([]string, rn)
+	power := make([]*float64, rn)
+	hr := make([]*float64, rn)
+	for i, wk := range rep.Recent {
+		recentLabels[i] = wk.Label
+		power[i] = wk.AvgPower
+		hr[i] = wk.AvgHR
+	}
+	data.PowerLine = chart.Lines(power, recentLabels, format0)
+	data.HRLine = chart.Lines(hr, recentLabels, format0)
+
+	s.renderTpl(w, s.historyTpl, "layout", pageData{
+		Boot:            bootJSON(set),
+		Theme:           themeFor(r),
+		Profiles:        profileOptions,
+		RoutesList:      routesListData{},
+		RidesList:       ridesList,
+		SettingsForm:    form,
+		SettingsWarning: warning,
+		History:         data,
+		HistoryPage:     true,
+	})
+}
+
 // --- settings --------------------------------------------------------------
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
 	}
-	s.render(w, "settings_form", settingsFormData{Settings: s.loadSettings(), Errors: map[string]string{}})
+	set, loadErr := s.loadSettings()
+	form := settingsFormData{Settings: set, Errors: map[string]string{}}
+	if loadErr != nil {
+		form.LoadError = "The saved settings could not be read. The values below are defaults."
+		form.Corrupt = errors.Is(loadErr, settings.ErrCorrupt)
+	}
+	s.render(w, "settings_form", form)
 }
+
+const settingsCorruptMessage = "Saved settings could not be read. Reset them to defaults before saving."
 
 func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
@@ -1054,18 +1406,63 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	set, problems := settings.ParseForm(r.FormValue)
+	if _, bad := problems[settings.FieldBRouterURL]; !bad {
+		if err := settings.CheckDestination(set.BRouterURL, s.cfg.AllowPrivateBRouter); err != nil {
+			problems[settings.FieldBRouterURL] = err.Error()
+		}
+	}
+	if _, loadErr := s.settings.Load(); errors.Is(loadErr, settings.ErrCorrupt) {
+		s.log.Printf("settings: %v", loadErr)
+		s.render(w, "settings_form", settingsFormData{
+			Settings:  set,
+			Errors:    problems,
+			Error:     settingsCorruptMessage,
+			LoadError: "The saved settings could not be read. The values below are defaults.",
+			Corrupt:   true,
+		})
+		return
+	}
 	if len(problems) > 0 {
 		s.render(w, "settings_form", settingsFormData{Settings: set, Errors: problems})
 		return
 	}
 	if err := s.settings.Save(set); err != nil {
-		s.log.Printf("save settings: %v", err)
-		s.render(w, "settings_form", settingsFormData{
-			Settings: set,
-			Errors:   map[string]string{},
-			Error:    "The settings could not be saved. Check that the data directory is writable.",
-		})
+		if fsutil.Installed(err) {
+			s.log.Printf("save settings: installed without durable sync: %v", err)
+		} else {
+			s.log.Printf("save settings: %v", err)
+			s.render(w, "settings_form", settingsFormData{
+				Settings: set,
+				Errors:   map[string]string{},
+				Error:    "The settings could not be saved. Check that the data directory is writable.",
+			})
+			return
+		}
+	}
+	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: bootJSON(set)})
+}
+
+// handleSettingsReset is the only way to replace an unreadable settings
+// file; a normal save refuses while the old file is corrupt.
+func (s *Server) handleSettingsReset(w http.ResponseWriter, r *http.Request) {
+	if !requireHTMX(w, r) {
 		return
+	}
+	set := settings.Defaults()
+	if err := s.settings.Save(set); err != nil {
+		if fsutil.Installed(err) {
+			s.log.Printf("reset settings: installed without durable sync: %v", err)
+		} else {
+			s.log.Printf("reset settings: %v", err)
+			s.render(w, "settings_form", settingsFormData{
+				Settings:  set,
+				Errors:    map[string]string{},
+				LoadError: "The saved settings could not be read. The values below are defaults.",
+				Corrupt:   true,
+				Error:     "The settings could not be reset. Check that the data directory is writable.",
+			})
+			return
+		}
 	}
 	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: bootJSON(set)})
 }
@@ -1095,28 +1492,5 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// sameOriginOnly refuses state-changing requests that another site
-// initiated. A local app with no login would otherwise be open to
-// cross-site requests from any page in the browser.
-func sameOriginOnly(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
-			next.ServeHTTP(w, r)
-			return
-		}
-		switch r.Header.Get("Sec-Fetch-Site") {
-		case "", "same-origin", "none":
-		default:
-			http.Error(w, "cross-site request refused", http.StatusForbidden)
-			return
-		}
-		if origin := r.Header.Get("Origin"); origin != "" {
-			u, err := url.Parse(origin)
-			if err != nil || !strings.EqualFold(u.Host, r.Host) {
-				http.Error(w, "cross-origin request refused", http.StatusForbidden)
-				return
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
-}
+// sameOriginOnly is defined in guard.go; it checks both the Host allowlist
+// and, for state-changing requests, the Origin.

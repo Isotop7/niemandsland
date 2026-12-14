@@ -191,7 +191,7 @@ func TestGenerateBuildsAndRanks(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	br := &geo.BRouter{BaseURL: srv.URL}
+	br := &geo.BRouter{BaseURL: srv.URL, AllowPrivate: true}
 	got, err := Generate(context.Background(), br, Options{
 		Start:        geo.Place{Label: "Start", Lat: 49.4, Lon: 8.67},
 		Profile:      "trekking",
@@ -236,7 +236,7 @@ func TestGenerateSkipsFailedCalls(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	br := &geo.BRouter{BaseURL: srv.URL}
+	br := &geo.BRouter{BaseURL: srv.URL, AllowPrivate: true}
 	got, err := Generate(context.Background(), br, Options{
 		Start:   geo.Place{Label: "Start", Lat: 49.4, Lon: 8.67},
 		Profile: "trekking", LengthM: 10000, Level: Easy, Name: "Start loop", Calls: 2,
@@ -253,7 +253,7 @@ func TestGenerateReportsAnUnreachableRouter(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	url := srv.URL
 	srv.Close()
-	br := &geo.BRouter{BaseURL: url}
+	br := &geo.BRouter{BaseURL: url, AllowPrivate: true}
 	if _, err := Generate(context.Background(), br, Options{
 		Start:   geo.Place{Lat: 49.4, Lon: 8.67},
 		Profile: "trekking", LengthM: 10000, Calls: 1,
@@ -269,7 +269,7 @@ func TestGenerateRejectsLengthsOutsideTheBand(t *testing.T) {
 		_, _ = w.Write([]byte(loopJSON(5000, 50)))
 	}))
 	defer srv.Close()
-	br := &geo.BRouter{BaseURL: srv.URL}
+	br := &geo.BRouter{BaseURL: srv.URL, AllowPrivate: true}
 	got, err := Generate(context.Background(), br, Options{
 		Start:   geo.Place{Lat: 49.4, Lon: 8.67},
 		Profile: "trekking", LengthM: 20000, Calls: 1,

@@ -1,0 +1,203 @@
+{{define "content"}}
+<div class="page history-page">
+  <header class="history-head">
+    <h1 class="history-title">History</h1>
+    <p class="hint">Totals from saved ride summaries. Weeks run Monday to Sunday in each ride's time zone.</p>
+  </header>
+
+  {{with .SettingsWarning}}
+  <div class="notice is-warning" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.}}</p>
+  </div>
+  {{end}}
+
+  {{with .History}}
+  {{if .Report.Totals.Rides}}
+  <section class="history-totals" aria-label="Totals">
+    <article class="history-total">
+      <p class="history-total-label">Rides</p>
+      <p class="history-total-value">{{.Report.Totals.Rides}}</p>
+    </article>
+    <article class="history-total">
+      <p class="history-total-label">Moving time</p>
+      <p class="history-total-value">{{duration .Report.Totals.TimeMS}}</p>
+    </article>
+    <article class="history-total">
+      <p class="history-total-label">Distance</p>
+      <p class="history-total-value">{{km .Report.Totals.Distance}} <span class="history-total-unit">km</span></p>
+    </article>
+    <article class="history-total">
+      <p class="history-total-label">Ascent</p>
+      <p class="history-total-value">{{m .Report.Totals.Ascent}} <span class="history-total-unit">m</span></p>
+    </article>
+  </section>
+
+  <section class="history-charts" aria-label="Weekly charts">
+    <article class="history-chart-card">
+      <h2>Weekly moving time (minutes)</h2>
+      <svg class="history-svg" viewBox="0 0 720 200" role="img" aria-labelledby="hist-time-title hist-time-desc">
+        <title id="hist-time-title">Weekly moving time</title>
+        <desc id="hist-time-desc">Bar chart of moving time in minutes for each week in the history, including weeks without rides.</desc>
+        <g class="history-grid">
+          {{range .TimeBars.Grid}}<line x1="48" x2="708" y1="{{.Y}}" y2="{{.Y}}"/><text x="42" y="{{.Y}}" dy="0.32em" text-anchor="end">{{.Label}}</text>
+          {{end}}
+        </g>
+        <g class="history-bars">
+          {{range .TimeBars.Bars}}<rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}"><title>{{.Title}}</title></rect>
+          {{end}}
+        </g>
+        <g class="history-ticks">
+          {{range .TimeBars.Ticks}}<text x="{{.X}}" y="184" text-anchor="middle">{{.Label}}</text>
+          {{end}}
+        </g>
+      </svg>
+      <details class="history-values">
+        <summary>Values</summary>
+        <table>
+          <thead><tr><th scope="col">Week</th><th scope="col">Rides</th><th scope="col">Moving time</th></tr></thead>
+          <tbody>
+            {{range .Report.Weeks}}<tr><td>{{.Label}}</td><td>{{.Rides}}</td><td>{{duration .TimeMS}}</td></tr>
+            {{end}}
+          </tbody>
+        </table>
+      </details>
+    </article>
+
+    <article class="history-chart-card">
+      <h2>Weekly distance (km)</h2>
+      <svg class="history-svg" viewBox="0 0 720 200" role="img" aria-labelledby="hist-dist-title hist-dist-desc">
+        <title id="hist-dist-title">Weekly distance</title>
+        <desc id="hist-dist-desc">Bar chart of kilometres ridden for each week in the history, including weeks without rides.</desc>
+        <g class="history-grid">
+          {{range .DistanceBars.Grid}}<line x1="48" x2="708" y1="{{.Y}}" y2="{{.Y}}"/><text x="42" y="{{.Y}}" dy="0.32em" text-anchor="end">{{.Label}}</text>
+          {{end}}
+        </g>
+        <g class="history-bars">
+          {{range .DistanceBars.Bars}}<rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}"><title>{{.Title}}</title></rect>
+          {{end}}
+        </g>
+        <g class="history-ticks">
+          {{range .DistanceBars.Ticks}}<text x="{{.X}}" y="184" text-anchor="middle">{{.Label}}</text>
+          {{end}}
+        </g>
+      </svg>
+      <details class="history-values">
+        <summary>Values</summary>
+        <table>
+          <thead><tr><th scope="col">Week</th><th scope="col">Rides</th><th scope="col">Distance</th></tr></thead>
+          <tbody>
+            {{range .Report.Weeks}}<tr><td>{{.Label}}</td><td>{{.Rides}}</td><td>{{km .Distance}} km</td></tr>
+            {{end}}
+          </tbody>
+        </table>
+      </details>
+    </article>
+
+    <article class="history-chart-card">
+      <h2>Weekly ascent (m)</h2>
+      <svg class="history-svg" viewBox="0 0 720 200" role="img" aria-labelledby="hist-ascent-title hist-ascent-desc">
+        <title id="hist-ascent-title">Weekly ascent</title>
+        <desc id="hist-ascent-desc">Bar chart of metres climbed for each week in the history, including weeks without rides.</desc>
+        <g class="history-grid">
+          {{range .AscentBars.Grid}}<line x1="48" x2="708" y1="{{.Y}}" y2="{{.Y}}"/><text x="42" y="{{.Y}}" dy="0.32em" text-anchor="end">{{.Label}}</text>
+          {{end}}
+        </g>
+        <g class="history-bars">
+          {{range .AscentBars.Bars}}<rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}"><title>{{.Title}}</title></rect>
+          {{end}}
+        </g>
+        <g class="history-ticks">
+          {{range .AscentBars.Ticks}}<text x="{{.X}}" y="184" text-anchor="middle">{{.Label}}</text>
+          {{end}}
+        </g>
+      </svg>
+      <details class="history-values">
+        <summary>Values</summary>
+        <table>
+          <thead><tr><th scope="col">Week</th><th scope="col">Rides</th><th scope="col">Ascent</th></tr></thead>
+          <tbody>
+            {{range .Report.Weeks}}<tr><td>{{.Label}}</td><td>{{.Rides}}</td><td>{{m .Ascent}} m</td></tr>
+            {{end}}
+          </tbody>
+        </table>
+      </details>
+    </article>
+
+    <article class="history-chart-card history-trends">
+      <h2>Power and heart rate, last 12 weeks</h2>
+      <p class="hint">Mean of each ride's average; rides without that sensor are left out. Gaps mark weeks with no reading.</p>
+      <h3>Average power (W)</h3>
+      {{if .PowerLine.HasData}}
+      <svg class="history-svg is-power" viewBox="0 0 720 200" role="img" aria-labelledby="hist-power-title hist-power-desc">
+        <title id="hist-power-title">Average power by week</title>
+        <desc id="hist-power-desc">Line chart of the mean of ride-average power over the last 12 weeks, with gaps where no ride reported power.</desc>
+        <g class="history-grid">
+          {{range .PowerLine.Grid}}<line x1="48" x2="708" y1="{{.Y}}" y2="{{.Y}}"/><text x="42" y="{{.Y}}" dy="0.32em" text-anchor="end">{{.Label}}</text>
+          {{end}}
+        </g>
+        <g class="history-line">
+          {{range .PowerLine.Paths}}<path d="{{.}}"/>
+          {{end}}
+        </g>
+        <g class="history-dots">
+          {{range .PowerLine.Dots}}{{if .Has}}<circle cx="{{.X}}" cy="{{.Y}}" r="3"><title>{{.Title}}</title></circle>
+          {{end}}{{end}}
+        </g>
+        <g class="history-ticks">
+          {{range .PowerLine.Ticks}}<text x="{{.X}}" y="184" text-anchor="middle">{{.Label}}</text>
+          {{end}}
+        </g>
+      </svg>
+      {{else}}
+      <p class="empty">No power readings in the last 12 weeks.</p>
+      {{end}}
+      <h3>Average heart rate (bpm)</h3>
+      {{if .HRLine.HasData}}
+      <svg class="history-svg is-hr" viewBox="0 0 720 200" role="img" aria-labelledby="hist-hr-title hist-hr-desc">
+        <title id="hist-hr-title">Average heart rate by week</title>
+        <desc id="hist-hr-desc">Line chart of the mean of ride-average heart rate over the last 12 weeks, with gaps where no ride reported heart rate.</desc>
+        <g class="history-grid">
+          {{range .HRLine.Grid}}<line x1="48" x2="708" y1="{{.Y}}" y2="{{.Y}}"/><text x="42" y="{{.Y}}" dy="0.32em" text-anchor="end">{{.Label}}</text>
+          {{end}}
+        </g>
+        <g class="history-line">
+          {{range .HRLine.Paths}}<path d="{{.}}"/>
+          {{end}}
+        </g>
+        <g class="history-dots">
+          {{range .HRLine.Dots}}{{if .Has}}<circle cx="{{.X}}" cy="{{.Y}}" r="3"><title>{{.Title}}</title></circle>
+          {{end}}{{end}}
+        </g>
+        <g class="history-ticks">
+          {{range .HRLine.Ticks}}<text x="{{.X}}" y="184" text-anchor="middle">{{.Label}}</text>
+          {{end}}
+        </g>
+      </svg>
+      {{else}}
+      <p class="empty">No heart rate readings in the last 12 weeks.</p>
+      {{end}}
+      <details class="history-values">
+        <summary>Values</summary>
+        <table>
+          <thead><tr><th scope="col">Week</th><th scope="col">Avg power</th><th scope="col">Avg heart rate</th></tr></thead>
+          <tbody>
+            {{range .Report.Recent}}<tr><td>{{.Label}}</td><td>{{avg .AvgPower}} W</td><td>{{avg .AvgHR}} bpm</td></tr>
+            {{end}}
+          </tbody>
+        </table>
+      </details>
+    </article>
+  </section>
+  {{else}}
+  <p class="empty history-empty">No rides yet. Finished rides appear here after they are saved.</p>
+  {{end}}
+
+  <section class="panel history-rides" aria-labelledby="history-rides-title">
+    <h2 class="panel-title" id="history-rides-title">Rides</h2>
+    <div id="ride-result"></div>
+    {{template "rides_list" .RidesList}}
+  </section>
+  {{end}}
+</div>
+{{end}}

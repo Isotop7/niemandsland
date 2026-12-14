@@ -123,9 +123,10 @@ func newTestAppIn(t *testing.T, dir string) (*httptest.Server, *fakeUpstreams) {
 	t.Cleanup(up.photon.Close)
 
 	app, err := New(Config{
-		DataDir:    dir,
-		PhotonURL:  up.photon.URL + "/api/",
-		HTTPClient: up.brouter.Client(),
+		DataDir:             dir,
+		PhotonURL:           up.photon.URL + "/api/",
+		HTTPClient:          up.brouter.Client(),
+		AllowPrivateBRouter: true,
 	})
 	if err != nil {
 		t.Fatal(err)

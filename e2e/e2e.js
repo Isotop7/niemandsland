@@ -146,7 +146,7 @@ function mockBluetooth() {
     const chars = {};
     chars[CH.FEATURE] = makeChar(CH.FEATURE, { read: function () {
       const machine = (1 << 1) | (1 << 2) | (1 << 3) | (1 << 7) | (1 << 9) | (1 << 14);
-      const target = (1 << 2) | (1 << 3) | (1 << 13);
+      const target = (1 << 2) | (1 << 3) | (1 << 13) | (1 << 15);
       return dv([].concat(u16(machine), u16(machine >> 16), u16(target), u16(target >> 16)));
     } });
     chars[CH.INCL] = makeChar(CH.INCL, { read: function () { return dv([].concat(u16(0xff9c), u16(100), u16(1))); } });
@@ -186,6 +186,11 @@ function mockBluetooth() {
       } else if (op === 0x07) { t.running = true; chars[CH.STATUS]._emit(dv([0x04])); }
       else if (op === 0x08) { t.running = false; chars[CH.STATUS]._emit(dv([0x02, b[1]])); }
       else if (op === 0x01) { t.running = false; t.grade = 0; }
+      else if (op === 0x13 && b[1] === 0x01) {
+        setTimeout(function () { chars[CH.STATUS]._emit(dv([0x14, 0x01])); }, 20);
+        setTimeout(function () { chars[CH.STATUS]._emit(dv([0x14, 0x04])); }, 40);
+        setTimeout(function () { chars[CH.STATUS]._emit(dv([0x14, 0x02])); }, 60);
+      }
       setTimeout(function () {
         // A dropped indication stays swallowed, so the page hits its timeout.
         if (state.faults.dropResponse[op]) return;
@@ -577,10 +582,35 @@ async function run() {
     return document.querySelector('#ble-debug-log').textContent.indexOf('no response after 4000 ms') >= 0;
   }, null, { timeout: 5000 });
   check(true, 'the debug log records the timeout');
+  await page.waitForFunction(function () {
+    return document.querySelector('#dev-trainer').dataset.state === 'on'
+      && document.querySelector('#status-line').textContent.indexOf('control held') >= 0;
+  }, null, { timeout: 10000 });
+  check(true, 'a quarantined link reconnects and reacquires control');
 
   // The wide desk lifts the Bluetooth panel over the workspace; it must be
   // closed again before planning.
   await page.evaluate(function () { document.getElementById('raw').open = false; });
+
+  console.log('== calibration');
+  check(await page.locator('#calibration-start').isEnabled(), 'calibration is enabled when spin down is advertised');
+  await page.click('#calibration > summary');
+  await page.click('#calibration-start');
+  await page.waitForFunction(function () {
+    return document.querySelector('#calibration-status').textContent === 'Calibration succeeded.';
+  }, null, { timeout: 5000 });
+  const calibration = await page.evaluate(function () {
+    const writes = window.__mock.writes.filter(function (w) { return w.op === 0x13; });
+    return {
+      writes: writes.map(function (w) { return w.bytes; }),
+      record: localStorage.getItem('niemandsland.calibration.v1'),
+    };
+  });
+  check(calibration.writes.length === 1 && calibration.writes[0][1] === 0x01, 'calibration sends spin down start: ' + JSON.stringify(calibration.writes));
+  check(calibration.record && calibration.record.indexOf('"result":"success"') >= 0 && calibration.record.indexOf('VAN RYSEL D100') >= 0,
+    'calibration success is remembered per trainer: ' + calibration.record);
+  check(/^Last: success/.test(await page.locator('#calibration-last').textContent()), 'the control shows the last calibration');
+  await page.click('#calibration > summary');
 
   console.log('== route planning');
   await page.click('#from-label');
@@ -611,7 +641,7 @@ async function run() {
     await page.waitForFunction(function (id) { return !document.getElementById(id).open; }, sheetId);
   }
   const chartInfo = await page.evaluate(function () {
-    const svg = document.querySelector('#route-result svg');
+    const svg = document.querySelector('#route-result .chart svg');
     const lines = Array.from(svg.querySelectorAll('.chart-line'));
     return {
       paths: svg.querySelectorAll('path').length,
@@ -753,12 +783,12 @@ async function run() {
   await page.evaluate(function () { window.scrollTo(0, 0); });
 
   // Tooltip by pointer and keyboard.
-  const box = await page.locator('#route-result svg').boundingBox();
+  const box = await page.locator('#route-result .chart svg').boundingBox();
   await page.mouse.move(box.x + box.width * 0.4, box.y + box.height * 0.5);
   check(await page.locator('.chart-tip').isVisible(), 'pointer shows the chart tooltip');
   const tip = await page.locator('.chart-tip').textContent();
   check(/km · \d+ m · [-+]\d+\.\d %/.test(tip), 'tooltip format: ' + tip);
-  await page.locator('#route-result svg').focus();
+  await page.locator('#route-result .chart svg').focus();
   await page.keyboard.press('ArrowRight');
   check((await page.locator('.chart-tip').textContent()) !== tip, 'arrow keys move the tooltip');
 
@@ -797,6 +827,9 @@ async function run() {
   check(await page.locator('#to-label').getAttribute('required') !== null, 'To is required again in the Plan tab');
 
   console.log('== ride');
+  const simWritesBeforeRide = await page.evaluate(function () {
+    return window.__mock.writes.filter(function (w) { return w.op === 0x11; }).length;
+  });
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   check(await page.locator('#btn-pause').isEnabled() && await page.locator('#btn-start').isDisabled(), 'running: Pause enabled, Start disabled');
@@ -813,7 +846,11 @@ async function run() {
   check(metrics.grade !== '–' && metrics.ele !== '–' && Number(metrics.remaining) > 0 && Number(metrics.climb) > 0, 'route readouts are filled');
   await page.waitForFunction(function () { return document.querySelector('#chart-cursor').getAttribute('visibility') === 'visible'; });
   const cursorBefore = await page.locator('#chart-cursor').getAttribute('transform');
-  const simWrites = await page.evaluate(function () { return window.__mock.writes.filter(function (w) { return w.op === 0x11; }).map(function (w) { return ((w.bytes[3] | (w.bytes[4] << 8)) << 16 >> 16) / 100; }); });
+  const simWrites = await page.evaluate(function (from) {
+    return window.__mock.writes.filter(function (w) { return w.op === 0x11; })
+      .map(function (w) { return ((w.bytes[3] | (w.bytes[4] << 8)) << 16 >> 16) / 100; })
+      .slice(from);
+  }, simWritesBeforeRide);
   // An unchanged grade is not re-sent: one write is enough until the road
   // changes, and no two consecutive writes repeat a value.
   check(simWrites.length >= 1 && new Set(simWrites).size === simWrites.length,
@@ -1368,8 +1405,8 @@ async function run() {
   // The pointer over the profile moves the circle on the map too.
   await page.mouse.move(0, 0);
   await page.waitForFunction(function () { return document.querySelector('#chart-hover').getAttribute('visibility') === 'hidden'; });
-  await page.locator('#route-result svg').scrollIntoViewIfNeeded();
-  const svgBox = await page.locator('#route-result svg').boundingBox();
+  await page.locator('#route-result .chart svg').scrollIntoViewIfNeeded();
+  const svgBox = await page.locator('#route-result .chart svg').boundingBox();
   await page.mouse.move(svgBox.x + svgBox.width * 0.6, svgBox.y + svgBox.height * 0.5);
   await page.waitForFunction(function () { return !!document.querySelector('#route-map .map-hover'); });
   const movedChartHover = await page.locator('#chart-hover').getAttribute('transform');
@@ -1536,6 +1573,36 @@ async function run() {
   await page.evaluate(function () { document.getElementById('ble-log-toggle').click(); });
   check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'false', 'debug logging turns off again');
   check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug'); }) === '0', 'the off choice is stored');
+
+  console.log('== history page');
+  const historyPage = await context.newPage();
+  historyPage.on('console', function (m) { if (m.type() === 'error' || m.type() === 'warning') consoleErrors.push(m.type() + ': ' + m.text()); });
+  historyPage.on('pageerror', function (e) { consoleErrors.push('pageerror: ' + e.message); });
+  await historyPage.setViewportSize({ width: 1280, height: 900 });
+  await historyPage.goto(BASE + '/history', { waitUntil: 'networkidle' });
+  check(await historyPage.locator('.history-totals').isVisible(), 'history page shows totals');
+  check(await historyPage.locator('.history-svg').count() >= 3, 'history page renders server SVG charts');
+  check(await historyPage.locator('#rides-list .ride-item').count() >= 5, 'history page lists the saved rides');
+  await historyPage.locator('#rides-list .ride-open').first().click();
+  await historyPage.waitForSelector('#ride-result .ride-saved', { timeout: 10000 });
+  check(true, 'a history ride opens the saved card');
+  const firstRow = historyPage.locator('#rides-list .ride-item').first();
+  const oldName = await firstRow.getAttribute('data-name');
+  await firstRow.locator('[data-action="rename-row"]').click();
+  await firstRow.locator('.rename-input').fill('History rename');
+  await firstRow.locator('.rename-input').press('Enter');
+  await historyPage.waitForFunction(function (name) {
+    const row = document.querySelector('#rides-list .ride-item');
+    return row && row.getAttribute('data-name') === 'History rename' && name !== 'History rename';
+  }, oldName, { timeout: 10000 });
+  check(true, 'inline rename works from the history page');
+  const gpxRoute = await page.evaluate(function () { return localStorage.getItem('niemandsland.activeRoute'); });
+  if (gpxRoute) {
+    const gpx = await historyPage.request.get(BASE + '/routes/' + encodeURIComponent(gpxRoute) + '/gpx');
+    const gpxBody = await gpx.text();
+    check(gpx.status() === 200 && gpxBody.indexOf('<gpx') >= 0, 'route GPX downloads');
+  }
+  await historyPage.close();
 
   // A failed tile is a real problem now: only the tile handler answers 502,
   // and the checks above demand that every tile loads.

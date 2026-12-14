@@ -299,3 +299,25 @@ test('uuid constants', () => {
   assert.equal(FTMS.CHAR.HEART_RATE_MEASUREMENT, 0x2a37);
   assert.equal(FTMS.CHAR.CSC_MEASUREMENT, 0x2a5b);
 });
+
+test('spin down control and status', () => {
+  assert.deepEqual(Array.from(FTMS.spinDown('start')), [0x13, 0x01]);
+  assert.deepEqual(Array.from(FTMS.spinDown('cancel')), [0x13, 0x02]);
+
+  const requested = FTMS.parseStatus(view([0x14, 0x01]));
+  assert.equal(requested.name, 'spin down status');
+  assert.equal(requested.param.spinDown, 1);
+  assert.equal(requested.param.spinDownState, 'requested');
+  assert.equal(FTMS.parseStatus(view([0x14, 0x02])).param.spinDownState, 'success');
+  assert.equal(FTMS.parseStatus(view([0x14, 0x03])).param.spinDownState, 'error');
+  assert.equal(FTMS.parseStatus(view([0x14, 0x04])).param.spinDownState, 'intervention required');
+  assert.equal(FTMS.parseStatus(view([0x14, 0x09])).param.spinDownState, 'unknown');
+
+  const bit = 1 << FTMS.TARGET_FEATURES.indexOf('spin down');
+  const raw = new Uint8Array(8);
+  raw[4] = bit & 0xff;
+  raw[5] = (bit >> 8) & 0xff;
+  raw[6] = (bit >> 16) & 0xff;
+  raw[7] = (bit >> 24) & 0xff;
+  assert.equal(FTMS.parseFeatures(view(Array.from(raw))).target['spin down'], true);
+});

@@ -8,6 +8,12 @@
     <p>Settings saved.</p>
   </div>
   {{end}}
+  {{with .LoadError}}
+  <div class="notice is-warning" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.}}</p>
+  </div>
+  {{end}}
   {{with .Error}}
   <div class="notice is-danger" role="alert">
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
@@ -69,6 +75,17 @@
   </div>
 
   <div class="field">
+    <label class="label" for="set-ftp">FTP (W) <span class="optional">(optional)</span></label>
+    <div class="control">
+      <input class="input{{if .Errors.ftpW}} is-danger{{end}}" id="set-ftp" name="ftpW" type="number"
+             inputmode="decimal" min="50" max="1000" step="any" value="{{if .Settings.FTPW}}{{.Settings.FTPW}}{{end}}"
+             {{if .Errors.ftpW}}aria-invalid="true" aria-describedby="set-ftp-error"{{end}}>
+    </div>
+    <p class="help">Used only to tint the Power tile with its power zone. Leave empty to hide zones.</p>
+    {{with .Errors.ftpW}}<p class="help is-danger" id="set-ftp-error">{{.}}</p>{{end}}
+  </div>
+
+  <div class="field">
     <label class="label" for="set-brouter">BRouter address</label>
     <div class="control">
       <input class="input{{if .Errors.brouterUrl}} is-danger{{end}}" id="set-brouter" name="brouterUrl" type="url"
@@ -80,7 +97,13 @@
   </div>
 
   <div class="form-actions">
+    {{if .Corrupt}}
+    <button type="button" class="button is-danger" hx-post="/settings/reset"
+            hx-target="#settings-body" hx-swap="innerHTML"
+            hx-confirm="Replace the unreadable settings file with defaults?">Reset to defaults</button>
+    {{else}}
     <button type="submit" class="button is-primary">Save</button>
+    {{end}}
     <button type="button" class="button" data-action="close-settings">Close</button>
   </div>
 </form>

@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"niemandsland/internal/fsutil"
@@ -163,9 +164,23 @@ func num(v float64, prec int) string {
 	return s
 }
 
-// Store keeps routes as JSON files in a directory.
+// Skipped describes a route file the listing could not use.
+type Skipped struct {
+	ID     string
+	Reason string
+}
+
+// Listing holds the usable route summaries and the files that were skipped.
+type Listing struct {
+	Routes  []Summary
+	Skipped []Skipped
+}
+
+// Store keeps routes as JSON files in a directory. The mutex serializes
+// writes and reads of the listing.
 type Store struct {
 	dir string
+	mu  sync.Mutex
 }
 
 // NewStore opens (and creates) a route directory.
@@ -183,7 +198,8 @@ func (s *Store) path(id string) string { return filepath.Join(s.dir, id+".json")
 // makes every page load slower with each saved route.
 func (s *Store) summaryPath(id string) string { return filepath.Join(s.dir, id+".summary.json") }
 
-// Save writes a route and its listing file.
+// Save writes a route and its listing file. An *fsutil.UnsyncedError
+// warning means the route was installed and must be treated as saved.
 func (s *Store) Save(r *Route) error {
 	if !ValidID(r.ID) {
 		return fmt.Errorf("invalid route ID %q", r.ID)
@@ -192,15 +208,25 @@ func (s *Store) Save(r *Route) error {
 	if err != nil {
 		return fmt.Errorf("encode route: %w", err)
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var warning error
 	if err := fsutil.WriteAtomic(s.path(r.ID), data); err != nil {
-		return err
+		if !fsutil.Installed(err) {
+			return err
+		}
+		warning = err
 	}
 	// Best effort: List falls back to the full file, so a failed sidecar
 	// must not turn a saved route into an error.
 	if sum, err := json.Marshal(r.Summary()); err == nil {
-		_ = fsutil.WriteAtomic(s.summaryPath(r.ID), sum)
+		if err := fsutil.WriteAtomic(s.summaryPath(r.ID), sum); err != nil {
+			if fsutil.Installed(err) && warning == nil {
+				warning = err
+			}
+		}
 	}
-	return nil
+	return warning
 }
 
 // Get loads a route by ID.
@@ -225,17 +251,22 @@ func (s *Store) Get(id string) (*Route, error) {
 	return &r, nil
 }
 
-// List returns the summaries of all routes, newest first. It reads the
-// small sidecar file, falling back to the full route for routes saved before
-// the sidecar existed. Unreadable files are skipped so one bad file cannot
-// hide the rest.
-func (s *Store) List() ([]Summary, error) {
+// ListDetailed returns the summaries of all usable routes, newest first,
+// together with files that could not be read. It reads the small sidecar
+// file, falling back to the full route for routes saved before the sidecar
+// existed; a bad sidecar is only reported when the fallback fails too.
+func (s *Store) ListDetailed() (Listing, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
-		return nil, fmt.Errorf("read route directory: %w", err)
+		return Listing{}, fmt.Errorf("read route directory: %w", err)
 	}
 	out := make([]Summary, 0, len(entries))
+	skipped := make([]Skipped, 0)
 	seen := make(map[string]bool, len(entries))
+	sidecarIssues := make(map[string]string)
+	reported := make(map[string]bool)
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".summary.json") {
@@ -247,10 +278,16 @@ func (s *Store) List() ([]Summary, error) {
 		}
 		data, err := os.ReadFile(filepath.Join(s.dir, name))
 		if err != nil {
+			sidecarIssues[id] = "unreadable"
 			continue
 		}
 		var sum Summary
-		if err := json.Unmarshal(data, &sum); err != nil || sum.ID != id {
+		if err := json.Unmarshal(data, &sum); err != nil {
+			sidecarIssues[id] = "invalid JSON"
+			continue
+		}
+		if sum.ID != id {
+			sidecarIssues[id] = "ID mismatch"
 			continue
 		}
 		seen[id] = true
@@ -267,13 +304,30 @@ func (s *Store) List() ([]Summary, error) {
 		}
 		data, err := os.ReadFile(filepath.Join(s.dir, name))
 		if err != nil {
+			skipped = append(skipped, Skipped{ID: id, Reason: "unreadable"})
+			reported[id] = true
 			continue
 		}
 		var sum Summary
-		if err := json.Unmarshal(data, &sum); err != nil || sum.ID != id {
+		if err := json.Unmarshal(data, &sum); err != nil {
+			skipped = append(skipped, Skipped{ID: id, Reason: "invalid JSON"})
+			reported[id] = true
 			continue
 		}
+		if sum.ID != id {
+			skipped = append(skipped, Skipped{ID: id, Reason: "ID mismatch"})
+			reported[id] = true
+			continue
+		}
+		seen[id] = true
+		delete(sidecarIssues, id)
 		out = append(out, sum)
+	}
+	for id, reason := range sidecarIssues {
+		if seen[id] || reported[id] {
+			continue
+		}
+		skipped = append(skipped, Skipped{ID: id, Reason: reason})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
@@ -281,7 +335,68 @@ func (s *Store) List() ([]Summary, error) {
 		}
 		return out[i].CreatedAt.After(out[j].CreatedAt)
 	})
-	return out, nil
+	sort.Slice(skipped, func(i, j int) bool { return skipped[i].ID < skipped[j].ID })
+	return Listing{Routes: out, Skipped: skipped}, nil
+}
+
+// List returns the usable route summaries, newest first. Use ListDetailed
+// to learn which files were skipped.
+func (s *Store) List() ([]Summary, error) {
+	listing, err := s.ListDetailed()
+	return listing.Routes, err
+}
+
+// Rename changes the display name of a stored route and its listing sidecar.
+// The full route is written first; if the sidecar cannot be written it is
+// removed so the listing falls back to the full file's new name.
+func (s *Store) Rename(id, raw string) (Summary, error) {
+	if !ValidID(id) {
+		return Summary{}, ErrNotFound
+	}
+	name, err := fsutil.CleanName(raw)
+	if err != nil {
+		return Summary{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := os.ReadFile(s.path(id))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Summary{}, ErrNotFound
+		}
+		return Summary{}, fmt.Errorf("read route: %w", err)
+	}
+	var r Route
+	if err := json.Unmarshal(data, &r); err != nil {
+		return Summary{}, fmt.Errorf("route %s is corrupt: %w", id, err)
+	}
+	if r.ID != id {
+		return Summary{}, fmt.Errorf("route %s has mismatched ID %q", id, r.ID)
+	}
+	r.Name = name
+	full, err := json.Marshal(&r)
+	if err != nil {
+		return Summary{}, fmt.Errorf("encode route: %w", err)
+	}
+	var warning error
+	if err := fsutil.WriteAtomic(s.path(id), full); err != nil {
+		if !fsutil.Installed(err) {
+			return Summary{}, err
+		}
+		warning = err
+	}
+	if side, err := json.Marshal(r.Summary()); err == nil {
+		if err := fsutil.WriteAtomic(s.summaryPath(id), side); err != nil {
+			if fsutil.Installed(err) {
+				if warning == nil {
+					warning = err
+				}
+			} else {
+				_ = os.Remove(s.summaryPath(id))
+			}
+		}
+	}
+	return r.Summary(), warning
 }
 
 // Delete removes a route.
@@ -289,6 +404,8 @@ func (s *Store) Delete(id string) error {
 	if !ValidID(id) {
 		return ErrNotFound
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := os.Remove(s.path(id)); err != nil {
 		if os.IsNotExist(err) {
 			return ErrNotFound

@@ -17,6 +17,10 @@ import (
 	"niemandsland/internal/geo"
 )
 
+// ErrCorrupt marks a settings file that exists but cannot be decoded.
+// Other load errors are I/O failures, not content that needs a reset.
+var ErrCorrupt = errors.New("settings file is corrupt")
+
 // Settings are the user preferences.
 type Settings struct {
 	RiderKG    float64 `json:"riderKg"`
@@ -24,6 +28,7 @@ type Settings struct {
 	MaxGrade   float64 `json:"maxGrade"`  // percent, clamps the route grade
 	Crr        float64 `json:"crr"`       // coefficient of rolling resistance
 	EstPowerW  float64 `json:"estPowerW"` // watts, for route time estimates and reference-power rides
+	FTPW       float64 `json:"ftpW"`      // watts, 0 means unset; display-only power zones
 	BRouterURL string  `json:"brouterUrl"`
 }
 
@@ -37,6 +42,8 @@ const (
 	MaxCrr    = 0.0255 // largest value the FTMS field can carry
 	MinPower  = 20.0
 	MaxPower  = 1000.0
+	MinFTP    = 50.0
+	MaxFTP    = 1000.0
 
 	// dragPerKg is the wind resistance coefficient per kilogram of rider
 	// and bike, in kg/m.
@@ -51,6 +58,7 @@ const (
 	FieldMaxGrade   = "maxGrade"
 	FieldCrr        = "crr"
 	FieldEstPower   = "estPowerW"
+	FieldFTP        = "ftpW"
 	FieldBRouterURL = "brouterUrl"
 )
 
@@ -91,6 +99,9 @@ func (s Settings) Check() map[string]string {
 	if !inRange(s.EstPowerW, MinPower, MaxPower) {
 		errs[FieldEstPower] = fmt.Sprintf("Power for time estimates must be between %.0f and %.0f W.", MinPower, MaxPower)
 	}
+	if s.FTPW != 0 && (math.IsNaN(s.FTPW) || math.IsInf(s.FTPW, 0) || !inRange(s.FTPW, MinFTP, MaxFTP)) {
+		errs[FieldFTP] = fmt.Sprintf("FTP must be between %.0f and %.0f W.", MinFTP, MaxFTP)
+	}
 	if err := checkBRouterURL(s.BRouterURL); err != nil {
 		errs[FieldBRouterURL] = err.Error()
 	}
@@ -100,7 +111,7 @@ func (s Settings) Check() map[string]string {
 // Validate returns the first problem with the settings.
 func (s Settings) Validate() error {
 	errs := s.Check()
-	for _, field := range []string{FieldRider, FieldBike, FieldMaxGrade, FieldCrr, FieldEstPower, FieldBRouterURL} {
+	for _, field := range []string{FieldRider, FieldBike, FieldMaxGrade, FieldCrr, FieldEstPower, FieldFTP, FieldBRouterURL} {
 		if msg, ok := errs[field]; ok {
 			return errors.New(msg)
 		}
@@ -126,6 +137,23 @@ func checkBRouterURL(raw string) error {
 	}
 	if u.Host == "" {
 		return errors.New("BRouter URL needs a host.")
+	}
+	return nil
+}
+
+// CheckDestination rejects a BRouter URL whose host is a loopback or private
+// literal unless allowPrivate is set. Hostnames that resolve inward are
+// rejected at dial time as well.
+func CheckDestination(raw string, allowPrivate bool) error {
+	if allowPrivate {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("BRouter URL is not valid.")
+	}
+	if geo.IsPrivateHost(u.Hostname()) {
+		return errors.New("BRouter URL must be public unless a private BRouter is enabled.")
 	}
 	return nil
 }
@@ -161,10 +189,11 @@ func (st *Store) Load() (Settings, error) {
 		MaxGrade   *float64 `json:"maxGrade"`
 		Crr        *float64 `json:"crr"`
 		EstPowerW  *float64 `json:"estPowerW"`
+		FTPW       *float64 `json:"ftpW"`
 		BRouterURL *string  `json:"brouterUrl"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
-		return Defaults(), fmt.Errorf("settings file is corrupt: %w", err)
+		return Defaults(), fmt.Errorf("%w: %v", ErrCorrupt, err)
 	}
 	s := Defaults()
 	if stored.RiderKG != nil {
@@ -181,6 +210,9 @@ func (st *Store) Load() (Settings, error) {
 	}
 	if stored.EstPowerW != nil {
 		s.EstPowerW = *stored.EstPowerW
+	}
+	if stored.FTPW != nil {
+		s.FTPW = *stored.FTPW
 	}
 	if stored.BRouterURL != nil && *stored.BRouterURL != "" {
 		s.BRouterURL = *stored.BRouterURL
@@ -213,11 +245,25 @@ func ParseForm(get func(string) string) (Settings, map[string]string) {
 	s.MaxGrade = parseFloat(get(FieldMaxGrade), FieldMaxGrade, errs)
 	s.Crr = parseFloat(get(FieldCrr), FieldCrr, errs)
 	s.EstPowerW = parseFloat(get(FieldEstPower), FieldEstPower, errs)
+	s.FTPW = parseOptionalFloat(get(FieldFTP), FieldFTP, errs)
 	s.BRouterURL = strings.TrimSpace(get(FieldBRouterURL))
 	if len(errs) > 0 {
 		return s, errs
 	}
 	return s, s.Check()
+}
+
+func parseOptionalFloat(raw, field string, errs map[string]string) float64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		errs[field] = "Enter a number."
+		return 0
+	}
+	return v
 }
 
 func parseFloat(raw, field string, errs map[string]string) float64 {

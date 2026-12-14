@@ -36,6 +36,10 @@ func ValidProfile(p string) bool {
 type BRouter struct {
 	BaseURL string
 	Client  *http.Client
+	// AllowPrivate permits loopback and private-network destinations for a
+	// user-run BRouter. Off by default so the editable settings URL cannot
+	// be pointed at the local network. An injected Client is trusted as is.
+	AllowPrivate bool
 }
 
 // RouteResult is the raw geometry returned by BRouter.
@@ -168,7 +172,10 @@ func (b *BRouter) client() *http.Client {
 	if b.Client != nil {
 		return b.Client
 	}
-	return &http.Client{Timeout: 45 * time.Second}
+	if b.AllowPrivate {
+		return &http.Client{Timeout: 45 * time.Second}
+	}
+	return guardedClient()
 }
 
 // propFloat reads a numeric property. BRouter sends numbers as strings.

@@ -323,3 +323,35 @@ func TestLangFromAcceptLanguage(t *testing.T) {
 		}
 	}
 }
+
+func TestIsPrivateHost(t *testing.T) {
+	for _, h := range []string{"localhost", "foo.localhost", "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.0.1", "::1", "fe80::1"} {
+		if !IsPrivateHost(h) {
+			t.Errorf("IsPrivateHost(%q) = false, want true", h)
+		}
+	}
+	for _, h := range []string{"brouter.de", "8.8.8.8", "1.1.1.1"} {
+		if IsPrivateHost(h) {
+			t.Errorf("IsPrivateHost(%q) = true, want false", h)
+		}
+	}
+}
+
+func TestBRouterClientRefusesPrivateDestinationByDefault(t *testing.T) {
+	var hit atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit.Store(true)
+	}))
+	defer srv.Close()
+	b := &BRouter{BaseURL: srv.URL}
+	_, err := b.Route(context.Background(), []Place{
+		{Label: "A", Lat: 49.4, Lon: 8.6},
+		{Label: "B", Lat: 49.41, Lon: 8.61},
+	}, "trekking")
+	if err == nil {
+		t.Fatal("private BRouter destination was allowed")
+	}
+	if hit.Load() {
+		t.Error("the request reached a private destination")
+	}
+}

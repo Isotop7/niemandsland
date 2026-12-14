@@ -5,33 +5,54 @@
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
     <p>{{.Error}}</p>
   </div>
-  {{else if .Rides}}
+  {{end}}
+  {{with .Warning}}
+  <div class="notice is-warning" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.}}</p>
+  </div>
+  {{end}}
+  {{if .Rides}}
   <ul class="ride-items">
-    {{range .Rides}}
-    <li class="ride-item">
-      <div class="ride-info">
-        <time datetime="{{.StartedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{datetime .StartedAt}}</time>
-        <span class="ride-name">{{.Name}}</span>
-        <span class="ride-meta">{{km .Distance}} km · {{duration .TimerMS}} · {{deref .AvgPower}} W · {{deref .AvgHR}} bpm</span>
-      </div>
-      <a class="button is-small" href="/rides/{{.ID}}/fit" download aria-label="Download the FIT file of {{.Name}}">
-        <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>FIT</span>
-      </a>
-      <button type="button" class="icon-button"
-              hx-delete="/rides/{{.ID}}"
-              hx-target="#rides-list"
-              hx-swap="outerHTML"
-              hx-confirm="Delete this ride and its FIT file?"
-              aria-label="Delete ride {{.Name}}">
-        <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
-      </button>
-    </li>
-    {{end}}
+    {{range .Rides}}{{template "ride_row" .}}{{end}}
   </ul>
-  {{else}}
+  {{else if not .Error}}
   <p class="empty">No rides yet. Finished rides appear here with their FIT file.</p>
   {{end}}
 </div>
+{{end}}
+
+{{define "ride_row"}}
+<li class="ride-item{{if .Editing}} is-editing{{end}}" data-row data-kind="ride" data-id="{{.ID}}" data-name="{{.Name}}">
+  {{if .Editing}}
+  <form class="rename-form" hx-patch="/rides/{{.ID}}" hx-target="closest li" hx-swap="outerHTML">
+    <input class="input is-small rename-input" name="name" value="{{.EditName}}" aria-label="Ride name" maxlength="100">
+    <button type="submit" class="button is-small">Save</button>
+    <button type="button" class="button is-small" data-action="rename-cancel">Cancel</button>
+    {{with .Error}}<p class="help is-danger" role="alert">{{.}}</p>{{end}}
+  </form>
+  {{else}}
+  <button type="button" class="ride-info ride-open" hx-get="/rides/{{.ID}}/card" hx-target="#ride-result" hx-swap="innerHTML">
+    <time datetime="{{.StartedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{datetime .StartedAt}}</time>
+    <span class="ride-name">{{.Name}}</span>
+    <span class="ride-meta">{{km .Distance}} km · {{duration .TimerMS}} · {{deref .AvgPower}} W · {{deref .AvgHR}} bpm</span>
+  </button>
+  <a class="button is-small" href="/rides/{{.ID}}/fit" download aria-label="Download the FIT file of {{.Name}}">
+    <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>FIT</span>
+  </a>
+  <button type="button" class="icon-button" data-action="rename-row" aria-label="Rename ride {{.Name}}">
+    <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
+  </button>
+  <button type="button" class="icon-button"
+          hx-delete="/rides/{{.ID}}"
+          hx-target="#rides-list"
+          hx-swap="outerHTML"
+          hx-confirm="Delete this ride and its FIT file?"
+          aria-label="Delete ride {{.Name}}">
+    <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
+  </button>
+  {{end}}
+</li>
 {{end}}
 
 {{define "ride_card"}}

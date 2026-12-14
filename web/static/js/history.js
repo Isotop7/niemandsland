@@ -1,0 +1,181 @@
+/*
+ * History page wiring: theme, the settings dialog and inline row rename.
+ * The history page does not load the ride engine or Bluetooth layer.
+ */
+(function () {
+  'use strict';
+
+  const $ = function (sel, root) { return (root || document).querySelector(sel); };
+  const $$ = function (sel, root) { return Array.from((root || document).querySelectorAll(sel)); };
+
+  // --- theme ---------------------------------------------------------------
+
+  const themeButton = $('[data-action="toggle-theme"]');
+  if (themeButton) {
+    themeButton.addEventListener('click', function () {
+      const root = document.documentElement;
+      const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      root.setAttribute('data-theme', next);
+      const scheme = document.querySelector('meta[name="color-scheme"]');
+      if (scheme) scheme.setAttribute('content', next);
+      const color = document.querySelector('meta[name="theme-color"]');
+      if (color) color.setAttribute('content', next === 'light' ? '#f1f4f8' : '#0b0d10');
+      document.cookie = 'nl_theme=' + next + '; path=/; max-age=31536000; samesite=lax';
+      themeButton.setAttribute('aria-label', 'Switch to ' + (next === 'dark' ? 'light' : 'dark') + ' mode');
+      themeButton.setAttribute('title', 'Switch to ' + (next === 'dark' ? 'light' : 'dark') + ' mode');
+    });
+  }
+
+  // --- settings dialog -----------------------------------------------------
+
+  const modal = $('#settings-modal');
+  const settingsBody = $('#settings-body');
+  let modalOpener = null;
+
+  function openSettings() {
+    if (!modal) return;
+    modalOpener = document.activeElement;
+    modal.hidden = false;
+    modal.classList.add('is-active');
+    if (settingsBody) {
+      window.htmx.ajax('GET', '/settings', { target: '#settings-body', swap: 'innerHTML' });
+    }
+    const card = $('.modal-card', modal);
+    if (card) card.focus();
+  }
+
+  function closeSettings() {
+    if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    modal.classList.remove('is-active');
+    if (modalOpener && modalOpener.isConnected) modalOpener.focus();
+    modalOpener = null;
+  }
+
+  const openButton = $('[data-action="open-settings"]');
+  if (openButton) openButton.addEventListener('click', openSettings);
+  $('.modal-background', modal || document).addEventListener('click', closeSettings);
+
+  document.addEventListener('click', function (event) {
+    if (event.target.closest('[data-action="close-settings"]')) closeSettings();
+  });
+
+  // --- inline row rename ---------------------------------------------------
+
+  function startRowRename(button) {
+    const row = button.closest('[data-row]');
+    if (!row || row.dataset.editing === 'on') return;
+    const kind = row.dataset.kind;
+    const id = row.dataset.id;
+    const name = row.dataset.name || '';
+    row._renameOriginal = row.innerHTML;
+    row._renameDone = false;
+    row.dataset.editing = 'on';
+    const form = document.createElement('form');
+    form.className = 'rename-form';
+    form.setAttribute('hx-patch', (kind === 'route' ? '/routes/' : '/rides/') + encodeURIComponent(id));
+    form.setAttribute('hx-target', 'closest li');
+    form.setAttribute('hx-swap', 'outerHTML');
+    const input = document.createElement('input');
+    input.className = 'input is-small rename-input';
+    input.name = 'name';
+    input.value = name;
+    input.maxLength = 100;
+    input.setAttribute('aria-label', kind === 'route' ? 'Route name' : 'Ride name');
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.className = 'button is-small';
+    save.textContent = 'Save';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'button is-small';
+    cancel.dataset.action = 'rename-cancel';
+    cancel.textContent = 'Cancel';
+    form.append(input, save, cancel);
+    row.replaceChildren(form);
+    if (window.htmx) window.htmx.process(form);
+    input.focus();
+    input.select();
+  }
+
+  function cancelRowRename(row) {
+    if (!row) return;
+    row._renameDone = true;
+    if (row._renameOriginal) {
+      row.innerHTML = row._renameOriginal;
+      row._renameOriginal = null;
+      delete row.dataset.editing;
+      const pencil = row.querySelector('[data-action="rename-row"]');
+      if (pencil) pencil.focus();
+      return;
+    }
+    const kind = row.dataset.kind;
+    window.htmx.ajax('GET', kind === 'route' ? '/partials/routes' : '/partials/rides', {
+      target: kind === 'route' ? '#routes-list' : '#rides-list',
+      swap: 'outerHTML',
+    });
+  }
+
+  document.addEventListener('submit', function (event) {
+    const form = event.target.closest ? event.target.closest('.rename-form') : null;
+    if (!form) return;
+    const row = form.closest('[data-row]');
+    if (row) row._renameDone = true;
+  });
+
+  document.addEventListener('focusout', function (event) {
+    const input = event.target;
+    if (!input || !input.matches || !input.matches('.rename-input')) return;
+    const form = input.closest('.rename-form');
+    const row = form && form.closest('[data-row]');
+    if (!form || !row) return;
+    setTimeout(function () {
+      if (!form.isConnected || row._renameDone) return;
+      if (input.value.trim() === (row.dataset.name || '')) {
+        cancelRowRename(row);
+        return;
+      }
+      row._renameDone = true;
+      if (typeof form.requestSubmit === 'function') form.requestSubmit();
+    }, 0);
+  });
+
+  document.addEventListener('click', function (event) {
+    const rename = event.target.closest('[data-action="rename-row"]');
+    if (rename) {
+      startRowRename(rename);
+      return;
+    }
+    const cancel = event.target.closest('[data-action="rename-cancel"]');
+    if (cancel) {
+      cancelRowRename(cancel.closest('[data-row]'));
+      return;
+    }
+  });
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') return;
+    const input = event.target;
+    if (input && input.matches && input.matches('.rename-input')) {
+      const row = input.closest('[data-row]');
+      if (row) {
+        event.preventDefault();
+        cancelRowRename(row);
+        return;
+      }
+    }
+    if (modal && !modal.hidden) {
+      event.preventDefault();
+      closeSettings();
+    }
+  });
+
+  document.body.addEventListener('htmx:afterSwap', function (event) {
+    const target = event.detail.target;
+    const renameInput = target && target.querySelector ? target.querySelector('.rename-input') : null;
+    if (renameInput) {
+      renameInput.focus();
+      if (renameInput.select) renameInput.select();
+    }
+  });
+})();

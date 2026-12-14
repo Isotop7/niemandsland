@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"niemandsland/internal/climbs"
 	"niemandsland/internal/geo"
 )
 
@@ -66,16 +67,44 @@ type Segment struct {
 	Area  string // path data of its closed area under the line
 }
 
+// ClimbBand marks one detected climb on the chart.
+type ClimbBand struct {
+	Index int
+	X, W  float64
+}
+
 // Chart is everything the template needs to draw a profile.
 type Chart struct {
 	Segments []Segment // the elevation line, split by class
 	Grid     []GridLine
 	Ticks    []Tick
 	Strip    []StripBar
+	Bands    []ClimbBand // climb shading, drawn behind the line
 
 	// Scale information for the cursor, in SVG user units.
 	EleLo, EleHi float64
 	Length       float64
+}
+
+// SetClimbs adds climb bands using the chart's own distance scale.
+func (c *Chart) SetClimbs(list []climbs.Climb) {
+	c.Bands = nil
+	if c.Length <= 0 {
+		return
+	}
+	for i, cl := range list {
+		x0 := c.distX(cl.Start)
+		x1 := c.distX(cl.Start + cl.Length)
+		if x0 < PlotX0 {
+			x0 = PlotX0
+		}
+		if x1 > PlotX1 {
+			x1 = PlotX1
+		}
+		if x1 > x0 {
+			c.Bands = append(c.Bands, ClimbBand{Index: i + 1, X: x0, W: x1 - x0})
+		}
+	}
 }
 
 // New builds the chart for a profile.

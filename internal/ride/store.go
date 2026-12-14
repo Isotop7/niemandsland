@@ -8,10 +8,14 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"niemandsland/internal/fsutil"
 )
+
+// writeFile is fsutil.WriteAtomic, replaceable by tests to inject failures.
+var writeFile = fsutil.WriteAtomic
 
 // ErrNotFound is returned when a ride ID does not exist.
 var ErrNotFound = errors.New("ride not found")
@@ -20,9 +24,24 @@ var ErrNotFound = errors.New("ride not found")
 // The caller decides whether the stored ride is this ride being retried.
 var ErrExists = errors.New("ride already stored")
 
-// Store keeps rides as a summary plus a FIT file per ride.
+// Skipped describes a summary file the listing could not use.
+type Skipped struct {
+	ID     string
+	Reason string
+}
+
+// Listing holds the usable ride summaries and the files that were skipped.
+type Listing struct {
+	Rides   []Summary
+	Skipped []Skipped
+}
+
+// Store keeps rides as a summary plus a FIT file per ride. The mutex covers
+// the existence check and both writes, so two saves of the same browser
+// chosen ID cannot interleave.
 type Store struct {
 	dir string
+	mu  sync.Mutex
 }
 
 // NewStore opens (and creates) a ride directory.
@@ -39,7 +58,11 @@ func ValidID(id string) bool { return fsutil.ValidID(id) }
 // NewID returns a sortable, unique ride ID based on the ride's start time.
 func NewID(start time.Time) string { return fsutil.NewID(start) }
 
-// Save validates the ride, writes its FIT file and stores the summary.
+// Save validates the ride, writes its FIT file and stores the summary. A
+// nil error means saved. When the summary was installed but its directory
+// sync failed, Save returns the summary and an *fsutil.UnsyncedError: the
+// ride is stored and must not be reported as failed. Any other error means
+// nothing usable was stored under the ID.
 func (s *Store) Save(r *Ride) (Summary, error) {
 	if len(r.Samples) == 0 {
 		return Summary{}, fmt.Errorf("ride has no samples")
@@ -52,13 +75,6 @@ func (s *Store) Save(r *Ride) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	// A retry of a save the server already answered must not overwrite the
-	// stored ride; the handler reads it back instead.
-	if _, err := os.Stat(s.metaPath(id)); err == nil {
-		return Summary{}, ErrExists
-	} else if !os.IsNotExist(err) {
-		return Summary{}, fmt.Errorf("check ride %s: %w", id, err)
-	}
 	data, err := EncodeFIT(r, sum)
 	if err != nil {
 		return Summary{}, fmt.Errorf("encode FIT file: %w", err)
@@ -69,27 +85,50 @@ func (s *Store) Save(r *Ride) (Summary, error) {
 	if err != nil {
 		return Summary{}, fmt.Errorf("encode ride summary: %w", err)
 	}
-	if err := fsutil.WriteAtomic(s.fitPath(id), data); err != nil {
-		return Summary{}, err
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A retry of a save the server already answered must not overwrite the
+	// stored ride; the handler reads it back instead.
+	if _, err := os.Stat(s.metaPath(id)); err == nil {
+		return Summary{}, ErrExists
+	} else if !os.IsNotExist(err) {
+		return Summary{}, fmt.Errorf("check ride %s: %w", id, err)
 	}
-	if err := fsutil.WriteAtomic(s.metaPath(id), meta); err != nil {
-		os.Remove(s.fitPath(id))
-		return Summary{}, err
+	var warning error
+	if err := writeFile(s.fitPath(id), data); err != nil {
+		if !fsutil.Installed(err) {
+			return Summary{}, err
+		}
+		warning = err
 	}
-	return sum, nil
+	if err := writeFile(s.metaPath(id), meta); err != nil {
+		if !fsutil.Installed(err) {
+			os.Remove(s.fitPath(id))
+			return Summary{}, err
+		}
+		if warning == nil {
+			warning = err
+		}
+	}
+	return sum, warning
 }
 
 func (s *Store) metaPath(id string) string { return filepath.Join(s.dir, id+".json") }
 func (s *Store) fitPath(id string) string  { return filepath.Join(s.dir, id+".fit") }
 
-// List returns all ride summaries, newest first. Unreadable entries are
-// skipped so one bad file cannot hide the rest.
-func (s *Store) List() ([]Summary, error) {
+// ListDetailed returns all usable ride summaries, newest first, together
+// with the summary files that could not be read so the caller can report
+// them instead of silently shrinking the history.
+func (s *Store) ListDetailed() (Listing, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
-		return nil, fmt.Errorf("read ride directory: %w", err)
+		return Listing{}, fmt.Errorf("read ride directory: %w", err)
 	}
 	out := make([]Summary, 0, len(entries))
+	skipped := make([]Skipped, 0)
 	for _, e := range entries {
 		name := e.Name()
 		if e.IsDir() || !strings.HasSuffix(name, ".json") {
@@ -101,10 +140,16 @@ func (s *Store) List() ([]Summary, error) {
 		}
 		data, err := os.ReadFile(filepath.Join(s.dir, name))
 		if err != nil {
+			skipped = append(skipped, Skipped{ID: id, Reason: "unreadable"})
 			continue
 		}
 		var sum Summary
-		if err := json.Unmarshal(data, &sum); err != nil || sum.ID != id {
+		if err := json.Unmarshal(data, &sum); err != nil {
+			skipped = append(skipped, Skipped{ID: id, Reason: "invalid JSON"})
+			continue
+		}
+		if sum.ID != id {
+			skipped = append(skipped, Skipped{ID: id, Reason: "ID mismatch"})
 			continue
 		}
 		out = append(out, sum)
@@ -115,7 +160,15 @@ func (s *Store) List() ([]Summary, error) {
 		}
 		return out[i].StartedAt.After(out[j].StartedAt)
 	})
-	return out, nil
+	sort.Slice(skipped, func(i, j int) bool { return skipped[i].ID < skipped[j].ID })
+	return Listing{Rides: out, Skipped: skipped}, nil
+}
+
+// List returns all ride summaries, newest first. Unreadable entries are
+// skipped; use ListDetailed to learn which ones.
+func (s *Store) List() ([]Summary, error) {
+	listing, err := s.ListDetailed()
+	return listing.Rides, err
 }
 
 // Get returns the summary of one ride.
@@ -167,11 +220,53 @@ func (s *Store) FITPath(id string) (string, error) {
 	return path, nil
 }
 
+// Rename changes the display name of a stored ride and leaves its FIT file
+// untouched. An installed-but-unsynced write comes back as a warning.
+func (s *Store) Rename(id, raw string) (Summary, error) {
+	if !ValidID(id) {
+		return Summary{}, ErrNotFound
+	}
+	name, err := fsutil.CleanName(raw)
+	if err != nil {
+		return Summary{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	data, err := os.ReadFile(s.metaPath(id))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return Summary{}, ErrNotFound
+		}
+		return Summary{}, fmt.Errorf("read ride: %w", err)
+	}
+	var sum Summary
+	if err := json.Unmarshal(data, &sum); err != nil {
+		return Summary{}, fmt.Errorf("ride %s is corrupt: %w", id, err)
+	}
+	if sum.ID != id {
+		return Summary{}, fmt.Errorf("ride %s has mismatched ID %q", id, sum.ID)
+	}
+	sum.Name = name
+	meta, err := json.Marshal(sum)
+	if err != nil {
+		return Summary{}, fmt.Errorf("encode ride summary: %w", err)
+	}
+	if err := writeFile(s.metaPath(id), meta); err != nil {
+		if fsutil.Installed(err) {
+			return sum, err
+		}
+		return Summary{}, err
+	}
+	return sum, nil
+}
+
 // Delete removes a ride and its FIT file.
 func (s *Store) Delete(id string) error {
 	if !ValidID(id) {
 		return ErrNotFound
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, err := os.Stat(s.metaPath(id)); err != nil {
 		if os.IsNotExist(err) {
 			return ErrNotFound

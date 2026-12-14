@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -31,6 +32,9 @@ func main() {
 	certFile := flag.String("cert", "", "TLS certificate file (default: a self-signed certificate in the data directory)")
 	keyFile := flag.String("key", "", "TLS private key file (default: next to the certificate)")
 	certInfo := flag.Bool("cert-info", false, "ensure the certificate, print its fingerprint and exit")
+	allowedHosts := flag.String("allowed-hosts", "", "comma-separated Host names (optionally host:port) the app answers; default loopback only")
+	allowPrivateBRouter := flag.Bool("allow-private-brouter", envBool("NIEMANDSLAND_ALLOW_PRIVATE_BROUTER"),
+		"allow BRouter URLs on localhost or private networks (env: NIEMANDSLAND_ALLOW_PRIVATE_BROUTER)")
 	flag.Parse()
 
 	logger := log.New(os.Stderr, "", log.LstdFlags)
@@ -44,7 +48,13 @@ func main() {
 		return
 	}
 
-	app, err := server.New(server.Config{DataDir: *dataDir, PhotonURL: *photonURL, Logger: logger})
+	app, err := server.New(server.Config{
+		DataDir:             *dataDir,
+		PhotonURL:           *photonURL,
+		Logger:              logger,
+		AllowedHosts:        splitList(*allowedHosts),
+		AllowPrivateBRouter: *allowPrivateBRouter,
+	})
 	if err != nil {
 		logger.Fatalf("start: %v", err)
 	}
@@ -81,6 +91,24 @@ func main() {
 	if err := httpSrv.Shutdown(ctx); err != nil {
 		logger.Printf("shutdown: %v", err)
 	}
+}
+
+func splitList(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
+}
+
+func envBool(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(name))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // certificate returns the certificate and key files to serve. Without -cert

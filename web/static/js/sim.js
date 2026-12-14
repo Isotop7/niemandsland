@@ -208,6 +208,30 @@
     return { ascent: ascent, descent: descent, hasElevation: hasElevation };
   }
 
+  // Fixed seven-zone (Coggan) model. Boundaries are lower-inclusive, so
+  // exactly 55 % of FTP is already zone 2.
+  const POWER_ZONES = [
+    { max: 0.55, zone: 1, name: 'Recovery' },
+    { max: 0.75, zone: 2, name: 'Endurance' },
+    { max: 0.90, zone: 3, name: 'Tempo' },
+    { max: 1.05, zone: 4, name: 'Threshold' },
+    { max: 1.20, zone: 5, name: 'VO2max' },
+    { max: 1.50, zone: 6, name: 'Anaerobic' },
+    { max: Infinity, zone: 7, name: 'Neuromuscular' },
+  ];
+
+  function powerZone(power, ftp) {
+    if (!(ftp > 0) || !Number.isFinite(ftp)) return null;
+    if (power == null || !Number.isFinite(power) || power < 0) return null;
+    const pct = power / ftp;
+    for (let i = 0; i < POWER_ZONES.length; i++) {
+      if (pct < POWER_ZONES[i].max) {
+        return { zone: POWER_ZONES[i].zone, name: POWER_ZONES[i].name };
+      }
+    }
+    return null;
+  }
+
   // h:mm:ss, or m:ss below an hour.
   function formatDuration(ms) {
     if (ms == null || !Number.isFinite(ms) || ms < 0) return '–';
@@ -233,6 +257,7 @@
     addSample: addSample,
     stat: stat,
     climb: climb,
+    powerZone: powerZone,
     formatDuration: formatDuration,
     clamp: clamp,
     lerp: lerp,

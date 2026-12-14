@@ -7,6 +7,46 @@
  * easier to read in daylight.
  */
 
+/* --- calibration --------------------------------------------------------- */
+
+.calibration {
+  border-top: 1px solid var(--nl-border);
+  margin-top: 4px;
+  font-size: 13px;
+}
+
+.calibration-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.calibration-last {
+  color: var(--nl-text-muted);
+  font-size: 12px;
+}
+
+.calibration-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 6px;
+}
+
+.calibration-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.calibration-status {
+  margin: 0;
+  min-height: 1.2em;
+  color: var(--nl-text-muted);
+}
+
 /* --- fonts (vendored, no network) ---------------------------------------- */
 
 @font-face {
@@ -145,6 +185,13 @@
   --nl-red: #dc2626;
   --nl-red-text: #b91c1c;
   --nl-cyan: #0e7490;
+  --nl-zone-1: #64748b;
+  --nl-zone-2: #0e7490;
+  --nl-zone-3: #15803d;
+  --nl-zone-4: #b45309;
+  --nl-zone-5: #c2410c;
+  --nl-zone-6: #b91c1c;
+  --nl-zone-7: #7e22ce;
   --nl-overlay: rgba(255, 255, 255, 0.86);
   --nl-highlight: rgba(255, 255, 255, 0.7);
   /* One tile style serves both themes; the dark theme inverts its pane. */
@@ -226,6 +273,13 @@
   --nl-red: #ef4444;
   --nl-red-text: #f87171;
   --nl-cyan: #38bdf8;
+  --nl-zone-1: #94a3b8;
+  --nl-zone-2: #22d3ee;
+  --nl-zone-3: #4ade80;
+  --nl-zone-4: #fbbf24;
+  --nl-zone-5: #fb923c;
+  --nl-zone-6: #f87171;
+  --nl-zone-7: #c084fc;
   --nl-overlay: rgba(11, 13, 16, 0.82);
   --nl-highlight: rgba(255, 255, 255, 0.04);
   --nl-map-filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.92) saturate(0.75);
@@ -811,6 +865,24 @@ body {
 .tile-sub b {
   font-weight: 600;
   color: var(--nl-text);
+}
+
+#power-zone {
+  font-weight: 600;
+}
+#tile-power[data-zone="1"] { --zone: var(--nl-zone-1); }
+#tile-power[data-zone="2"] { --zone: var(--nl-zone-2); }
+#tile-power[data-zone="3"] { --zone: var(--nl-zone-3); }
+#tile-power[data-zone="4"] { --zone: var(--nl-zone-4); }
+#tile-power[data-zone="5"] { --zone: var(--nl-zone-5); }
+#tile-power[data-zone="6"] { --zone: var(--nl-zone-6); }
+#tile-power[data-zone="7"] { --zone: var(--nl-zone-7); }
+#tile-power[data-zone] {
+  border-color: var(--zone);
+  background: color-mix(in srgb, var(--zone) 14%, var(--nl-surface));
+}
+#tile-power[data-zone] #power-zone {
+  color: var(--zone);
 }
 
 /* Short labels take over only in the compact ride cluster on phones. */
@@ -2885,3 +2957,283 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   margin-top: -10px;
 }
 
+
+/* --- route climbs -------------------------------------------------------- */
+
+.chart-climb {
+  fill: var(--nl-orange);
+  opacity: 0.12;
+}
+
+.climbs {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 3;
+  font-size: 12px;
+}
+
+.climbs-head {
+  list-style: none;
+  cursor: pointer;
+  padding: 4px 10px;
+  border: 1px solid var(--nl-border);
+  border-radius: 999px;
+  background: var(--nl-surface);
+  color: var(--nl-text);
+}
+
+.climbs-head::-webkit-details-marker {
+  display: none;
+}
+
+.climbs-body {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  margin-top: 4px;
+  width: min(360px, 72vw);
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 8px;
+  background: var(--nl-surface);
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius);
+  box-shadow: var(--nl-shadow);
+}
+
+.climb-items {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.climb-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.climb-where {
+  font-weight: 600;
+  color: var(--nl-text);
+}
+
+.climb-length,
+.climb-grade,
+.climb-ascent {
+  color: var(--nl-text-muted);
+}
+
+/* --- rename and route actions -------------------------------------------- */
+
+.route-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.rename-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.rename-form .rename-input {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.rename-form .help {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.ride-open {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.ride-open:hover .ride-name,
+.ride-open:focus-visible .ride-name {
+  text-decoration: underline;
+}
+
+/* --- history page -------------------------------------------------------- */
+
+.history-page {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.history-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.history-title {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+}
+
+.history-head .hint {
+  margin: 0;
+}
+
+.history-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px;
+}
+
+.history-total {
+  padding: 12px;
+  background: var(--nl-surface);
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius-lg);
+}
+
+.history-total-label {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--nl-text-muted);
+}
+
+.history-total-value {
+  margin: 4px 0 0;
+  font-family: var(--nl-font-num);
+  font-size: 28px;
+  font-weight: 700;
+}
+
+.history-total-unit {
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--nl-text-muted);
+}
+
+.history-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 12px;
+}
+
+.history-chart-card {
+  min-width: 0;
+  padding: 12px;
+  background: var(--nl-surface);
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius-lg);
+}
+
+.history-chart-card h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.history-chart-card h3 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+  color: var(--nl-text-muted);
+}
+
+.history-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.history-grid line {
+  stroke: var(--nl-border);
+  stroke-width: 1;
+}
+
+.history-grid text,
+.history-ticks text {
+  fill: var(--nl-text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-bars rect {
+  fill: var(--nl-route);
+}
+
+.history-line path {
+  fill: none;
+  stroke: var(--nl-route);
+  stroke-width: 2;
+}
+
+.history-dots circle {
+  fill: var(--nl-route);
+}
+
+.history-trends .is-hr .history-line path {
+  stroke: var(--nl-live);
+}
+
+.history-trends .is-hr .history-dots circle {
+  fill: var(--nl-live);
+}
+
+.history-values {
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+.history-values summary {
+  cursor: pointer;
+  color: var(--nl-text-muted);
+}
+
+.history-values table {
+  width: 100%;
+  margin-top: 6px;
+  border-collapse: collapse;
+}
+
+.history-values th,
+.history-values td {
+  padding: 3px 6px;
+  text-align: right;
+  border-bottom: 1px solid var(--nl-border);
+}
+
+.history-values th:first-child,
+.history-values td:first-child {
+  text-align: left;
+}
+
+.history-rides .panel-title {
+  margin-bottom: 8px;
+}
+
+/* The history page has its own document flow, not the fixed desk. */
+body[data-history="on"] .devices {
+  display: none;
+}

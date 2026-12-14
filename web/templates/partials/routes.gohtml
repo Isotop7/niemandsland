@@ -6,7 +6,12 @@
       <p class="route-meta">{{km .Route.Length}} km · {{m .Route.Ascent}} m up · {{m .Route.Descent}} m down · steepest {{pct .Route.MaxGrade}} %</p>
       <p class="route-estimate">Estimated time <b data-route-estimate>–</b> <span>at <span data-route-power>–</span> W</span></p>
     </div>
-    <button type="button" class="button is-small" data-action="clear-route">Clear</button>
+    <div class="route-actions">
+      <a class="button is-small" href="/routes/{{.Route.ID}}/gpx" download aria-label="Download GPX of {{.Route.Name}}">
+        <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>GPX</span>
+      </a>
+      <button type="button" class="button is-small" data-action="clear-route">Clear</button>
+    </div>
   </header>
 
   <div class="chart">
@@ -20,6 +25,10 @@
       </defs>
       <g class="chart-grid">
         {{range .Chart.Grid}}<line x1="56" x2="944" y1="{{.Y}}" y2="{{.Y}}"/><text x="48" y="{{.Y}}" dy="0.32em" text-anchor="end">{{.Label}}</text>
+        {{end}}
+      </g>
+      <g class="chart-climbs" aria-hidden="true">
+        {{range .Chart.Bands}}<rect class="chart-climb" x="{{.X}}" y="18" width="{{.W}}" height="208"/>
         {{end}}
       </g>
       <g class="chart-areas">
@@ -52,6 +61,23 @@
       </g>
     </svg>
     <div class="chart-tip" role="status" hidden></div>
+    {{if .Climbs}}
+    <details class="climbs" id="climbs">
+      <summary class="climbs-head">{{if eq (len .Climbs) 1}}1 climb{{else}}{{len .Climbs}} climbs{{end}}</summary>
+      <div class="climbs-body">
+        <ol class="climb-items">
+          {{range .Climbs}}
+          <li class="climb-item">
+            <span class="climb-where">At {{km .Start}} km</span>
+            <span class="climb-length">{{km .Length}} km</span>
+            <span class="climb-grade">avg {{pct .AvgGrade}} % · max {{pct .MaxGrade}} %</span>
+            <span class="climb-ascent">{{m .Ascent}} m up</span>
+          </li>
+          {{end}}
+        </ol>
+      </div>
+    </details>
+    {{end}}
   </div>
 
   <ul class="legend" aria-label="Chart legend">
@@ -82,29 +108,53 @@
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
     <p>{{.Error}}</p>
   </div>
-  {{else if .Routes}}
+  {{end}}
+  {{with .Warning}}
+  <div class="notice is-warning" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.}}</p>
+  </div>
+  {{end}}
+  {{if .Routes}}
   <ul class="route-items">
-    {{range .Routes}}
-    <li class="route-item">
-      <button type="button" class="route-load" hx-get="/routes/{{.ID}}" hx-target="#route-result" hx-swap="innerHTML">
-        <span class="route-item-name">{{.Name}}</span>
-        <span class="route-item-meta">{{km .Length}} km · {{m .Ascent}} m up</span>
-      </button>
-      <button type="button" class="icon-button"
-              hx-delete="/routes/{{.ID}}"
-              hx-target="#routes-list"
-              hx-swap="outerHTML"
-              hx-confirm="Delete this route?"
-              aria-label="Delete route {{.Name}}">
-        <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
-      </button>
-    </li>
-    {{end}}
+    {{range .Routes}}{{template "route_row" .}}{{end}}
   </ul>
-  {{else}}
+  {{else if not .Error}}
   <p class="empty">No saved routes yet.</p>
   {{end}}
 </div>
+{{end}}
+
+{{define "route_row"}}
+<li class="route-item{{if .Editing}} is-editing{{end}}" data-row data-kind="route" data-id="{{.ID}}" data-name="{{.Name}}">
+  {{if .Editing}}
+  <form class="rename-form" hx-patch="/routes/{{.ID}}" hx-target="closest li" hx-swap="outerHTML">
+    <input class="input is-small rename-input" name="name" value="{{.EditName}}" aria-label="Route name" maxlength="100">
+    <button type="submit" class="button is-small">Save</button>
+    <button type="button" class="button is-small" data-action="rename-cancel">Cancel</button>
+    {{with .Error}}<p class="help is-danger" role="alert">{{.}}</p>{{end}}
+  </form>
+  {{else}}
+  <button type="button" class="route-load" hx-get="/routes/{{.ID}}" hx-target="#route-result" hx-swap="innerHTML">
+    <span class="route-item-name">{{.Name}}</span>
+    <span class="route-item-meta">{{km .Length}} km · {{m .Ascent}} m up</span>
+  </button>
+  <a class="icon-button" href="/routes/{{.ID}}/gpx" download aria-label="Download GPX of {{.Name}}">
+    <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
+  </a>
+  <button type="button" class="icon-button" data-action="rename-row" aria-label="Rename route {{.Name}}">
+    <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
+  </button>
+  <button type="button" class="icon-button"
+          hx-delete="/routes/{{.ID}}"
+          hx-target="#routes-list"
+          hx-swap="outerHTML"
+          hx-confirm="Delete this route?"
+          aria-label="Delete route {{.Name}}">
+    <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
+  </button>
+  {{end}}
+</li>
 {{end}}
 
 {{define "suggestions"}}

@@ -310,3 +310,19 @@ test('a trim is monotone in watts and stays finite', () => {
     assert.ok(Number.isFinite(eff), 'got ' + eff);
   }
 });
+
+test('power zones use the fixed Coggan boundaries', () => {
+  const ftp = 250;
+  assert.equal(SIM.powerZone(0, ftp).zone, 1);
+  assert.equal(SIM.powerZone(137.4, ftp).zone, 1);
+  assert.equal(SIM.powerZone(137.5, ftp).zone, 2);
+  assert.equal(SIM.powerZone(187.5, ftp).zone, 3);
+  assert.equal(SIM.powerZone(225, ftp).zone, 4);
+  assert.equal(SIM.powerZone(262.5, ftp).zone, 5);
+  assert.equal(SIM.powerZone(300, ftp).zone, 6);
+  assert.equal(SIM.powerZone(375, ftp).zone, 7);
+  assert.equal(SIM.powerZone(375, ftp).name, 'Neuromuscular');
+  assert.equal(SIM.powerZone(100, 0), null);
+  assert.equal(SIM.powerZone(null, ftp), null);
+  assert.equal(SIM.powerZone(-10, ftp), null);
+});

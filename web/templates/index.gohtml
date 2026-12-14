@@ -6,6 +6,13 @@
     <p><strong>This browser has no Web Bluetooth.</strong> Connect the trainer in Chrome, Edge or Opera on a computer or Android phone. On Linux, Chrome needs <code>chrome://flags/#enable-experimental-web-platform-features</code>. Planning routes, browsing rides and riding a route at reference power still work here.</p>
   </div>
 
+  {{with .SettingsWarning}}
+  <div class="notice is-warning" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.}}</p>
+  </div>
+  {{end}}
+
   <div id="resume-banner" class="notice" role="status" hidden>
     <svg class="icon" aria-hidden="true"><use href="#i-flag"/></svg>
     <p id="resume-text"></p>
@@ -14,10 +21,10 @@
   </div>
 
   <section class="tiles" aria-label="Live metrics">
-    <article class="tile">
+    <article class="tile" id="tile-power">
       <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-zap"/></svg><span class="tile-name">Power</span><span class="tile-name-short">W</span></h2>
       <p class="tile-value"><span class="num" data-metric="power">–</span><span class="tile-unit">W</span></p>
-      <p class="tile-sub"><span>avg <b data-metric="avgPower">–</b></span><span>max <b data-metric="maxPower">–</b></span></p>
+      <p class="tile-sub" id="power-sub"><span class="power-stat">avg <b data-metric="avgPower">–</b></span><span class="power-stat">max <b data-metric="maxPower">–</b></span><span id="power-zone" hidden></span></p>
     </article>
     <article class="tile">
       <h2 class="tile-label"><svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg><span class="tile-name">Heart rate</span><span class="tile-name-short">BPM</span></h2>
@@ -383,6 +390,21 @@
             <p class="hint" id="profile-total">–</p>
           </div>
         </div>
+
+        <details class="calibration" id="calibration">
+          <summary class="calibration-head">
+            <span>Calibration</span>
+            <span class="calibration-last" id="calibration-last"></span>
+          </summary>
+          <div class="calibration-body">
+            <p class="hint" id="calibration-hint">Spin down calibration checks the trainer's power meter. Pedal up when the trainer asks, then coast.</p>
+            <div class="calibration-actions">
+              <button type="button" class="button is-small" id="calibration-start">Start spin down</button>
+              <button type="button" class="button is-small" id="calibration-cancel" hidden>Cancel spin down</button>
+            </div>
+            <p class="calibration-status" id="calibration-status" role="status"></p>
+          </div>
+        </details>
 
         <div class="control-status">
           <p class="hint" id="control-hint" role="status">Connect a trainer to start.</p>

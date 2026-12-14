@@ -10,19 +10,22 @@ Built for Van Rysel D100, but speaks standard Bluetooth Fitness Machine Service,
 
 ## What it does
 
-- **Routes**: address search (Photon), bike routing with elevation (BRouter). Both free, no API key. Profile resampled to equal 20 m steps and smoothed, so resistance change gradual.
+- **Routes**: address search (Photon), bike routing with elevation (BRouter). Both free, no API key. Profile resampled to equal 20 m steps and smoothed, so resistance change gradual. The card shades detected climbs and lists them in a *climbs* disclosure (start, length, average and maximum grade); the list hides while riding. Route GPX download is on the card and on every saved route.
 - **Suggested loops**: pick a length and easy, moderate or hard. App asks BRouter for loops from the start point, measures how much each one climbs, and shows the three closest. Pick one → normal route card.
 - **Reference power**: ride a route with no trainer. The Route pane offers *Trainer* or *Reference power*; the second plays the route at the power set in settings, and the saved ride is marked `(reference power N W)`.
+- **Power zones**: optional FTP in Settings tints the live Power tile with one of seven fixed zones (55/75/90/105/120/150 % FTP) and puts the zone name in its sub-line. Display only.
+- **History page**: totals, weekly moving time, distance and ascent bars, and 12-week average power and heart rate lines, all server-rendered SVG from ride summaries. Ride rows open the saved summary, rename inline and download FIT. Calendar weeks follow each ride's time zone.
 - **Trainer control** over Web Bluetooth (FTMS):
   - *Route*: trainer simulate gradient of route at your position.
   - *ERG*: hold target power.
   - *Free*: hold resistance level, or follow one of two time-based grade profiles: *Rolling hills* (flat and climb blocks for set duration) and *Staged intervals* (flat, rising or pyramid, with optional warm-up and cool-down). Workout end by itself and is saved.
+- **Calibration**: spin down calibration in a collapsed Control section, only when the trainer advertises it (FTMS Spin Down Control 0x13, status 0x14). Last result is remembered per trainer in the browser.
 - **Sensors**: heart rate strap (Bluetooth HRS), optional cadence sensor (CSC). Every field the trainer sends is shown in the *Bluetooth data* panel, with raw packets under *Older packet views*.
 - **Recording**: one sample per second. Ride end → server write FIT file; download it, upload to Strava.
 - **Map**: route on OpenStreetMap tiles, with start, finish, your position. The dark theme inverts the tile pane. Zoom set in metres (100 m up to 50 km, or whole route), stay there while map follow you.
 - **Time estimate**: route card show how long route take at power set in settings. Same power play the route at reference power.
 - **Favourite places**: star next to From, Via or To saves place in that field; same star later fills any of the three fields with it.
-- **Extras**: saved routes, full ride list with a ZIP export of every FIT and summary, autosave in browser so reload not lose ride, screen wake lock while riding.
+- **Extras**: saved routes and rides with inline rename, full ride list with a ZIP export of every FIT and summary (with `skipped.txt` when unreadable files were left out), autosave in browser so reload not lose ride, screen wake lock while riding.
 
 ## Requirements
 
@@ -56,8 +59,10 @@ task build
 | `-photon` | public Photon | Geocoder base URL |
 | `-cert` | `data/tls/cert.pem` | TLS certificate file |
 | `-key` | `data/tls/key.pem` | TLS private key file |
+| `-allowed-hosts` | loopback only | Comma-separated Host names (optionally `host:port`) the app answers |
+| `-allow-private-brouter` | off | Allow BRouter URLs on localhost or private networks (env fallback `NIEMANDSLAND_ALLOW_PRIVATE_BROUTER`) |
 
-App has no login. Anyone who can reach its address can read, delete and change everything: rides, routes, settings, and the BRouter address the server fetches from. Keep it on localhost or a network you trust. Reach from phone on same network: start with `-addr 0.0.0.0:8443`, open `https://<ip>:8443`; generated certificate cover the addresses of the machine running the app, phone warn about it. Use certificate browser already trust? Pass own with `-cert` and `-key`, or put reverse proxy in front and let it end TLS.
+App has no login. Anyone who can reach its address can read, delete and change everything: rides, routes, settings, and the BRouter address the server fetches from. Keep it on localhost or a network you trust. Every request must carry an allowed Host header, and state-changing requests must be same-origin, which blocks DNS rebinding from another web page. Reach from phone on same network: start with `-addr 0.0.0.0:8443`, open `https://<ip>:8443`, and add that name or IP with `-allowed-hosts`; generated certificate cover the addresses of the machine running the app, phone warn about it. Use certificate browser already trust? Pass own with `-cert` and `-key`, or put reverse proxy in front and let it end TLS.
 
 `task` list everything else: `build`, `test`, `test:js`, `check`, `e2e`, `trust`, `untrust`, `clean`. Run tasks take `ADDR` and `DATA` variables, e.g. `task run ADDR=0.0.0.0:8443`. Without go-task installed, use `go` commands shown here.
 
@@ -132,7 +137,7 @@ Each of the three place fields has a star button. It opens a list under that fie
 - Distance follow speed trainer report. Report none? Speed calculated from power.
 - Reach end of route save ride.
 
-Settings in *Settings* dialog: rider and bike weight, maximum simulated grade, rolling resistance, power for time estimates, BRouter address. BRouter address can point at own instance, e.g. `http://localhost:17777/brouter`.
+Settings in *Settings* dialog: rider and bike weight, maximum simulated grade, rolling resistance, power for time estimates, optional FTP, BRouter address. BRouter address can point at a public instance; a private or localhost instance (e.g. `http://localhost:17777/brouter`) needs `-allow-private-brouter` or the opt-in environment variable, and the dialer refuses private addresses resolved from a public hostname. Saved settings that become unreadable show a warning and must be reset explicitly from Settings; a normal save never overwrites them.
 
 Map use the standard [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles. Need no key and work from any address, local computer or reverse proxy. There is one style; the dark theme inverts the tiles in CSS. App fetch tiles itself and cache them in `data/tiles/osm`, so a tile seen once is served from cache, also without network. The old Stadia cache in `data/tiles/light` and `data/tiles/dark` is no longer used and can be deleted.
 
@@ -142,13 +147,14 @@ Cache what you look at fine with public tile services; bulk download area not (s
 
 ```
 data/
-  settings.json          rider, bike, limits, BRouter address
+  settings.json          rider, bike, limits, FTP, BRouter address
   favourites.json        saved places: name, address, coordinates
   tls/cert.pem           self-signed certificate (created on first start)
   tls/key.pem            its private key, readable by the owner only
   tiles/osm             cached OpenStreetMap tiles
   routes/<id>.json       saved routes with their profile
-  rides/<id>.json        ride summary
+  routes/<id>.summary.json  small sidecar for the saved-routes list
+  rides/<id>.json        ride summary (includes timeZone)
   rides/<id>.fit         FIT file
 ```
 
@@ -164,7 +170,9 @@ internal/routes/     route model and store
 internal/ride/       ride model, summary, FIT export, store
 internal/settings/   settings model and store
 internal/favourites/ saved places and store
-internal/chart/      geometry of the elevation chart, full and mini
+internal/chart/      geometry of the elevation chart, full, mini and history charts
+internal/climbs/     climb detection from a route profile
+internal/history/    weekly aggregation of ride summaries
 internal/suggest/    loop search, intensity labels, candidate ranking
 internal/tlscert/    self-signed certificate
 internal/tiles/      map tile proxy and disk cache
@@ -197,9 +205,9 @@ task e2e
 
 ## Status and limits
 
-- Protocol code follow Bluetooth SIG Fitness Machine Service 1.0 specification and GATT characteristic definitions. Run against simulated trainer in Chromium, **not yet against physical D100**. Trainer behave differently? Turn on logging in the *Bluetooth data* panel and download the full traffic.
+- Protocol code follow Bluetooth SIG Fitness Machine Service 1.0 specification and GATT characteristic definitions. Run against simulated trainer in Chromium; physical D100 verification follows [docs/d100-verification.md](docs/d100-verification.md), which lists the script and the Bluetooth-log evidence to review. Trainer behave differently? Turn on logging in the *Bluetooth data* panel and download the full traffic.
 - FIT files checked with independent decoder (Python `fitparse`, with CRC validation). Route rides are written as virtual rides (`sub_sport` 58) so Strava has the track and the right type; free and ERG rides stay indoor cycling. How Strava classifies a hand-uploaded file is not documented by Strava and was not verified here.
-- Route position comes from the route profile, not from a GPS receiver, so the track is the planned line at the rider's speed. A mid-ride switch to free or ERG mode leaves a gap in it, and resuming a restored ride before its route has reloaded falls back to free mode.
+- Route position comes from the route profile, not from a GPS receiver, so the track is the planned line at the rider's speed. The ride mode is fixed once a ride starts, including while paused, and a restored ride whose route has not reloaded waits for it or is discarded rather than changing mode.
 - Page is secure context over self-signed certificate, which is what Web Bluetooth require. Headless Linux browser used for tests has no Bluetooth API, so real devices untested.
 - Keep tab in foreground while riding. Browsers throttle timers in background tabs.
 - Map need internet access first time area shown; app cache tiles in `data/tiles`, so seen area work offline. Without cached tile route line and your position still drawn. Tiles come from OpenStreetMap, need no key.

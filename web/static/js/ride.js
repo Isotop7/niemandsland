@@ -116,6 +116,7 @@
     profileSeconds: 0,
     simUnsupported: false,
     controlError: '',
+    controlMissing: false,
     // One control exchange at a time; the trainer is polled once a second and
     // a slow answer must not stack a queue behind it.
     controlInFlight: false,
@@ -320,6 +321,15 @@
     if (isReference()) return;
     const cap = BLE.capabilities();
     if (!cap.connected || !cap.controlPoint) return;
+    if (!BLE.control.hasControl()) {
+      state.lastControlKey = null;
+      if (!state.controlMissing) {
+        state.controlMissing = true;
+        reportControlError(new Error('The trainer has not granted control. Reconnect it or retry control.'));
+      }
+      return;
+    }
+    state.controlMissing = false;
     // A write that is still waiting for its indication must not collect a
     // second one; the next tick tries again.
     if (state.controlInFlight) return;
@@ -505,14 +515,15 @@
   }
 
   function setMode(mode) {
-    if (mode !== 'route' && mode !== 'erg' && mode !== 'free') return;
-    // A reference ride has fixed what drives it; another mode would undercut it.
-    if (state.source === 'reference' && state.status !== 'idle') return;
+    if (mode !== 'route' && mode !== 'erg' && mode !== 'free') return false;
+    // The mode is fixed once a ride starts, including while paused: switching
+    // would change the ride name and the meaning of its recorded samples.
+    if (state.status !== 'idle') return false;
     state.mode = mode;
     // A profile ramps up from the flat once it starts driving.
     state.sentGrade = mode === 'free' && state.profile ? 0 : null;
-    if (state.status === 'running') applyControl();
     emit('mode', mode);
+    return true;
   }
 
   /*
@@ -650,6 +661,7 @@
     state.stats = SIM.newStats();
     state.sentGrade = null;
     state.controlError = '';
+    state.controlMissing = false;
     state.controlInFlight = false;
     state.lastControlKey = null;
     state.lastSampleAt = 0;
@@ -670,6 +682,9 @@
       const cap = BLE.capabilities();
       if (!cap.connected) throw new Error('Connect a trainer first.');
       if (!cap.controlPoint) throw new Error('This trainer cannot be controlled.');
+      if (!BLE.control.hasControl()) {
+        throw new Error('The trainer has not granted control. Reconnect it or retry control.');
+      }
       if (state.mode === 'route' && !state.route) {
         state.mode = 'free';
         emit('mode', 'free');
@@ -714,6 +729,9 @@
       // free ride would save the same samples under another name, so the
       // ride waits until its route is back or it is discarded.
       throw new Error('The route of this ride is not loaded. Load it again or discard the ride.');
+    }
+    if (!isReference() && !BLE.control.hasControl()) {
+      throw new Error('The trainer has not granted control. Reconnect it or retry control.');
     }
     state.status = 'running';
     // After a pause the trainer is at the flat again, so ramp back up.
@@ -835,26 +853,39 @@
     if (!isReference()) resetTrainer();
 
     // A server or network that never answers must not leave the cockpit in
-    // "Saving…": abort and take the save-error path like any other failure.
+    // "Saving…": one deadline covers both the request and reading the body,
+    // so a server that sends headers and then stalls cannot trap the dialog.
     const controller = typeof root.AbortController === 'function' ? new root.AbortController() : null;
-    const timer = setTimeout(function () {
-      if (controller) controller.abort();
-    }, SAVE_TIMEOUT_MS);
-    try {
+    let timedOut = false;
+    let timer = null;
+    const deadline = new Promise(function (_, reject) {
+      timer = setTimeout(function () {
+        timedOut = true;
+        if (controller) controller.abort();
+        const err = new Error('The save timed out.');
+        err.name = 'AbortError';
+        reject(err);
+      }, SAVE_TIMEOUT_MS);
+    });
+    const request = (async function () {
       const res = await fetch('/api/rides', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload()),
         signal: controller ? controller.signal : undefined,
       });
-      clearTimeout(timer);
       let data = {};
       try {
         data = await res.json();
       } catch (err) {
+        if (res.ok) throw new Error('The server sent an unreadable answer. The ride is still here.');
         data = {};
       }
       if (!res.ok) throw new Error(data.error || 'The ride could not be saved.');
+      return data;
+    })();
+    try {
+      const data = await Promise.race([request, deadline]);
       discardAutosave();
       resetRide();
       resetTrim();
@@ -868,17 +899,19 @@
       emit('change', state.status);
       return true;
     } catch (err) {
-      clearTimeout(timer);
       // Keep everything so the rider can try again (same ride ID, so the
       // server stores it once) or download it.
       state.status = 'finished';
       autosave();
-      const message = err && err.name === 'AbortError'
+      const aborted = timedOut || (err && err.name === 'AbortError');
+      const message = aborted
         ? 'The save timed out. The ride is still here: try again or download it.'
-        : (err.message || String(err));
+        : (err && err.message ? err.message : String(err));
       emit('save-error', message);
       emit('change', state.status);
       return false;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -908,19 +941,29 @@
 
   function autosave() {
     state.lastAutosaveAt = Date.now();
+    // "saving" is never stored: after a reload the request is gone, so the
+    // ride waits as finished and the server's ID retry handles a duplicate.
+    const status = state.status === 'running' || state.status === 'paused' || state.status === 'finished'
+      ? state.status : (state.status === 'saving' ? 'finished' : 'paused');
     try {
       localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({
-        v: 1,
+        v: 2,
         savedAt: state.lastAutosaveAt,
+        status: status,
+        id: state.summary && state.summary.id ? state.summary.id : '',
+        summary: state.summary,
+        finishReason: state.finishReason,
         mode: state.mode,
         source: state.source,
         refPowerW: state.refPowerW,
         routeId: state.route ? state.route.id : state.resumeRouteId,
-        routeName: state.route ? state.route.name : '',
+        routeName: state.route ? state.route.name : (state.summary && state.summary.routeName) || '',
         profilePreset: state.profilePreset,
         profileParams: state.profileParams,
         profileSeconds: state.profileSeconds,
         powerTrim: state.powerTrim,
+        ergTarget: state.ergTarget,
+        resistance: state.resistance,
         dist: state.dist,
         elapsedMs: state.elapsedMs,
         timerMs: state.timerMs,
@@ -944,7 +987,8 @@
       const raw = localStorage.getItem(AUTOSAVE_KEY);
       if (!raw) return null;
       const saved = JSON.parse(raw);
-      if (!saved || saved.v !== 1 || !Array.isArray(saved.samples) || saved.samples.length === 0) return null;
+      if (!saved || (saved.v !== 1 && saved.v !== 2)
+        || !Array.isArray(saved.samples) || saved.samples.length === 0) return null;
       return saved;
     } catch (err) {
       return null;
@@ -959,9 +1003,12 @@
     }
   }
 
-  // Restore a ride from an autosave and wait in the paused state.
+  // Restore a ride from an autosave. An active ride waits paused; a finished
+  // ride reopens its summary with the original ID, so retrying Save cannot
+  // create a second ride.
   function restore(saved) {
     if (state.status !== 'idle') return false;
+    if (!saved || (saved.v !== 1 && saved.v !== 2)) return false;
     state.mode = saved.mode === 'erg' || saved.mode === 'free' ? saved.mode : 'route';
     // Older autosaves carry no source; they were trainer rides.
     state.source = state.mode === 'route' && saved.source === 'reference' ? 'reference' : 'trainer';
@@ -987,9 +1034,27 @@
     state.events = Array.isArray(saved.events) ? saved.events : [];
     state.stats = SIM.newStats();
     for (let i = 0; i < state.samples.length; i++) SIM.addSample(state.stats, state.samples[i]);
-    state.status = 'paused';
+    state.finishReason = null;
+    state.summary = null;
+    if (saved.v === 2) {
+      if (Number.isFinite(Number(saved.ergTarget))) state.ergTarget = Number(saved.ergTarget);
+      if (Number.isFinite(Number(saved.resistance))) state.resistance = Number(saved.resistance);
+      if ((saved.status === 'finished' || saved.status === 'saving') && saved.summary) {
+        state.finishReason = saved.finishReason || saved.summary.reason || 'manual';
+        state.summary = saved.summary;
+        if (!state.summary.id && saved.id) state.summary.id = saved.id;
+        state.status = 'finished';
+      } else {
+        state.status = 'paused';
+      }
+    } else {
+      state.status = 'paused';
+    }
     state.sentGrade = null;
     state.controlError = '';
+    state.controlMissing = false;
+    state.controlInFlight = false;
+    state.lastControlKey = null;
     emit('mode', state.mode);
     emit('source', state.source);
     emit('change', state.status);
@@ -1108,6 +1173,18 @@
 
   BLE.on('csc', function (e) {
     if (e.cadence != null) live.sensorCadence = e.cadence;
+  });
+
+  BLE.on('control', function (e) {
+    state.lastControlKey = null;
+    state.controlInFlight = false;
+    if (!e.hasControl) {
+      state.sentGrade = null;
+      return;
+    }
+    state.controlMissing = false;
+    state.controlError = '';
+    if (state.status === 'running' && !isReference()) applyControl();
   });
 
   BLE.on('device', function (e) {

@@ -64,6 +64,10 @@
       timer: null,
       // Set while a disconnect waits for the trainer's reset answer.
       closing: false,
+      // Bumped whenever the link is replaced, abandoned or quarantined. Every
+      // attempt, timer and listener captures it and only acts when current.
+      gen: 0,
+      onDisconnect: null,
     };
   }
 
@@ -75,6 +79,45 @@
 
   let hasControl = false;
   let lastCSC = null;
+
+  function stale(d, gen) {
+    return gen !== d.gen;
+  }
+
+  function ensureCurrent(d, gen) {
+    if (stale(d, gen)) {
+      const err = new Error('connection superseded');
+      err.stale = true;
+      throw err;
+    }
+  }
+
+  function withGen(d, gen, fn) {
+    return function (event) {
+      if (stale(d, gen)) return;
+      return fn(event);
+    };
+  }
+
+  function detachDisconnect(d) {
+    const old = d.onDisconnect;
+    d.onDisconnect = null;
+    if (old && old.device && typeof old.device.removeEventListener === 'function') {
+      old.device.removeEventListener('gattserverdisconnected', old.fn);
+    }
+  }
+
+  function attachDisconnect(d, device, gen) {
+    detachDisconnect(d);
+    const fn = function () {
+      if (stale(d, gen)) return;
+      onDisconnected(d, gen);
+    };
+    d.onDisconnect = { device: device, fn: fn };
+    if (typeof device.addEventListener === 'function') {
+      device.addEventListener('gattserverdisconnected', fn);
+    }
+  }
 
   function setState(d, state, detail) {
     d.state = state;
@@ -107,6 +150,20 @@
       default:
         return err.message || String(err);
     }
+  }
+
+  // Missing services, denied access and incompatible devices will not fix
+  // themselves; retrying them forever only hides the real error.
+  function isTerminalError(err) {
+    if (!err) return false;
+    switch (err.name) {
+      case 'NotSupportedError':
+      case 'NotFoundError':
+      case 'NotAllowedError':
+      case 'SecurityError':
+        return true;
+    }
+    return false;
   }
 
   function fail(d, err) {
@@ -163,13 +220,6 @@
     return ch;
   }
 
-  async function readDeviceInfo(d) {
-    const s = FTMS.SERVICE.DEVICE_INFO;
-    d.info.manufacturer = await readText(d.server, s, FTMS.CHAR.MANUFACTURER_NAME, 'manufacturer name');
-    d.info.model = await readText(d.server, s, FTMS.CHAR.MODEL_NUMBER, 'model number');
-    d.info.firmware = await readText(d.server, s, FTMS.CHAR.FIRMWARE_REVISION, 'firmware revision');
-  }
-
   // --- notifications -------------------------------------------------------
 
   function onBikeData(event) {
@@ -187,7 +237,7 @@
     if (!status) return;
     emit('status', status);
     if (status.op === 0xff) {
-      // The trainer took the control back; ask for it again.
+      // The trainer took the control back; ask for it again once.
       setControl(false, status.name);
       control.request().catch(function (err) {
         trace('control', '', null, 're-request control failed', { error: errText(err) });
@@ -223,47 +273,45 @@
   // --- control point -------------------------------------------------------
 
   // One write at a time: each waits for the trainer's indication before the
-  // next one goes out.
+  // next one goes out. FTMS responses carry the request opcode but no
+  // sequence number, so only one exchange is ever open on a link.
   let writeChain = Promise.resolve();
-  const waiting = new Map();
+  let exchange = null;
+  let controlRequest = null;
 
   function log(dir, hex, text) {
     trace('control', dir, hex, text);
     emit('log', { dir: dir, hex: hex, text: text, at: Date.now() });
   }
 
-  function waitForResponse(op) {
+  function waitForResponse(op, gen) {
     return new Promise(function (resolve) {
       const timer = setTimeout(function () {
-        waiting.delete(op);
+        if (!exchange || exchange.op !== op || exchange.gen !== gen) return;
+        exchange = null;
         trace('control', '', null, 'op ' + hex2(op) + ': no response after ' + RESPONSE_TIMEOUT + ' ms');
-        // A command the trainer never acknowledged did not succeed. Callers
-        // must be able to tell, or the grade silently falls behind.
+        // A command the trainer never acknowledged did not succeed. A late
+        // indication for this opcode could otherwise acknowledge the next
+        // command, so the link is quarantined and reconnected.
+        quarantineLink(gen);
         resolve({ ok: false, timeout: true, resultName: 'no response' });
       }, RESPONSE_TIMEOUT);
-      waiting.set(op, { resolve: resolve, timer: timer });
+      exchange = { op: op, gen: gen, resolve: resolve, timer: timer };
     });
   }
 
-  function cancelWait(op) {
-    const w = waiting.get(op);
-    if (!w) return;
-    clearTimeout(w.timer);
-    waiting.delete(op);
-    trace('control', '', null, 'op ' + hex2(op) + ': write failed');
-    w.resolve({ ok: false, timeout: false, resultName: 'write failed' });
+  function cancelExchange(reason) {
+    if (!exchange) return;
+    const e = exchange;
+    exchange = null;
+    clearTimeout(e.timer);
+    trace('control', '', null, 'op ' + hex2(e.op) + ': ' + reason);
+    e.resolve({ ok: false, timeout: false, resultName: reason });
   }
 
-  function clearWaiting() {
-    waiting.forEach(function (w, op) {
-      clearTimeout(w.timer);
-      trace('control', '', null, 'op ' + hex2(op) + ': disconnected while waiting');
-      w.resolve({ ok: false, timeout: false, resultName: 'disconnected' });
-      waiting.delete(op);
-    });
-  }
-
-  function onControlIndication(event) {
+  function onControlIndication(event, gen) {
+    const d = devices.trainer;
+    if (stale(d, gen)) return;
     const value = event.target.value;
     const res = FTMS.parseControlResponse(value);
     if (!res) {
@@ -271,27 +319,53 @@
       return;
     }
     log('rx', FTMS.hex(value), res.requestName + ': ' + res.resultName);
-    const w = waiting.get(res.requestOp);
-    if (w) {
-      clearTimeout(w.timer);
-      waiting.delete(res.requestOp);
-      w.resolve({ ok: res.ok, timeout: false, resultName: res.resultName });
+    const e = exchange;
+    if (e && e.gen === gen && e.op === res.requestOp) {
+      clearTimeout(e.timer);
+      exchange = null;
+      e.resolve({ ok: res.ok, timeout: false, resultName: res.resultName });
     } else {
       trace('control', '', null, 'indication for op ' + hex2(res.requestOp) + ' had no waiter');
     }
     if (res.requestOp === FTMS.OPCODE.REQUEST_CONTROL) setControl(res.ok, res.resultName);
   }
 
+  function quarantineLink(gen) {
+    const d = devices.trainer;
+    if (stale(d, gen)) return;
+    const server = d.server;
+    d.gen += 1;
+    clearTimeout(d.timer);
+    d.timer = null;
+    detachDisconnect(d);
+    setControl(false, 'no response');
+    d.chars = {};
+    d.server = null;
+    d.closing = false;
+    if (server && server.connected) server.disconnect();
+    if (!d.wantReconnect || !d.device) {
+      setState(d, 'off', '');
+      return;
+    }
+    setState(d, 'error', 'No answer from the trainer, reconnecting…');
+    scheduleReconnect(d);
+  }
+
   function writeControl(bytes, label) {
+    const gen = devices.trainer.gen;
     const run = writeChain.then(function () {
-      return writeNow(bytes, label);
+      return writeNow(bytes, label, gen);
     });
     writeChain = run.catch(function () {});
     return run;
   }
 
-  async function writeNow(bytes, label) {
+  async function writeNow(bytes, label, gen) {
     const d = devices.trainer;
+    if (stale(d, gen)) {
+      trace('control', 'tx', bytes, label + ': connection changed');
+      throw new Error('The trainer connection changed.');
+    }
     const ch = d.chars.control;
     if ((d.state !== 'on' && !d.closing) || !ch) {
       trace('control', 'tx', bytes, label + ': refused, trainer not ready');
@@ -300,13 +374,13 @@
     const op = bytes[0];
     const started = Date.now();
     log('tx', FTMS.hex(bytes), label);
-    const response = waitForResponse(op);
+    const response = waitForResponse(op, gen);
     try {
       if (ch.writeValueWithResponse) await ch.writeValueWithResponse(bytes);
       else await ch.writeValue(bytes);
     } catch (err) {
       trace('control', 'tx', null, label + ' write rejected', { error: errText(err) });
-      cancelWait(op);
+      cancelExchange('write failed');
       throw err;
     }
     const res = await response;
@@ -315,13 +389,29 @@
     return res;
   }
 
+  // Two callers asking at once share one control write.
+  function requestControl() {
+    if (controlRequest) return controlRequest;
+    let p;
+    p = writeControl(FTMS.requestControl(), 'request control').then(
+      function (res) {
+        if (controlRequest === p) controlRequest = null;
+        return res;
+      },
+      function (err) {
+        if (controlRequest === p) controlRequest = null;
+        throw err;
+      }
+    );
+    controlRequest = p;
+    return p;
+  }
+
   const control = {
     hasControl: function () {
       return hasControl;
     },
-    request: function () {
-      return writeControl(FTMS.requestControl(), 'request control');
-    },
+    request: requestControl,
     reset: function () {
       return writeControl(FTMS.reset(), 'reset');
     },
@@ -346,6 +436,10 @@
         'simulation: grade ' + grade.toFixed(1) + ' %, crr ' + crr.toFixed(4) + ', cw ' + cw.toFixed(2)
       );
     },
+    spinDown: function (action) {
+      const cancel = action === 'cancel';
+      return writeControl(FTMS.spinDown(cancel ? 'cancel' : 'start'), cancel ? 'cancel spin down' : 'spin down');
+    },
   };
 
   function capabilities() {
@@ -359,6 +453,7 @@
       power: !!target['power target'],
       inclination: !!target['inclination target'],
       cadence: !!(d.features && d.features.machine.cadence),
+      spinDown: !!(d.features && d.features.target && d.features.target['spin down']),
       speed: true, // mandatory unless the more-data bit is set
       ranges: d.ranges,
       features: d.features,
@@ -368,61 +463,99 @@
 
   // --- trainer -------------------------------------------------------------
 
-  async function openTrainer(d) {
+  async function openTrainer(d, gen) {
     setState(d, 'connecting', 'Connecting…');
-    d.server = await d.device.gatt.connect();
-    trace('connect', '', null, 'gatt connected', { device: d.device.name || '' });
-    const ftms = await d.server.getPrimaryService(FTMS.SERVICE.FTMS);
-    d.chars = {};
-    d.ranges = {};
-    d.info = {};
-    lastCSC = null;
+    let server = null;
+    try {
+      server = await d.device.gatt.connect();
+      ensureCurrent(d, gen);
+      trace('connect', '', null, 'gatt connected', { device: d.device.name || '' });
+      d.server = server;
+      const ftms = await server.getPrimaryService(FTMS.SERVICE.FTMS);
+      ensureCurrent(d, gen);
+      const chars = {};
+      const ranges = {};
+      const info = {};
+      lastCSC = null;
 
-    const featureValue = await readOptional(d.server, FTMS.SERVICE.FTMS, FTMS.CHAR.FEATURE, 'fitness machine feature');
-    d.features = featureValue ? FTMS.parseFeatures(featureValue) : null;
-    if (d.features) {
-      trace('read', '', null, 'feature decoded', {
-        machine: Object.keys(d.features.machine).filter(function (k) { return d.features.machine[k]; }).join(','),
-        target: Object.keys(d.features.target).filter(function (k) { return d.features.target[k]; }).join(','),
-      });
-    }
-
-    const range = async function (label, uuid, parse) {
-      const value = await readOptional(d.server, FTMS.SERVICE.FTMS, uuid, label);
-      const parsed = value ? parse(value) : null;
-      if (parsed) trace('read', '', null, label + ' decoded', parsed);
-      return parsed;
-    };
-    d.ranges.inclination = await range('inclination range', FTMS.CHAR.INCLINATION_RANGE, FTMS.parseInclinationRange);
-    d.ranges.power = await range('power range', FTMS.CHAR.POWER_RANGE, FTMS.parsePowerRange);
-    d.ranges.speed = await range('speed range', FTMS.CHAR.SPEED_RANGE, FTMS.parseSpeedRange);
-    d.ranges.resistance = await range('resistance range', FTMS.CHAR.RESISTANCE_RANGE, FTMS.parseResistanceRange);
-
-    d.chars.bike = await subscribe(ftms, FTMS.CHAR.INDOOR_BIKE_DATA, onBikeData, true, 'indoor bike data');
-    await subscribe(ftms, FTMS.CHAR.STATUS, onStatus, false, 'fitness machine status');
-    await subscribe(ftms, FTMS.CHAR.TRAINING_STATUS, onTrainingStatus, false, 'training status');
-
-    const cp = await optional(ftms.getCharacteristic(FTMS.CHAR.CONTROL_POINT), 'control point');
-    if (cp) {
-      try {
-        await cp.startNotifications();
-        trace('subscribe', '', null, 'control point notifications on');
-        cp.addEventListener('characteristicvaluechanged', onControlIndication);
-        d.chars.control = cp;
-      } catch (err) {
-        trace('subscribe', '', null, 'control point startNotifications failed', { error: errText(err) });
-        d.chars.control = null;
+      const featureValue = await readOptional(server, FTMS.SERVICE.FTMS, FTMS.CHAR.FEATURE, 'fitness machine feature');
+      ensureCurrent(d, gen);
+      const features = featureValue ? FTMS.parseFeatures(featureValue) : null;
+      if (features) {
+        trace('read', '', null, 'feature decoded', {
+          machine: Object.keys(features.machine).filter(function (k) { return features.machine[k]; }).join(','),
+          target: Object.keys(features.target).filter(function (k) { return features.target[k]; }).join(','),
+        });
       }
+
+      const range = async function (label, uuid, parse) {
+        const value = await readOptional(server, FTMS.SERVICE.FTMS, uuid, label);
+        ensureCurrent(d, gen);
+        const parsed = value ? parse(value) : null;
+        if (parsed) trace('read', '', null, label + ' decoded', parsed);
+        return parsed;
+      };
+      ranges.inclination = await range('inclination range', FTMS.CHAR.INCLINATION_RANGE, FTMS.parseInclinationRange);
+      ranges.power = await range('power range', FTMS.CHAR.POWER_RANGE, FTMS.parsePowerRange);
+      ranges.speed = await range('speed range', FTMS.CHAR.SPEED_RANGE, FTMS.parseSpeedRange);
+      ranges.resistance = await range('resistance range', FTMS.CHAR.RESISTANCE_RANGE, FTMS.parseResistanceRange);
+
+      chars.bike = await subscribe(ftms, FTMS.CHAR.INDOOR_BIKE_DATA, withGen(d, gen, onBikeData), true, 'indoor bike data');
+      ensureCurrent(d, gen);
+      await subscribe(ftms, FTMS.CHAR.STATUS, withGen(d, gen, onStatus), false, 'fitness machine status');
+      ensureCurrent(d, gen);
+      await subscribe(ftms, FTMS.CHAR.TRAINING_STATUS, withGen(d, gen, onTrainingStatus), false, 'training status');
+      ensureCurrent(d, gen);
+
+      const cp = await optional(ftms.getCharacteristic(FTMS.CHAR.CONTROL_POINT), 'control point');
+      ensureCurrent(d, gen);
+      if (cp) {
+        try {
+          await cp.startNotifications();
+          ensureCurrent(d, gen);
+          trace('subscribe', '', null, 'control point notifications on');
+          cp.addEventListener('characteristicvaluechanged', withGen(d, gen, function (event) {
+            onControlIndication(event, gen);
+          }));
+          chars.control = cp;
+        } catch (err) {
+          trace('subscribe', '', null, 'control point startNotifications failed', { error: errText(err) });
+          chars.control = null;
+        }
+      }
+
+      const infoService = FTMS.SERVICE.DEVICE_INFO;
+      info.manufacturer = await readText(server, infoService, FTMS.CHAR.MANUFACTURER_NAME, 'manufacturer name');
+      ensureCurrent(d, gen);
+      info.model = await readText(server, infoService, FTMS.CHAR.MODEL_NUMBER, 'model number');
+      ensureCurrent(d, gen);
+      info.firmware = await readText(server, infoService, FTMS.CHAR.FIRMWARE_REVISION, 'firmware revision');
+      ensureCurrent(d, gen);
+
+      d.chars = chars;
+      d.ranges = ranges;
+      d.info = info;
+      d.features = features;
+      d.attempts = 0;
+      clearTimeout(d.timer);
+      d.timer = null;
+      setState(d, 'on', d.device.name || 'Connected');
+    } catch (err) {
+      if (d.server === server) {
+        d.chars = {};
+        d.server = null;
+      }
+      if (server && server.connected) server.disconnect();
+      throw err;
     }
 
-    await optional(readDeviceInfo(d), 'device info');
-
-    d.attempts = 0;
-    setState(d, 'on', d.device.name || 'Connected');
     if (d.chars.control) {
       try {
-        await control.request();
+        ensureCurrent(d, gen);
+        await requestControl();
       } catch (err) {
+        if (err && err.stale) return;
+        if (stale(d, gen)) return;
         trace('control', '', null, 'request control failed', { error: errText(err) });
         setControl(false, err.message);
       }
@@ -431,18 +564,106 @@
     }
   }
 
-  async function connectTrainer(scanAll) {
-    const d = devices.trainer;
+  // --- heart rate and cadence ----------------------------------------------
+
+  async function openHR(d, gen) {
+    setState(d, 'connecting', 'Connecting…');
+    let server = null;
+    try {
+      server = await d.device.gatt.connect();
+      ensureCurrent(d, gen);
+      trace('connect', '', null, 'gatt connected', { device: d.device.name || '' });
+      d.server = server;
+      const hrs = await server.getPrimaryService(FTMS.SERVICE.HEART_RATE);
+      ensureCurrent(d, gen);
+      const chars = {};
+      chars.measurement = await subscribe(hrs, FTMS.CHAR.HEART_RATE_MEASUREMENT, withGen(d, gen, onHeartRate), true, 'heart rate measurement');
+      ensureCurrent(d, gen);
+      const battery = await readOptional(server, FTMS.SERVICE.BATTERY, FTMS.CHAR.BATTERY_LEVEL, 'battery level');
+      ensureCurrent(d, gen);
+      const info = {};
+      if (battery && battery.byteLength >= 1) info.battery = battery.getUint8(0);
+      d.chars = chars;
+      d.info = info;
+      d.attempts = 0;
+      clearTimeout(d.timer);
+      d.timer = null;
+      setState(d, 'on', d.device.name || 'Connected');
+    } catch (err) {
+      if (d.server === server) {
+        d.chars = {};
+        d.server = null;
+      }
+      if (server && server.connected) server.disconnect();
+      throw err;
+    }
+  }
+
+  async function openCSC(d, gen) {
+    setState(d, 'connecting', 'Connecting…');
+    let server = null;
+    try {
+      server = await d.device.gatt.connect();
+      ensureCurrent(d, gen);
+      trace('connect', '', null, 'gatt connected', { device: d.device.name || '' });
+      d.server = server;
+      const csc = await server.getPrimaryService(FTMS.SERVICE.CSC);
+      ensureCurrent(d, gen);
+      const chars = {};
+      chars.measurement = await subscribe(csc, FTMS.CHAR.CSC_MEASUREMENT, withGen(d, gen, onCSC), true, 'csc measurement');
+      ensureCurrent(d, gen);
+      const battery = await readOptional(server, FTMS.SERVICE.BATTERY, FTMS.CHAR.BATTERY_LEVEL, 'battery level');
+      ensureCurrent(d, gen);
+      const info = {};
+      if (battery && battery.byteLength >= 1) info.battery = battery.getUint8(0);
+      lastCSC = null;
+      d.chars = chars;
+      d.info = info;
+      d.attempts = 0;
+      clearTimeout(d.timer);
+      d.timer = null;
+      setState(d, 'on', d.device.name || 'Connected');
+    } catch (err) {
+      if (d.server === server) {
+        d.chars = {};
+        d.server = null;
+      }
+      if (server && server.connected) server.disconnect();
+      throw err;
+    }
+  }
+
+  async function openDevice(d, gen) {
+    if (d.kind === 'trainer') await openTrainer(d, gen);
+    else if (d.kind === 'hr') await openHR(d, gen);
+    else await openCSC(d, gen);
+  }
+
+  // --- manual connection ---------------------------------------------------
+
+  async function manualConnect(d, options, label) {
     if (!supported() || d.state === 'connecting') return;
-    const options = scanAll
-      ? { acceptAllDevices: true, optionalServices: [FTMS.SERVICE.FTMS, FTMS.SERVICE.DEVICE_INFO] }
-      : { filters: [{ services: [FTMS.SERVICE.FTMS] }], optionalServices: [FTMS.SERVICE.DEVICE_INFO] };
+    // Never open a second GATT link while the current one is wanted and up.
+    if (d.state === 'on' && d.server && d.server.connected) return;
+    clearTimeout(d.timer);
+    d.timer = null;
+    d.gen += 1;
+    const gen = d.gen;
+    detachDisconnect(d);
+    const oldServer = d.server;
+    d.server = null;
+    d.chars = {};
+    d.closing = false;
+    d.wantReconnect = false;
+    if (oldServer && oldServer.connected) oldServer.disconnect();
+
     setState(d, 'connecting', 'Choose a device…');
-    trace('connect', '', null, 'requestDevice trainer', { scanAll: !!scanAll });
+    trace('connect', '', null, label);
     let device;
     try {
       device = await navigator.bluetooth.requestDevice(options);
     } catch (err) {
+      if (stale(d, gen)) return;
       if (err && err.name === 'NotFoundError') {
         trace('connect', '', null, 'chooser cancelled');
         setState(d, 'off', '');
@@ -451,126 +672,60 @@
       fail(d, err);
       return;
     }
+    if (stale(d, gen)) return;
     d.device = device;
     d.wantReconnect = true;
-    device.addEventListener('gattserverdisconnected', function () {
-      onDisconnected(d);
-    });
-    try {
-      await openTrainer(d);
-    } catch (err) {
-      fail(d, err);
-      if (d.server && d.server.connected) d.server.disconnect();
-    }
-  }
-
-  // --- heart rate and cadence ----------------------------------------------
-
-  async function openHR(d) {
-    setState(d, 'connecting', 'Connecting…');
-    d.server = await d.device.gatt.connect();
-    trace('connect', '', null, 'gatt connected', { device: d.device.name || '' });
-    const hrs = await d.server.getPrimaryService(FTMS.SERVICE.HEART_RATE);
-    d.chars = {};
-    d.chars.measurement = await subscribe(hrs, FTMS.CHAR.HEART_RATE_MEASUREMENT, onHeartRate, true, 'heart rate measurement');
-    const battery = await readOptional(d.server, FTMS.SERVICE.BATTERY, FTMS.CHAR.BATTERY_LEVEL, 'battery level');
-    d.info = {};
-    if (battery && battery.byteLength >= 1) d.info.battery = battery.getUint8(0);
     d.attempts = 0;
-    setState(d, 'on', d.device.name || 'Connected');
-  }
-
-  async function connectHR() {
-    const d = devices.hr;
-    if (!supported() || d.state === 'connecting') return;
-    setState(d, 'connecting', 'Choose a device…');
-    trace('connect', '', null, 'requestDevice heart rate');
-    let device;
+    attachDisconnect(d, device, gen);
     try {
-      device = await navigator.bluetooth.requestDevice({
-        filters: [{ services: [FTMS.SERVICE.HEART_RATE] }],
-        optionalServices: [FTMS.SERVICE.BATTERY, FTMS.SERVICE.DEVICE_INFO],
-      });
+      await openDevice(d, gen);
     } catch (err) {
-      if (err && err.name === 'NotFoundError') {
-        setState(d, 'off', '');
-        return;
-      }
+      if (stale(d, gen) || (err && err.stale)) return;
+      // Setup failed; keep the real error and let the rider retry by hand.
+      d.wantReconnect = false;
+      detachDisconnect(d);
       fail(d, err);
-      return;
-    }
-    d.device = device;
-    d.wantReconnect = true;
-    device.addEventListener('gattserverdisconnected', function () {
-      onDisconnected(d);
-    });
-    try {
-      await openHR(d);
-    } catch (err) {
-      fail(d, err);
-      if (d.server && d.server.connected) d.server.disconnect();
     }
   }
 
-  async function openCSC(d) {
-    setState(d, 'connecting', 'Connecting…');
-    d.server = await d.device.gatt.connect();
-    trace('connect', '', null, 'gatt connected', { device: d.device.name || '' });
-    const csc = await d.server.getPrimaryService(FTMS.SERVICE.CSC);
-    d.chars = {};
-    d.chars.measurement = await subscribe(csc, FTMS.CHAR.CSC_MEASUREMENT, onCSC, true, 'csc measurement');
-    const battery = await readOptional(d.server, FTMS.SERVICE.BATTERY, FTMS.CHAR.BATTERY_LEVEL, 'battery level');
-    d.info = {};
-    if (battery && battery.byteLength >= 1) d.info.battery = battery.getUint8(0);
-    lastCSC = null;
-    d.attempts = 0;
-    setState(d, 'on', d.device.name || 'Connected');
+  function connectTrainer(scanAll) {
+    const options = scanAll
+      ? { acceptAllDevices: true, optionalServices: [FTMS.SERVICE.FTMS, FTMS.SERVICE.DEVICE_INFO] }
+      : { filters: [{ services: [FTMS.SERVICE.FTMS] }], optionalServices: [FTMS.SERVICE.DEVICE_INFO] };
+    return manualConnect(devices.trainer, options, 'requestDevice trainer');
   }
 
-  async function connectCSC() {
-    const d = devices.csc;
-    if (!supported() || d.state === 'connecting') return;
-    setState(d, 'connecting', 'Choose a device…');
-    trace('connect', '', null, 'requestDevice cadence');
-    let device;
-    try {
-      device = await navigator.bluetooth.requestDevice({
-        filters: [{ services: [FTMS.SERVICE.CSC] }],
-        optionalServices: [FTMS.SERVICE.BATTERY],
-      });
-    } catch (err) {
-      if (err && err.name === 'NotFoundError') {
-        setState(d, 'off', '');
-        return;
-      }
-      fail(d, err);
-      return;
-    }
-    d.device = device;
-    d.wantReconnect = true;
-    device.addEventListener('gattserverdisconnected', function () {
-      onDisconnected(d);
-    });
-    try {
-      await openCSC(d);
-    } catch (err) {
-      fail(d, err);
-      if (d.server && d.server.connected) d.server.disconnect();
-    }
+  function connectHR() {
+    return manualConnect(devices.hr, {
+      filters: [{ services: [FTMS.SERVICE.HEART_RATE] }],
+      optionalServices: [FTMS.SERVICE.BATTERY, FTMS.SERVICE.DEVICE_INFO],
+    }, 'requestDevice heart rate');
+  }
+
+  function connectCSC() {
+    return manualConnect(devices.csc, {
+      filters: [{ services: [FTMS.SERVICE.CSC] }],
+      optionalServices: [FTMS.SERVICE.BATTERY],
+    }, 'requestDevice cadence');
   }
 
   // --- disconnection and reconnection --------------------------------------
 
-  function onDisconnected(d) {
+  function onDisconnected(d, gen) {
+    if (stale(d, gen)) return;
     trace('state', '', null, 'gattserverdisconnected', { kind: d.kind, reconnect: d.wantReconnect });
+    d.gen += 1;
+    clearTimeout(d.timer);
+    d.timer = null;
+    detachDisconnect(d);
     if (d.kind === 'trainer') {
-      clearWaiting();
+      cancelExchange('disconnected');
       setControl(false, 'disconnected');
     }
     d.chars = {};
     d.server = null;
     d.closing = false;
-    if (!d.wantReconnect) {
+    if (!d.wantReconnect || !d.device) {
       setState(d, 'off', '');
       return;
     }
@@ -579,9 +734,13 @@
   }
 
   function scheduleReconnect(d) {
+    if (!d.wantReconnect || !d.device) return;
+    if (d.state === 'connecting' || d.state === 'on') return;
+    if (d.server && d.server.connected) return;
     // Keep trying at the last delay instead of giving up: the rider is on
     // the bike and the granted device is still known, so a trainer that
     // wakes late reconnects without the chooser.
+    const gen = d.gen;
     const delay = RECONNECT_DELAYS[Math.min(d.attempts, RECONNECT_DELAYS.length - 1)];
     d.attempts += 1;
     if (d.attempts === RECONNECT_DELAYS.length + 1) {
@@ -591,14 +750,22 @@
     trace('state', '', null, 'reconnect scheduled', { kind: d.kind, attempt: d.attempts, delay: delay });
     clearTimeout(d.timer);
     d.timer = setTimeout(async function () {
-      if (!d.wantReconnect || !d.device) return;
+      d.timer = null;
+      if (stale(d, gen) || !d.wantReconnect || !d.device) return;
+      if (d.state === 'connecting' || d.state === 'on') return;
+      attachDisconnect(d, d.device, gen);
       try {
-        if (d.kind === 'trainer') await openTrainer(d);
-        else if (d.kind === 'hr') await openHR(d);
-        else await openCSC(d);
+        await openDevice(d, gen);
       } catch (err) {
+        if (stale(d, gen) || (err && err.stale)) return;
         trace('error', '', null, 'reconnect attempt failed', { kind: d.kind, error: errText(err) });
         if (!d.device || !d.wantReconnect) return;
+        if (isTerminalError(err)) {
+          d.wantReconnect = false;
+          detachDisconnect(d);
+          fail(d, err);
+          return;
+        }
         // openTrainer left the state at connecting; the attempt failed, so
         // say so before scheduling the next one.
         setState(d, 'error', 'Connection lost, retrying…');
@@ -610,30 +777,39 @@
   function disconnect(kind) {
     const d = devices[kind];
     if (!d) return;
+    if (d.closing) return;
     trace('state', '', null, 'disconnect requested', { kind: kind });
+    clearTimeout(d.timer);
+    d.timer = null;
+    detachDisconnect(d);
     d.wantReconnect = false;
     d.attempts = 0;
-    clearTimeout(d.timer);
     if (d.kind === 'trainer' && d.state === 'on' && d.chars.control) {
       // Hand the trainer back in a neutral state before letting go. The link
-      // must stay usable until the reset is answered, so the state only
-      // changes to off afterwards; setting it first made the queued write
-      // fail with "The trainer is not ready" and left the resistance on.
+      // must stay usable until the reset is answered, so the generation stays
+      // current for the indication and the state only changes to off after.
+      const gen = d.gen;
       d.closing = true;
       control.reset().catch(function (err) {
         trace('control', '', null, 'reset before disconnect failed', { error: errText(err) });
       }).then(function () {
-        if (d.server && d.server.connected) d.server.disconnect();
+        if (stale(d, gen)) return; // a newer connection took over
+        d.gen += 1;
+        const server = d.server;
         d.chars = {};
         d.server = null;
         d.closing = false;
+        if (server && server.connected) server.disconnect();
         setState(d, 'off', '');
       });
       return;
     }
-    if (d.server && d.server.connected) d.server.disconnect();
+    d.gen += 1;
+    const server = d.server;
     d.chars = {};
     d.server = null;
+    d.closing = false;
+    if (server && server.connected) server.disconnect();
     setState(d, 'off', '');
   }
 

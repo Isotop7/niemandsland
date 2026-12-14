@@ -611,3 +611,13 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
     overflow: hidden auto;
   }
 }
+
+/* Calibration is an idle-desk control; the cockpit has no room for it. */
+body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #calibration {
+  display: none;
+}
+
+/* Climb list is a desk aid; the bands stay on the chart while riding. */
+body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .climbs {
+  display: none;
+}

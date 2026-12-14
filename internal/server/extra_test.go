@@ -1,0 +1,264 @@
+package server
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func settingsForm(brouter string) url.Values {
+	return url.Values{
+		"riderKg": {"75"}, "bikeKg": {"10"}, "maxGrade": {"10"},
+		"crr": {"0.004"}, "estPowerW": {"150"}, "brouterUrl": {brouter},
+	}
+}
+
+func TestHistoryPage(t *testing.T) {
+	srv, _ := newTestApp(t)
+	resp, body := postRide(t, srv, ridePayload())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("save ride: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	var saved struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &saved); err != nil {
+		t.Fatalf("save reply: %v\n%s", err, body)
+	}
+
+	page := read(t, do(t, srv, http.MethodGet, "/history", nil))
+	for _, want := range []string{
+		"History", "Weekly moving time", "Weekly distance", "Weekly ascent",
+		"Power and heart rate, last 12 weeks", "Evening ride",
+		`class="history-svg"`, `role="img"`, `<title id="hist-time-title">`,
+		`hx-get="/rides/` + saved.ID + `/card"`, `id="ride-result"`,
+		`<details class="history-values">`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("history page lacks %q", want)
+		}
+	}
+}
+
+func TestRouteRenameGPXAndClimbs(t *testing.T) {
+	srv, _ := newTestApp(t)
+	id := createRoute(t, srv)
+
+	card := read(t, do(t, srv, http.MethodGet, "/routes/"+id, nil))
+	for _, want := range []string{`class="climbs"`, `class="chart-climb"`, "1 climb"} {
+		if !strings.Contains(card, want) {
+			t.Errorf("route card lacks %q", want)
+		}
+	}
+
+	renamed := read(t, do(t, srv, http.MethodPatch, "/routes/"+id, url.Values{"name": {"Morning loop"}}))
+	if !strings.Contains(renamed, "Morning loop") || !strings.Contains(renamed, `data-name="Morning loop"`) {
+		t.Errorf("rename row:\n%s", renamed)
+	}
+	card = read(t, do(t, srv, http.MethodGet, "/routes/"+id, nil))
+	if !strings.Contains(card, "Morning loop") {
+		t.Errorf("renamed card lacks the new name")
+	}
+
+	invalid := read(t, do(t, srv, http.MethodPatch, "/routes/"+id, url.Values{"name": {"  "}}))
+	if !strings.Contains(invalid, "A name is required") || !strings.Contains(invalid, `class="rename-form"`) {
+		t.Errorf("invalid rename row:\n%s", invalid)
+	}
+	card = read(t, do(t, srv, http.MethodGet, "/routes/"+id, nil))
+	if !strings.Contains(card, "Morning loop") {
+		t.Errorf("invalid rename changed the route")
+	}
+
+	resp, err := srv.Client().Get(srv.URL + "/routes/" + id + "/gpx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GPX HTTP %d\n%s", resp.StatusCode, data)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/gpx+xml") {
+		t.Errorf("GPX content type = %q", ct)
+	}
+	if cd := resp.Header.Get("Content-Disposition"); !strings.Contains(cd, "attachment") || !strings.Contains(cd, ".gpx") {
+		t.Errorf("GPX disposition = %q", cd)
+	}
+	if !strings.Contains(string(data), "<gpx") || !strings.Contains(string(data), "Morning loop") {
+		t.Errorf("GPX body:\n%s", data)
+	}
+}
+
+func TestRideRenameAndHistoryRow(t *testing.T) {
+	srv, _ := newTestApp(t)
+	_, body := postRide(t, srv, ridePayload())
+	var saved struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &saved); err != nil {
+		t.Fatal(err)
+	}
+	row := read(t, do(t, srv, http.MethodPatch, "/rides/"+saved.ID, url.Values{"name": {"Recovery spin"}}))
+	if !strings.Contains(row, "Recovery spin") || !strings.Contains(row, `data-row`) {
+		t.Errorf("ride rename row:\n%s", row)
+	}
+	list := read(t, do(t, srv, http.MethodGet, "/partials/rides", nil))
+	if !strings.Contains(list, "Recovery spin") {
+		t.Errorf("rides list lacks the new name:\n%s", list)
+	}
+	invalid := read(t, do(t, srv, http.MethodPatch, "/rides/"+saved.ID, url.Values{"name": {"\t"}}))
+	if !strings.Contains(invalid, "name is required") {
+		t.Errorf("invalid ride rename:\n%s", invalid)
+	}
+	list = read(t, do(t, srv, http.MethodGet, "/partials/rides", nil))
+	if !strings.Contains(list, "Recovery spin") {
+		t.Errorf("invalid rename changed the ride")
+	}
+}
+
+func TestSkippedRideIsReportedAndManifestedInZip(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := newTestAppIn(t, dir)
+	resp, body := postRide(t, srv, ridePayload())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("save ride: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	const badID = "20251212-160000-eeee"
+	if err := os.WriteFile(filepath.Join(dir, "rides", badID+".json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// A second ride whose ID does not match its file is skipped too.
+	if err := os.WriteFile(filepath.Join(dir, "rides", "20251212-160100-ffff.json"), []byte(`{"id":"other"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	list := read(t, do(t, srv, http.MethodGet, "/partials/rides", nil))
+	if !strings.Contains(list, badID) || !strings.Contains(list, "could not be read") {
+		t.Errorf("rides list does not report the skipped file:\n%s", list)
+	}
+
+	zresp, err := srv.Client().Get(srv.URL + "/rides/export.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zresp.Body.Close()
+	raw, err := io.ReadAll(zresp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest string
+	found := false
+	for _, f := range zr.File {
+		if f.Name == "skipped.txt" {
+			found = true
+			rc, err := f.Open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			data, _ := io.ReadAll(rc)
+			rc.Close()
+			manifest = string(data)
+		}
+	}
+	if !found {
+		t.Fatal("export has no skipped.txt")
+	}
+	if !strings.Contains(manifest, badID) || !strings.Contains(manifest, "invalid JSON") || !strings.Contains(manifest, "ID mismatch") {
+		t.Errorf("manifest:\n%s", manifest)
+	}
+}
+
+func TestCorruptSettingsNeedExplicitReset(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := newTestAppIn(t, dir)
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte("{broken"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	index := read(t, do(t, srv, http.MethodGet, "/", nil))
+	if !strings.Contains(index, "Saved settings could not be read") {
+		t.Errorf("index does not warn about corrupt settings")
+	}
+	form := read(t, do(t, srv, http.MethodGet, "/settings", nil))
+	if !strings.Contains(form, "Reset to defaults") || !strings.Contains(form, `hx-post="/settings/reset"`) {
+		t.Errorf("settings form has no reset action:\n%s", form)
+	}
+	save := read(t, do(t, srv, http.MethodPost, "/settings", settingsForm("https://brouter.de/brouter")))
+	if !strings.Contains(save, "Reset them to defaults before saving") {
+		t.Errorf("save was not refused:\n%s", save)
+	}
+	if data, _ := os.ReadFile(path); string(data) != "{broken" {
+		t.Errorf("refused save touched the corrupt file: %q", data)
+	}
+	reset := read(t, do(t, srv, http.MethodPost, "/settings/reset", nil))
+	if !strings.Contains(reset, "Settings saved.") {
+		t.Errorf("reset response:\n%s", reset)
+	}
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "{broken") || !strings.Contains(string(data), "brouter.de") {
+		t.Errorf("reset did not write defaults: %s", data)
+	}
+}
+
+func TestHostAllowlistAndBRouterDestination(t *testing.T) {
+	srv, _ := newTestApp(t)
+	req, err := http.NewRequest(http.MethodGet, srv.URL+"/healthz", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "evil.example"
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("rebinding Host status = %d, want 403", resp.StatusCode)
+	}
+
+	// Origin null and cross-origin mutations are refused.
+	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/settings", strings.NewReader(settingsForm("https://brouter.de/brouter").Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("HX-Request", "true")
+	req.Header.Set("Origin", "null")
+	resp, err = srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("Origin null status = %d, want 403", resp.StatusCode)
+	}
+
+	// A fresh app without the private-BRouter opt-in rejects literal private hosts.
+	dir := t.TempDir()
+	app, err := New(Config{DataDir: dir, PhotonURL: "http://127.0.0.1:1/api/", HTTPClient: http.DefaultClient})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := httptest.NewServer(app)
+	t.Cleanup(plain.Close)
+	blocked := read(t, do(t, plain, http.MethodPost, "/settings", settingsForm("http://192.168.1.10/brouter")))
+	if !strings.Contains(blocked, "must be public") {
+		t.Errorf("private BRouter URL was not rejected:\n%s", blocked)
+	}
+	local := read(t, do(t, plain, http.MethodPost, "/settings", settingsForm("http://localhost:17777/brouter")))
+	if !strings.Contains(local, "must be public") {
+		t.Errorf("loopback BRouter URL was not rejected:\n%s", local)
+	}
+	public := read(t, do(t, plain, http.MethodPost, "/settings", settingsForm("https://brouter.de/brouter")))
+	if !strings.Contains(public, "Settings saved.") {
+		t.Errorf("public BRouter URL refused:\n%s", public)
+	}
+}

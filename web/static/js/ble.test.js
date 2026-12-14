@@ -74,7 +74,13 @@ function fakeTrainer() {
   const server = {
     connected: true,
     failConnect: false,
+    missingService: false,
     getPrimaryService(uuid) {
+      if (this.missingService) {
+        const err = new Error('service not found');
+        err.name = 'NotFoundError';
+        return Promise.reject(err);
+      }
       // Device info and battery are optional: their reads fail, which is
       // exactly the path ble.js already tolerates.
       return Promise.resolve(service);
@@ -82,7 +88,9 @@ function fakeTrainer() {
     disconnect() { this.connected = false; },
   };
   const gatt = {
+    connectCalls: 0,
     connect() {
+      this.connectCalls += 1;
       if (server.failConnect) return Promise.reject(new Error('Connection failed'));
       server.connected = true;
       return Promise.resolve(server);
@@ -94,6 +102,14 @@ function fakeTrainer() {
     gatt: gatt,
     addEventListener(evt, fn) {
       (listeners[evt] = listeners[evt] || []).push(fn);
+    },
+    removeEventListener(evt, fn) {
+      const list = listeners[evt] || [];
+      const i = list.indexOf(fn);
+      if (i >= 0) list.splice(i, 1);
+    },
+    listeners(evt) {
+      return (listeners[evt] || []).slice();
     },
     dispatch(evt) {
       (listeners[evt] || []).forEach(function (fn) { fn({ target: device }); });
@@ -196,7 +212,7 @@ test('a rejected write is reported and the queue moves on', async () => {
   }
 });
 
-test('an indication that never arrives times out and releases the queue', async () => {
+test('an indication that never arrives times out and quarantines the link', async () => {
   const trainer = fakeTrainer();
   const BLE = loadBLE(trainer);
   try {
@@ -211,6 +227,7 @@ test('an indication that never arrives times out and releases the queue', async 
     };
     try {
       const noAnswer = BLE.control.setPower(150);
+      const queued = BLE.control.setPower(200);
       await settleAll();
       const timeout = timers.find(function (t) { return t.ms === 4000; });
       assert.ok(timeout, 'response timeout was not scheduled');
@@ -218,13 +235,27 @@ test('an indication that never arrives times out and releases the queue', async 
 
       // A command the trainer never acknowledged did not succeed.
       await assert.rejects(noAnswer, /no response/);
+      // The queued command must not go out on the stale link.
+      await assert.rejects(queued, /not ready|connection changed/);
+      assert.equal(trainer.control.writes.length, 2, 'only request control and the timed-out write');
+      assert.equal(trainer.server.connected, false, 'the quarantined link is closed');
+      assert.equal(BLE.control.hasControl(), false);
+      assert.equal(BLE.devices.trainer.state, 'error');
 
-      // The next command is no longer blocked behind the silent one.
-      const power = BLE.control.setPower(200);
-      await settleAll();
-      assert.equal(trainer.control.writes[trainer.control.writes.length - 1][0], FTMS.OPCODE.SET_TARGET_POWER);
+      // A late indication for the old link cannot satisfy anything.
       trainer.control.emit([0x80, FTMS.OPCODE.SET_TARGET_POWER, FTMS.RESULT.SUCCESS]);
-      await power;
+
+      // Reconnection opens a fresh link; only then do commands go out again.
+      const reconnect = timers.find(function (t) { return t.ms === 2000; });
+      assert.ok(reconnect, 'reconnect was not scheduled');
+      const timerCount = timers.length;
+      reconnect.fn();
+      await settleAll();
+      assert.ok(trainer.control.writes.length >= 3, 'request control is sent on the new link');
+      trainer.control.emit([0x80, FTMS.OPCODE.REQUEST_CONTROL, FTMS.RESULT.SUCCESS]);
+      await settleAll();
+      assert.equal(BLE.capabilities().connected, true);
+      assert.ok(timers.length >= timerCount);
     } finally {
       globalThis.setTimeout = realSetTimeout;
     }
@@ -290,6 +321,142 @@ test('reconnection backs off and then keeps trying every 30 s', async () => {
     } finally {
       globalThis.setTimeout = realSetTimeout;
     }
+  } finally {
+    cleanupBLE();
+  }
+});
+
+test('a pending reconnect timer does nothing once a manual connect owns the link', async () => {
+  const trainer = fakeTrainer();
+  const BLE = loadBLE(trainer);
+  const timers = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = function (fn, ms) {
+    timers.push({ fn: fn, ms: ms });
+    return timers.length;
+  };
+  try {
+    await connectTrainer(BLE, trainer);
+    trainer.device.dispatch('gattserverdisconnected');
+    const retry = timers.find(function (t) { return t.ms === 2000; });
+    assert.ok(retry, 'reconnect was scheduled');
+
+    // Manual connect takes over before the timer fires.
+    const connecting = BLE.connectTrainer(false);
+    await settleAll();
+    const writesBefore = trainer.control.writes.length;
+    retry.fn();
+    await settleAll();
+    // Only the manual attempt opened a link and asked for control once.
+    assert.equal(trainer.device.gatt.connectCalls, 2);
+    assert.equal(trainer.control.writes.length, writesBefore);
+    trainer.control.emit([0x80, FTMS.OPCODE.REQUEST_CONTROL, FTMS.RESULT.SUCCESS]);
+    await connecting;
+    assert.equal(BLE.capabilities().connected, true);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    cleanupBLE();
+  }
+});
+
+test('an old link listener cannot tear down the new connection', async () => {
+  const trainer = fakeTrainer();
+  const BLE = loadBLE(trainer);
+  try {
+    await connectTrainer(BLE, trainer);
+    const oldListener = trainer.device.listeners('gattserverdisconnected')[0];
+    assert.ok(oldListener);
+
+    // Drop and connect again through the public manual path instead of
+    // waiting for the reconnect timer.
+    trainer.device.dispatch('gattserverdisconnected');
+    BLE.disconnect('trainer');
+    const connecting = BLE.connectTrainer(false);
+    await settleAll();
+    trainer.control.emit([0x80, FTMS.OPCODE.REQUEST_CONTROL, FTMS.RESULT.SUCCESS]);
+    await connecting;
+    assert.equal(BLE.capabilities().connected, true);
+    const server = trainer.server;
+    assert.ok(server.connected);
+
+    // A late event delivered to the old listener must be ignored.
+    oldListener({ target: trainer.device });
+    await settleAll();
+    assert.equal(BLE.devices.trainer.server, server);
+    assert.equal(BLE.devices.trainer.state, 'on');
+    assert.equal(trainer.device.listeners('gattserverdisconnected').length, 1);
+  } finally {
+    cleanupBLE();
+  }
+});
+
+test('an incompatible device fails once instead of retrying forever', async () => {
+  const trainer = fakeTrainer();
+  trainer.server.missingService = true;
+  const BLE = loadBLE(trainer);
+  const timers = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = function (fn, ms) {
+    timers.push({ fn: fn, ms: ms });
+    return timers.length;
+  };
+  try {
+    await BLE.connectTrainer(false);
+    await settleAll();
+    assert.equal(BLE.devices.trainer.state, 'error');
+    assert.match(BLE.devices.trainer.error, /not offer|not found/i);
+    assert.equal(timers.length, 0, 'no reconnect timer for an incompatible device');
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    cleanupBLE();
+  }
+});
+
+test('manual disconnect cancels a pending reconnect', async () => {
+  const trainer = fakeTrainer();
+  const BLE = loadBLE(trainer);
+  const timers = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = function (fn, ms) {
+    timers.push({ fn: fn, ms: ms });
+    return timers.length;
+  };
+  try {
+    await connectTrainer(BLE, trainer);
+    trainer.device.dispatch('gattserverdisconnected');
+    const retry = timers.find(function (t) { return t.ms === 2000; });
+    assert.ok(retry, 'reconnect was scheduled');
+    BLE.disconnect('trainer');
+    assert.equal(BLE.devices.trainer.state, 'off');
+    const calls = trainer.device.gatt.connectCalls;
+    retry.fn();
+    await settleAll();
+    assert.equal(trainer.device.gatt.connectCalls, calls);
+    assert.equal(BLE.devices.trainer.state, 'off');
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    cleanupBLE();
+  }
+});
+
+test('simultaneous control requests share one write and a refusal is not repeated', async () => {
+  const trainer = fakeTrainer();
+  const BLE = loadBLE(trainer);
+  try {
+    const connecting = BLE.connectTrainer(false);
+    await settleAll();
+    assert.equal(trainer.control.writes.length, 1);
+    const first = BLE.control.request();
+    const second = BLE.control.request();
+    assert.equal(first, second);
+    await settleAll();
+    assert.equal(trainer.control.writes.length, 1, 'still one control request');
+    trainer.control.emit([0x80, FTMS.OPCODE.REQUEST_CONTROL, FTMS.RESULT.CONTROL_NOT_PERMITTED]);
+    await connecting;
+    await assert.rejects(first, /not permitted/i);
+    await settleAll();
+    assert.equal(BLE.control.hasControl(), false);
+    assert.equal(trainer.control.writes.length, 1, 'a refusal is not retried on its own');
   } finally {
     cleanupBLE();
   }

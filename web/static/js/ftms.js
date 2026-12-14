@@ -50,6 +50,7 @@
     START_RESUME: 0x07,
     STOP_PAUSE: 0x08,
     SET_SIM_PARAMS: 0x11,
+    SPIN_DOWN: 0x13,
     RESPONSE: 0x80,
   };
 
@@ -124,6 +125,14 @@
     0x14: 'spin down status',
     0x15: 'targeted cadence changed',
     0xff: 'control permission lost',
+  };
+
+  // Fitness Machine Status 0x14 (Spin Down Status) parameter values.
+  const SPIN_DOWN_STATES = {
+    0x01: 'requested',
+    0x02: 'success',
+    0x03: 'error',
+    0x04: 'intervention required',
   };
 
   const TRAINING_STATUS_NAMES = [
@@ -377,7 +386,13 @@
         if (rest >= 6) out.param = readSimParams(dv, 1);
         break;
       case 0x14:
-        if (rest >= 1) out.param = { spinDown: dv.getUint8(1) };
+        if (rest >= 1) {
+          const value = dv.getUint8(1);
+          out.param = {
+            spinDown: value,
+            spinDownState: SPIN_DOWN_STATES[value] || 'unknown',
+          };
+        }
         break;
       case 0x15:
         if (rest >= 2) out.param = { cadence: dv.getUint16(1, true) / 2 };
@@ -453,6 +468,12 @@
     return bytes;
   }
 
+  // Spin Down Control (0x13): 0x01 requests a spin down, 0x02 cancels one.
+  // The result arrives on Fitness Machine Status 0x14, not as a value here.
+  function spinDown(action) {
+    return new Uint8Array([OPCODE.SPIN_DOWN, action === 'cancel' ? 0x02 : 0x01]);
+  }
+
   // Target resistance level, unitless, 0 to 25.5 in steps of 0.1.
   function setTargetResistance(level) {
     return new Uint8Array([OPCODE.SET_TARGET_RESISTANCE, clampInt(level * 10, 0, 255)]);
@@ -492,6 +513,7 @@
     RESULT: RESULT,
     MACHINE_FEATURES: MACHINE_FEATURES,
     TARGET_FEATURES: TARGET_FEATURES,
+    SPIN_DOWN_STATES: SPIN_DOWN_STATES,
     parseIndoorBikeData: parseIndoorBikeData,
     describeIndoorBikeFlags: describeIndoorBikeFlags,
     parseHeartRate: parseHeartRate,
@@ -510,6 +532,7 @@
     startResume: startResume,
     stopPause: stopPause,
     setTargetPower: setTargetPower,
+    spinDown: spinDown,
     setTargetResistance: setTargetResistance,
     setSimulationParameters: setSimulationParameters,
     hex: hex,

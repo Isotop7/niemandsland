@@ -1,0 +1,85 @@
+package settings
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestFTPOptionalAndValidated(t *testing.T) {
+	base := map[string]string{
+		"riderKg": "75", "bikeKg": "10", "maxGrade": "10",
+		"crr": "0.004", "estPowerW": "150", "brouterUrl": "https://brouter.de/brouter",
+	}
+	get := func(over map[string]string) func(string) string {
+		return func(k string) string {
+			if v, ok := over[k]; ok {
+				return v
+			}
+			return base[k]
+		}
+	}
+	if s, errs := ParseForm(get(nil)); len(errs) != 0 || s.FTPW != 0 {
+		t.Errorf("missing FTP: %+v, %v", s, errs)
+	}
+	if s, errs := ParseForm(get(map[string]string{"ftpW": " 250 "})); len(errs) != 0 || s.FTPW != 250 {
+		t.Errorf("FTP 250: %+v, %v", s, errs)
+	}
+	if _, errs := ParseForm(get(map[string]string{"ftpW": "abc"})); errs[FieldFTP] == "" {
+		t.Errorf("non-numeric FTP accepted")
+	}
+	if _, errs := ParseForm(get(map[string]string{"ftpW": "10"})); errs[FieldFTP] == "" {
+		t.Errorf("too-low FTP accepted")
+	}
+	s := Defaults()
+	s.FTPW = 250
+	if errs := s.Check(); len(errs) != 0 {
+		t.Errorf("valid FTP rejected: %v", errs)
+	}
+	s.FTPW = -5
+	if s.Check()[FieldFTP] == "" {
+		t.Errorf("negative FTP accepted")
+	}
+}
+
+func TestLoadMarksCorruptWithSentinelAndKeepsFTP(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := NewStore(path)
+	if _, err := st.Load(); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("corrupt load error = %v, want ErrCorrupt", err)
+	}
+	s := Defaults()
+	s.FTPW = 275
+	if err := st.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Load()
+	if err != nil || got.FTPW != 275 {
+		t.Errorf("round trip FTP = %v, %v", got.FTPW, err)
+	}
+}
+
+func TestCheckDestination(t *testing.T) {
+	for _, raw := range []string{
+		"http://localhost:17777/brouter",
+		"http://127.0.0.1/brouter",
+		"http://10.0.0.5/brouter",
+		"http://192.168.1.10/brouter",
+		"http://[::1]:17777/brouter",
+	} {
+		if err := CheckDestination(raw, false); err == nil {
+			t.Errorf("%s accepted without opt-in", raw)
+		}
+		if err := CheckDestination(raw, true); err != nil {
+			t.Errorf("%s refused with opt-in: %v", raw, err)
+		}
+	}
+	if err := CheckDestination("https://brouter.de/brouter", false); err != nil {
+		t.Errorf("public URL refused: %v", err)
+	}
+}

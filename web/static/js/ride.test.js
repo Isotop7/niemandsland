@@ -42,6 +42,7 @@ function loadRide(options) {
   const requests = [];
   const held = [];
   const trainer = { connected: !!opts.trainer };
+  let controlHeld = opts.control !== false;
   const store = new Map(opts.store || []);
   const ranges = Object.assign({ inclination: { min: -10, max: 10 } }, opts.ranges || {});
   // A control command that only settles when the test releases it.
@@ -72,7 +73,7 @@ function loadRide(options) {
     },
     control: {
       hasControl() {
-        return trainer.connected;
+        return trainer.connected && controlHeld;
       },
       start() { writes.push('start'); return Promise.resolve(); },
       pause() { writes.push('pause'); return Promise.resolve(); },
@@ -91,7 +92,7 @@ function loadRide(options) {
     },
     removeItem(k) { store.delete(k); },
   };
-  const server = { fail: !!opts.failSave, hang: !!opts.hangSave };
+  const server = { fail: !!opts.failSave, hang: !!opts.hangSave, bodyHang: !!opts.bodyHang };
   globalThis.fetch = function (url, init) {
     requests.push(JSON.parse(init.body));
     if (server.hang) {
@@ -104,6 +105,12 @@ function loadRide(options) {
             reject(err);
           });
         }
+      });
+    }
+    if (server.bodyHang) {
+      return Promise.resolve({
+        ok: true,
+        json: function () { return new Promise(function () {}); },
       });
     }
     if (server.fail) {
@@ -140,6 +147,8 @@ function loadRide(options) {
     now: function () { return now; },
     setFail(fail) { server.fail = !!fail; },
     setHang(hang) { server.hang = !!hang; },
+    setBodyHang(hang) { server.bodyHang = !!hang; },
+    setControlHeld(held) { controlHeld = !!held; },
     advance(ms) {
       const target = now + ms;
       while (now < target) {
@@ -1082,6 +1091,152 @@ test('save and discard only work on an ended ride', async () => {
     // A finished ride cannot be finished again.
     assert.equal(h.Ride.finish(), false);
     assert.equal(await h.Ride.save(), true);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a finished ride restored from autosave keeps its ID and saves once', async () => {
+  const first = loadRide();
+  let saved;
+  try {
+    first.Ride.setRoute(route(200, 'Loop'));
+    first.Ride.setSource('reference');
+    first.Ride.start();
+    first.advance(40000);
+    assert.equal(first.Ride.getState().status, 'finished');
+    const id = first.Ride.getState().summary.id;
+    saved = JSON.parse(first.store.get(AUTOSAVE_KEY));
+    assert.equal(saved.v, 2);
+    assert.equal(saved.status, 'finished');
+    assert.equal(saved.id, id);
+    assert.equal(saved.summary.id, id);
+  } finally {
+    first.cleanup();
+  }
+
+  const second = loadRide({ store: [[AUTOSAVE_KEY, JSON.stringify(saved)]] });
+  try {
+    assert.equal(second.Ride.restore(second.Ride.loadAutosave()), true);
+    assert.equal(second.Ride.getState().status, 'finished');
+    assert.equal(second.Ride.getState().summary.id, saved.id);
+    assert.equal(await second.Ride.save(), true);
+    assert.equal(second.requests.length, 1);
+    assert.equal(second.requests[0].id, saved.id);
+  } finally {
+    second.cleanup();
+  }
+});
+
+test('autosave keeps the ERG target and manual resistance', () => {
+  const erg = loadRide({ trainer: true });
+  let saved;
+  try {
+    erg.Ride.setMode('erg');
+    erg.Ride.setErgTarget(220);
+    erg.Ride.start();
+    erg.advance(2000);
+    erg.Ride.pause();
+    saved = JSON.parse(erg.store.get(AUTOSAVE_KEY));
+    assert.equal(saved.ergTarget, 220);
+  } finally {
+    erg.cleanup();
+  }
+  const restored = loadRide({ store: [[AUTOSAVE_KEY, JSON.stringify(saved)]] });
+  try {
+    // A v2 save restores into a trainer ride through the public API.
+    assert.equal(restored.Ride.restore(restored.Ride.loadAutosave()), true);
+    assert.equal(restored.Ride.getState().ergTarget, 220);
+  } finally {
+    restored.cleanup();
+  }
+
+  const free = loadRide({ trainer: true });
+  let freeSaved;
+  try {
+    free.Ride.setMode('free');
+    free.Ride.setResistance(4.5);
+    free.Ride.start();
+    free.advance(2000);
+    free.Ride.pause();
+    freeSaved = JSON.parse(free.store.get(AUTOSAVE_KEY));
+    assert.equal(freeSaved.resistance, 4.5);
+  } finally {
+    free.cleanup();
+  }
+  const freeRestored = loadRide({ store: [[AUTOSAVE_KEY, JSON.stringify(freeSaved)]] });
+  try {
+    assert.equal(freeRestored.Ride.restore(freeRestored.Ride.loadAutosave()), true);
+    assert.equal(freeRestored.Ride.getState().resistance, 4.5);
+  } finally {
+    freeRestored.cleanup();
+  }
+});
+
+test('the mode is locked while paused', () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(1000));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    h.Ride.pause();
+    assert.equal(h.Ride.setMode('erg'), false);
+    assert.equal(h.Ride.getState().mode, 'route');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('start and resume need trainer control and report its loss once', () => {
+  const h = loadRide({ trainer: true, control: false });
+  const errors = [];
+  h.Ride.on('control-error', function (msg) { errors.push(msg); });
+  try {
+    h.Ride.setRoute(route(1000));
+    assert.throws(function () { h.Ride.start(); }, /not granted control/i);
+    h.setControlHeld(true);
+    h.Ride.start();
+    h.advance(2000);
+    h.setControlHeld(false);
+    h.advance(4000);
+    assert.match(h.Ride.getState().controlError, /not granted control/i);
+    assert.equal(errors.length, 1, 'the missing control is reported once');
+    h.Ride.pause();
+    assert.throws(function () { h.Ride.resume(); }, /not granted control/i);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a response body that never arrives times out', async () => {
+  const h = loadRide({ bodyHang: true });
+  try {
+    h.Ride.setRoute(route(200, 'Loop'));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    h.advance(40000);
+    assert.equal(h.Ride.getState().status, 'finished');
+
+    const errors = [];
+    h.Ride.on('save-error', function (message) { errors.push(message); });
+    const timers = [];
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = function (fn, ms) {
+      timers.push({ fn: fn, ms: ms });
+      return timers.length;
+    };
+    let saving;
+    try {
+      saving = h.Ride.save();
+      const timeout = timers.find(function (t) { return t.ms === 15000; });
+      assert.ok(timeout, 'save timeout was not scheduled');
+      timeout.fn();
+      assert.equal(await saving, false);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+    assert.equal(h.Ride.getState().status, 'finished');
+    assert.match(errors[0], /timed out/);
   } finally {
     h.cleanup();
   }

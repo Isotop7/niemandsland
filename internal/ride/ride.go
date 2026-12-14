@@ -59,6 +59,7 @@ type Summary struct {
 	ID         string    `json:"id"`
 	Name       string    `json:"name"`
 	StartedAt  time.Time `json:"startedAt"`
+	TimeZone   string    `json:"timeZone,omitempty"`
 	ElapsedMS  int64     `json:"elapsedMs"`
 	TimerMS    int64     `json:"timerMs"`
 	Distance   float64   `json:"distance"`
@@ -186,6 +187,7 @@ func Summarize(r *Ride, id string) (Summary, error) {
 		ID:        id,
 		Name:      r.Name,
 		StartedAt: time.UnixMilli(first.TS).UTC(),
+		TimeZone:  r.TimeZone,
 		ElapsedMS: elapsed,
 		TimerMS:   timer,
 		Distance:  last.Dist,

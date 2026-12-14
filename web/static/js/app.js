@@ -124,6 +124,7 @@
 
   BLE.on('device', function (e) {
     renderDevice(e);
+    updateRetryControl();
     render();
   });
 
@@ -144,6 +145,18 @@
       });
     }
   });
+
+  const retryControl = $('#retry-control');
+  if (retryControl) {
+    retryControl.addEventListener('click', function () {
+      BLE.control.request().then(function () {
+        updateRetryControl();
+        render();
+      }, function (err) {
+        toast(err.message || String(err), 'danger');
+      });
+    });
+  }
 
   // --- ride tools drawer ---------------------------------------------------
 
@@ -429,7 +442,15 @@
   BLE.on('control', function (e) {
     statusParts.control = e.hasControl ? 'control held' : 'no control' + (e.reason ? ' (' + e.reason + ')' : '');
     renderStatusLine();
+    updateRetryControl();
+    render();
   });
+
+  function updateRetryControl() {
+    const button = $('#retry-control');
+    if (!button) return;
+    button.hidden = !(BLE.capabilities().connected && !BLE.control.hasControl());
+  }
 
   // A trainer that drops or comes back mid-ride changes the resistance under
   // the rider, so it is announced, not left to the small status line.
@@ -467,7 +488,7 @@
     // The trainer is needed unless the route is played at reference power.
     const reference = s.mode === 'route' && s.source === 'reference';
     const ready = cap.connected && cap.controlPoint;
-    const canStart = reference ? !!s.route : ready;
+    const canStart = reference ? !!s.route : (ready && BLE.control.hasControl() && !calibration);
     const idle = s.status === 'idle';
     const paused = s.status === 'paused';
     const running = s.status === 'running';
@@ -492,6 +513,8 @@
         ? (idle ? 'Connect a trainer, or pick Reference power.' : 'Connect a trainer to continue.')
         : 'Connect a trainer to start.';
     } else if (!cap.controlPoint) text = 'This trainer cannot be controlled.';
+    else if (!BLE.control.hasControl()) text = 'The trainer has not granted control. Reconnect it or retry control.';
+    else if (calibration) text = 'Calibration in progress.';
     else if (s.controlError) text = 'Trainer: ' + s.controlError;
     else if (idle && s.mode === 'route' && !s.route) text = 'No route loaded: the ride will be free.';
     // The line is always rendered (CSS reserves its height), so the ride
@@ -525,12 +548,9 @@
       ? 'Reference power · ' + Math.round(s.refPowerW) + ' W'
       : 'Trainer';
     sourceChip.hidden = s.mode !== 'route';
-    // A ride that has ended is frozen; a reference ride has fixed what
-    // drives it, so its mode cannot change while it runs.
-    const lockTabs = s.status === 'finished' || s.status === 'saving'
-      || (s.source === 'reference' && !editable);
+    // The mode is fixed once a ride starts, including while paused.
     $$('#control .mode-tabs [role="tab"]').forEach(function (tab) {
-      tab.disabled = lockTabs;
+      tab.disabled = !editable;
     });
   }
 
@@ -891,11 +911,32 @@
 
   // --- live metrics --------------------------------------------------------
 
+  let ftpW = 0;
+
+  function renderPowerZone(s) {
+    const tile = $('#tile-power');
+    const zoneEl = $('#power-zone');
+    if (!tile || !zoneEl) return;
+    const zone = ftpW > 0 && s.live.power != null ? SIM.powerZone(s.live.power, ftpW) : null;
+    const stats = $$('.power-stat', tile);
+    for (let i = 0; i < stats.length; i++) stats[i].hidden = !!zone;
+    zoneEl.hidden = !zone;
+    if (zone) {
+      const text = 'Z' + zone.zone + ' ' + zone.name;
+      if (zoneEl.textContent !== text) zoneEl.textContent = text;
+      if (tile.dataset.zone !== String(zone.zone)) tile.dataset.zone = String(zone.zone);
+    } else if (tile.dataset.zone) {
+      delete tile.dataset.zone;
+      if (zoneEl.textContent !== '') zoneEl.textContent = '';
+    }
+  }
+
   function render() {
     const s = Ride.getState();
     setMetric('power', int(s.live.power));
     setMetric('avgPower', int(s.avgPower));
     setMetric('maxPower', int(s.maxPower));
+    renderPowerZone(s);
     setMetric('heartRate', int(s.live.hr));
     setMetric('avgHr', int(s.avgHr));
     setMetric('maxHr', int(s.maxHr));
@@ -953,6 +994,7 @@
     renderControls(s);
     renderSource(s);
     renderPower(s);
+    renderCalibration();
     // Without a trainer there is nothing to report, but a reference ride has
     // to say where its numbers come from.
     if (!statusParts.trainer) {
@@ -1291,6 +1333,12 @@
 
   document.body.addEventListener('htmx:afterSwap', function (event) {
     const target = event.detail.target;
+    const renameInput = target && target.querySelector
+      ? target.querySelector('.rename-input') : null;
+    if (renameInput) {
+      renameInput.focus();
+      if (renameInput.select) renameInput.select();
+    }
     if (target.id === 'route-result') onRouteSwapped(target);
     if (target.id === 'suggestions') onSuggestionsSwapped(target);
     if (target.id && target.id.slice(-8) === '-suggest') {
@@ -1339,10 +1387,113 @@
     toast('The server is unreachable.', 'danger');
   });
 
+  // --- inline row rename ---------------------------------------------------
+
+  function startRowRename(button) {
+    const row = button.closest('[data-row]');
+    if (!row || row.dataset.editing === 'on') return;
+    const kind = row.dataset.kind;
+    const id = row.dataset.id;
+    const name = row.dataset.name || '';
+    row._renameOriginal = row.innerHTML;
+    row._renameDone = false;
+    row.dataset.editing = 'on';
+    const form = document.createElement('form');
+    form.className = 'rename-form';
+    form.setAttribute('hx-patch', (kind === 'route' ? '/routes/' : '/rides/') + encodeURIComponent(id));
+    form.setAttribute('hx-target', 'closest li');
+    form.setAttribute('hx-swap', 'outerHTML');
+    const input = document.createElement('input');
+    input.className = 'input is-small rename-input';
+    input.name = 'name';
+    input.value = name;
+    input.maxLength = 100;
+    input.setAttribute('aria-label', kind === 'route' ? 'Route name' : 'Ride name');
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.className = 'button is-small';
+    save.textContent = 'Save';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'button is-small';
+    cancel.dataset.action = 'rename-cancel';
+    cancel.textContent = 'Cancel';
+    form.append(input, save, cancel);
+    row.replaceChildren(form);
+    if (window.htmx) window.htmx.process(form);
+    input.focus();
+    input.select();
+  }
+
+  function cancelRowRename(row) {
+    if (!row) return;
+    row._renameDone = true;
+    if (row._renameOriginal) {
+      row.innerHTML = row._renameOriginal;
+      row._renameOriginal = null;
+      delete row.dataset.editing;
+      const pencil = row.querySelector('[data-action="rename-row"]');
+      if (pencil) pencil.focus();
+      return;
+    }
+    // A row that came back from a server validation error has no captured
+    // markup; reload the list it belongs to.
+    const kind = row.dataset.kind;
+    window.htmx.ajax('GET', kind === 'route' ? '/partials/routes' : '/partials/rides', {
+      target: kind === 'route' ? '#routes-list' : '#rides-list',
+      swap: 'outerHTML',
+    });
+  }
+
+  document.addEventListener('submit', function (event) {
+    const form = event.target.closest ? event.target.closest('.rename-form') : null;
+    if (!form) return;
+    const row = form.closest('[data-row]');
+    if (row) row._renameDone = true;
+  });
+
+  document.addEventListener('focusout', function (event) {
+    const input = event.target;
+    if (!input || !input.matches || !input.matches('.rename-input')) return;
+    const form = input.closest('.rename-form');
+    const row = form && form.closest('[data-row]');
+    if (!form || !row) return;
+    setTimeout(function () {
+      if (!form.isConnected || row._renameDone) return;
+      if (input.value.trim() === (row.dataset.name || '')) {
+        cancelRowRename(row);
+        return;
+      }
+      row._renameDone = true;
+      if (typeof form.requestSubmit === 'function') form.requestSubmit();
+    }, 0);
+  });
+
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') return;
+    const input = event.target;
+    if (!input || !input.matches || !input.matches('.rename-input')) return;
+    const row = input.closest('[data-row]');
+    if (!row) return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancelRowRename(row);
+  });
+
   document.addEventListener('click', function (event) {
     const star = event.target.closest('[data-action="toggle-favourites"]');
     if (star) {
       toggleFavourites(star.dataset.field);
+      return;
+    }
+    const rename = event.target.closest('[data-action="rename-row"]');
+    if (rename) {
+      startRowRename(rename);
+      return;
+    }
+    const renameCancel = event.target.closest('[data-action="rename-cancel"]');
+    if (renameCancel) {
+      cancelRowRename(renameCancel.closest('[data-row]'));
       return;
     }
     const clear = event.target.closest('[data-action="clear-route"]');
@@ -1499,6 +1650,7 @@
         crr: Number(b.crr),
         cw: Number(b.cw),
       };
+      ftpW = Number(b.ftpW) > 0 ? Number(b.ftpW) : 0;
       // The profile grade sliders cannot go steeper than the rider's limit.
       maxGrade = Number(b.maxGrade);
       if (!(maxGrade > 0)) maxGrade = 10;
@@ -1572,6 +1724,7 @@
     if (!boot) return;
     applyBoot(boot);
     updateEstimate();
+    render();
     toast('Settings saved.');
   });
 
@@ -1631,6 +1784,184 @@
   }
 
   modal.addEventListener('keydown', trapTab);
+
+  // --- spin down calibration ------------------------------------------------
+
+  const CALIBRATION_KEY = 'niemandsland.calibration.v1';
+  const CALIBRATION_TIMEOUT_MS = 180000;
+  let calibration = null; // { phase: 'starting' | 'running', intervention: bool, timer }
+  let calibrationResult = null; // { outcome, detail, at }
+
+  function calibrationTrainerName() {
+    const d = BLE.devices && BLE.devices.trainer;
+    return d && d.device && d.device.name ? d.device.name : '';
+  }
+
+  function loadCalibrationRecords() {
+    try {
+      const raw = localStorage.getItem(CALIBRATION_KEY);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && parsed.v === 1 && parsed.byTrainer) return parsed;
+    } catch (err) {
+      // Storage unavailable or corrupt: keep no record.
+    }
+    return { v: 1, byTrainer: {} };
+  }
+
+  function saveCalibrationRecord(outcome, detail) {
+    const name = calibrationTrainerName();
+    if (!name) return;
+    const records = loadCalibrationRecords();
+    records.byTrainer[name] = { at: Date.now(), result: outcome, detail: detail || '' };
+    try {
+      localStorage.setItem(CALIBRATION_KEY, JSON.stringify(records));
+    } catch (err) {
+      // Storage unavailable; the result is still shown until reload.
+    }
+  }
+
+  function calibrationBlockReason(s, cap) {
+    if (s.status !== 'idle') return 'Finish the ride before calibrating.';
+    if (!cap.connected) return 'Connect a trainer first.';
+    if (!cap.controlPoint) return 'This trainer cannot be controlled.';
+    if (!BLE.control.hasControl()) return 'The trainer has not granted control.';
+    if (!cap.spinDown) return 'This trainer does not advertise spin down calibration.';
+    return '';
+  }
+
+  function neutraliseAfterCalibration() {
+    const cap = BLE.capabilities();
+    if (!cap.connected || !cap.controlPoint) return;
+    if (cap.simulation) {
+      BLE.control.setSimulation(0, 0, estimate.crr, estimate.cw).catch(function () {});
+    } else if (cap.resistance) {
+      BLE.control.setResistance(0).catch(function () {});
+    }
+  }
+
+  function finishCalibration(outcome, detail) {
+    if (!calibration) return;
+    clearTimeout(calibration.timer);
+    calibration = null;
+    if (outcome === 'success' || outcome === 'failure') saveCalibrationRecord(outcome, detail);
+    calibrationResult = { outcome: outcome, detail: detail || '', at: Date.now() };
+    neutraliseAfterCalibration();
+    renderCalibration();
+    if (outcome === 'success') toast('Calibration complete.');
+    else if (outcome === 'failure') toast('Calibration failed: ' + detail, 'danger');
+  }
+
+  function cancelCalibration(reason, tellTrainer) {
+    if (!calibration) return;
+    clearTimeout(calibration.timer);
+    calibration = null;
+    // A lost link cannot take the cancel command.
+    if (tellTrainer) BLE.control.spinDown('cancel').catch(function () {});
+    calibrationResult = { outcome: 'cancelled', detail: reason || '', at: Date.now() };
+    renderCalibration();
+    toast('Calibration cancelled' + (reason ? ': ' + reason : '.'));
+  }
+
+  function startCalibration() {
+    if (calibration) return;
+    const cap = BLE.capabilities();
+    const reason = calibrationBlockReason(Ride.getState(), cap);
+    if (reason) {
+      renderCalibration();
+      return;
+    }
+    calibrationResult = null;
+    calibration = { phase: 'starting', intervention: false, timer: null };
+    calibration.timer = setTimeout(function () {
+      if (!calibration) return;
+      BLE.control.spinDown('cancel').catch(function () {});
+      finishCalibration('failure', 'Timed out.');
+    }, CALIBRATION_TIMEOUT_MS);
+    renderCalibration();
+    BLE.control.spinDown('start').then(function () {
+      if (!calibration) return;
+      calibration.phase = 'running';
+      renderCalibration();
+    }, function (err) {
+      if (!calibration) return;
+      finishCalibration('failure', err && err.message ? err.message : String(err));
+    });
+  }
+
+  function renderCalibration() {
+    const startButton = $('#calibration-start');
+    if (!startButton) return;
+    const cancelButton = $('#calibration-cancel');
+    const statusEl = $('#calibration-status');
+    const lastEl = $('#calibration-last');
+    const reason = calibrationBlockReason(Ride.getState(), BLE.capabilities());
+    startButton.hidden = !!calibration;
+    cancelButton.hidden = !calibration;
+    startButton.disabled = !!reason;
+    if (calibration) {
+      let text = calibration.phase === 'starting' ? 'Starting spin down…' : 'Spin down in progress.';
+      if (calibration.phase === 'running' && calibration.intervention) {
+        text = 'Rider action needed: pedal up, then stop pedalling and let the flywheel coast.';
+      }
+      if (statusEl.textContent !== text) statusEl.textContent = text;
+    } else if (calibrationResult) {
+      statusEl.textContent = calibrationResult.outcome === 'success'
+        ? 'Calibration succeeded.'
+        : calibrationResult.outcome === 'failure'
+          ? 'Calibration failed: ' + calibrationResult.detail
+          : 'Calibration cancelled' + (calibrationResult.detail ? ': ' + calibrationResult.detail : '.');
+    } else {
+      statusEl.textContent = reason;
+    }
+    const name = calibrationTrainerName();
+    const record = name ? loadCalibrationRecords().byTrainer[name] : null;
+    let last = '';
+    if (record) {
+      const when = new Date(record.at);
+      const date = isNaN(when.getTime())
+        ? ''
+        : when.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+      last = 'Last: ' + record.result + (date ? ' · ' + date : '');
+    }
+    if (lastEl && lastEl.textContent !== last) lastEl.textContent = last;
+  }
+
+  const calibrationStart = $('#calibration-start');
+  if (calibrationStart) calibrationStart.addEventListener('click', startCalibration);
+  const calibrationCancel = $('#calibration-cancel');
+  if (calibrationCancel) {
+    calibrationCancel.addEventListener('click', function () {
+      cancelCalibration('Cancelled by rider.', true);
+    });
+  }
+
+  BLE.on('status', function (status) {
+    if (!calibration || !status || status.op !== 0x14 || !status.param) return;
+    const state = status.param.spinDownState;
+    if (state === 'requested') {
+      calibration.phase = 'running';
+      renderCalibration();
+      return;
+    }
+    if (state === 'intervention required') {
+      calibration.phase = 'running';
+      calibration.intervention = true;
+      renderCalibration();
+      return;
+    }
+    if (state === 'success') finishCalibration('success', 'Spin down complete.');
+    else if (state === 'error') finishCalibration('failure', 'The trainer reported a spin down error.');
+  });
+
+  BLE.on('device', function (e) {
+    if (e.kind === 'trainer' && e.state !== 'on' && calibration) {
+      cancelCalibration('Trainer disconnected.', false);
+    }
+  });
+
+  BLE.on('control', function (e) {
+    if (!e.hasControl && calibration) cancelCalibration('Control lost.', false);
+  });
 
   // --- ride summary ---------------------------------------------------------
 
@@ -1709,10 +2040,19 @@
     summaryModal.hidden = true;
     summaryModal.classList.remove('is-active');
     pageShell.forEach(function (el) { el.inert = false; });
-    const target = summaryOpener && summaryOpener.isConnected && !summaryOpener.disabled
-      ? summaryOpener : $('#btn-start');
+    // Finish is disabled after the ride ends, and Start may be unavailable
+    // too; walk to a stable control instead of dropping focus to <body>.
+    const candidates = [summaryOpener, $('#btn-start'), $('[data-action="open-settings"]'), $('.brand')];
+    let target = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (el && el.isConnected && !el.disabled && !el.hidden) {
+        target = el;
+        break;
+      }
+    }
     summaryOpener = null;
-    if (target && !target.disabled) target.focus();
+    if (target) target.focus();
   }
 
   function syncSummary(s) {
@@ -1786,7 +2126,11 @@
     const km = (Number(saved.dist) / 1000).toFixed(1);
     const minutes = Math.round(Number(saved.timerMs) / 60000);
     const text = $('#resume-text');
-    text.textContent = 'An unfinished ride is saved in this browser: ' + km + ' km in ' + minutes + ' min'
+    const finished = saved.status === 'finished' || saved.status === 'saving';
+    text.textContent = (finished
+      ? 'A finished ride is waiting to be saved in this browser: '
+      : 'An unfinished ride is saved in this browser: ')
+      + km + ' km in ' + minutes + ' min'
       + (saved.routeName ? ' on ' + saved.routeName : '')
       + (saved.source === 'reference' ? ' at reference power' : '') + '.';
     resumeBanner.hidden = false;
@@ -1808,9 +2152,13 @@
     if (saved.routeId) {
       window.htmx.ajax('GET', '/routes/' + encodeURIComponent(saved.routeId), { target: '#route-result', swap: 'innerHTML' });
     }
-    toast(saved.source === 'reference'
-      ? 'Ride restored in the paused state. Press Resume to continue.'
-      : 'Ride restored in the paused state. Check your trainer, then resume.');
+    if (saved.status === 'finished' || saved.status === 'saving') {
+      toast('Finished ride restored. Save or discard it.');
+    } else {
+      toast(saved.source === 'reference'
+        ? 'Ride restored in the paused state. Press Resume to continue.'
+        : 'Ride restored in the paused state. Check your trainer, then resume.');
+    }
   });
 
   // The banner's discard is the only copy of a ride, so it arms first like

@@ -123,10 +123,14 @@ func (st *Store) Add(f Favourite) (list []Favourite, existed bool, err error) {
 	f.ID = fsutil.NewID(time.Now())
 	f.CreatedAt = time.Now().UTC()
 	list = append(list, f)
-	if err := st.write(sortList(list)); err != nil {
+	sorted := sortList(list)
+	if err := st.write(sorted); err != nil {
+		if fsutil.Installed(err) {
+			return sorted, false, err
+		}
 		return nil, false, err
 	}
-	return sortList(list), false, nil
+	return sorted, false, nil
 }
 
 // Remove deletes the favourite with id and returns the remaining list.
@@ -151,6 +155,9 @@ func (st *Store) Remove(id string) ([]Favourite, error) {
 		return nil, ErrNotFound
 	}
 	if err := st.write(kept); err != nil {
+		if fsutil.Installed(err) {
+			return kept, err
+		}
 		return nil, err
 	}
 	return kept, nil
