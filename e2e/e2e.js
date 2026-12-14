@@ -691,7 +691,10 @@ async function run() {
   await page.waitForFunction(function () { return document.querySelector('#chart-cursor').getAttribute('visibility') === 'visible'; });
   const cursorBefore = await page.locator('#chart-cursor').getAttribute('transform');
   const simWrites = await page.evaluate(function () { return window.__mock.writes.filter(function (w) { return w.op === 0x11; }).map(function (w) { return ((w.bytes[3] | (w.bytes[4] << 8)) << 16 >> 16) / 100; }); });
-  check(simWrites.length >= 2, 'simulation parameters are sent: ' + simWrites.length);
+  // An unchanged grade is not re-sent: one write is enough until the road
+  // changes, and no two consecutive writes repeat a value.
+  check(simWrites.length >= 1 && new Set(simWrites).size === simWrites.length,
+    'simulation parameters are sent once per distinct grade: ' + JSON.stringify(simWrites));
   check(simWrites.every(function (g) { return Math.abs(g) <= 10; }), 'grades stay inside the trainer range: ' + JSON.stringify(simWrites));
   check(await page.evaluate(function () { return window.__mock.writes.some(function (w) { return w.op === 0x07; }); }), 'start or resume was sent');
   await page.waitForTimeout(6000);

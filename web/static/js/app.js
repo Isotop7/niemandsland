@@ -160,8 +160,11 @@
   let rawDetails = null;
   let rawLegacy = null;
 
+  // The outer panel being open is enough: the legacy views are inside it
+  // and stay cheap until the rider opens them, but their content must be
+  // current when that happens.
   function rawVisible() {
-    return !!(rawDetails && rawDetails.open && rawLegacy && rawLegacy.open);
+    return !!(rawDetails && rawDetails.open);
   }
 
   function paintRaw() {
@@ -897,11 +900,18 @@
     syncSummary(s);
   }
 
-  // Live values only change while a ride runs. In idle the event handlers
-  // already repaint on every state change, so a four-times-a-second pass
-  // would only re-query the DOM for nothing.
+  // Live values only change while a ride runs or a sensor streams. With no
+  // ride and no device the event handlers already repaint on every state
+  // change, so a four-times-a-second pass would only re-query the DOM.
+  function liveValues() {
+    if (Ride.getState().status !== 'idle') return true;
+    const d = BLE.devices;
+    return BLE.capabilities().connected
+      || (d.hr && d.hr.state === 'on')
+      || (d.csc && d.csc.state === 'on');
+  }
   setInterval(function () {
-    if (Ride.getState().status !== 'idle') render();
+    if (liveValues()) render();
   }, REFRESH_MS);
 
   // --- screen wake lock ----------------------------------------------------
