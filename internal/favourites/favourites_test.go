@@ -166,15 +166,22 @@ func TestLoadCorruptFile(t *testing.T) {
 		t.Fatal("Load of a corrupt file = nil, want an error")
 	}
 
-	// A hand-edited file with an ID that is not ours is refused, not
-	// served with a path-like ID.
-	if err := os.WriteFile(st.path, []byte(`[{"id":"../escape","name":"Home","label":"x","lat":49,"lon":8}]`), 0o644); err != nil {
+	// A hand-edited entry with an ID that is not ours is skipped, so it can
+	// never become a path-like ID, and it does not hide the valid entries.
+	if err := os.WriteFile(st.path, []byte(`[{"id":"../escape","name":"Evil","label":"x","lat":49,"lon":8},{"id":"20260101-120000-abcd","name":"Home","label":"x","lat":49,"lon":8}]`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Load(); err == nil {
-		t.Fatal("Load of an invalid ID = nil, want an error")
+	list, err := st.Load()
+	if err != nil {
+		t.Fatalf("Load with one bad entry = %v", err)
+	}
+	if len(list) != 1 || list[0].Name != "Home" {
+		t.Errorf("Load with one bad entry = %+v, want only Home", list)
 	}
 	// Add refuses to append to a file it cannot read.
+	if err := os.WriteFile(st.path, []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if _, _, err := st.Add(Favourite{Name: "Home", Label: "Somewhere", Lat: 49, Lon: 8}); err == nil {
 		t.Fatal("Add on a corrupt file = nil, want an error")
 	}

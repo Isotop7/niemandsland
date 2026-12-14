@@ -40,8 +40,19 @@ function loadRide(options) {
   const writes = [];
   const controls = [];
   const requests = [];
+  const held = [];
   const trainer = { connected: !!opts.trainer };
   const store = new Map(opts.store || []);
+  const ranges = Object.assign({ inclination: { min: -10, max: 10 } }, opts.ranges || {});
+  // A control command that only settles when the test releases it.
+  function command(kind, args) {
+    writes.push(kind === 'sim' ? 'sim' : kind);
+    controls.push({ kind: kind, args: Array.prototype.slice.call(args) });
+    if (opts.holdControl) {
+      return new Promise(function (resolve) { held.push(resolve); });
+    }
+    return Promise.resolve();
+  }
 
   globalThis.SIM = SIM;
   globalThis.PROFILES = PROFILES;
@@ -53,10 +64,10 @@ function loadRide(options) {
       return {
         connected: trainer.connected,
         controlPoint: trainer.connected,
-        simulation: true,
-        resistance: true,
+        simulation: opts.simulation !== false,
+        resistance: opts.resistance !== false,
         power: true,
-        ranges: { inclination: { min: -10, max: 10 } },
+        ranges: ranges,
       };
     },
     control: {
@@ -67,31 +78,34 @@ function loadRide(options) {
       pause() { writes.push('pause'); return Promise.resolve(); },
       stop() { writes.push('stop'); return Promise.resolve(); },
       reset() { writes.push('reset'); return Promise.resolve(); },
-      setSimulation() {
-        writes.push('sim');
-        controls.push({ kind: 'sim', args: Array.prototype.slice.call(arguments) });
-        return Promise.resolve();
-      },
-      setResistance() {
-        writes.push('resistance');
-        controls.push({ kind: 'resistance', args: Array.prototype.slice.call(arguments) });
-        return Promise.resolve();
-      },
-      setPower() {
-        writes.push('power');
-        controls.push({ kind: 'power', args: Array.prototype.slice.call(arguments) });
-        return Promise.resolve();
-      },
+      setSimulation() { return command('sim', arguments); },
+      setResistance() { return command('resistance', arguments); },
+      setPower() { return command('power', arguments); },
     },
   };
   globalThis.localStorage = {
     getItem(k) { return store.has(k) ? store.get(k) : null; },
-    setItem(k, v) { store.set(k, String(v)); },
+    setItem(k, v) {
+      if (opts.fullStore) throw new Error('quota exceeded');
+      store.set(k, String(v));
+    },
     removeItem(k) { store.delete(k); },
   };
-  const server = { fail: !!opts.failSave };
+  const server = { fail: !!opts.failSave, hang: !!opts.hangSave };
   globalThis.fetch = function (url, init) {
     requests.push(JSON.parse(init.body));
+    if (server.hang) {
+      return new Promise(function (resolve, reject) {
+        const signal = init && init.signal;
+        if (signal) {
+          signal.addEventListener('abort', function () {
+            const err = new Error('The operation was aborted.');
+            err.name = 'AbortError';
+            reject(err);
+          });
+        }
+      });
+    }
     if (server.fail) {
       return Promise.resolve({
         ok: false,
@@ -125,6 +139,7 @@ function loadRide(options) {
     store,
     now: function () { return now; },
     setFail(fail) { server.fail = !!fail; },
+    setHang(hang) { server.hang = !!hang; },
     advance(ms) {
       const target = now + ms;
       while (now < target) {
@@ -132,8 +147,18 @@ function loadRide(options) {
         tick();
       }
     },
+    // One tick after a long real-world stall, as a throttled tab or a
+    // blocked main thread produces.
+    jump(ms) {
+      now += ms;
+      tick();
+    },
     emit(evt, payload) {
       (handlers[evt] || []).forEach(function (fn) { fn(payload); });
+    },
+    release() {
+      const list = held.splice(0, held.length);
+      list.forEach(function (resolve) { resolve(); });
     },
     cleanup() {
       Date.now = realNow;
@@ -276,7 +301,9 @@ test('completing a reference ride waits for the rider, then saves with a marker'
 
     assert.equal(h.requests.length, 1);
     const payload = h.requests[0];
-    assert.deepEqual(Object.keys(payload).sort(), ['events', 'name', 'routeId', 'routeName', 'samples', 'timeZone', 'timerMs']);
+    assert.deepEqual(Object.keys(payload).sort(), ['events', 'id', 'name', 'routeId', 'routeName', 'samples', 'timeZone', 'timerMs']);
+    // The browser chooses the ride ID, so a retried save is not a second ride.
+    assert.match(payload.id, /^\d{8}-\d{6}-[0-9a-f]{4}$/);
     assert.equal(payload.name, 'Loop (reference power 150 W)');
     assert.equal(payload.routeId, 'r1');
     assert.ok(payload.samples.length > 1);
@@ -407,6 +434,9 @@ test('power steps trim the grade of a route ride', async () => {
     assert.equal(h.Ride.adjustPower(-10), true);
     assert.equal(h.Ride.adjustPower(-10), true);
     assert.equal(h.Ride.getState().powerTrim, -20);
+    // Let the control write started by the step settle: a second write while
+    // one is in flight is dropped, by design.
+    await flush();
 
     await rideSecond(h, 230, 0);
     await rideSecond(h, 230, Number(lastSim(h)[1]));
@@ -425,6 +455,83 @@ test('power steps trim the grade of a route ride', async () => {
     assert.ok(Math.abs(Number(lastSim(h)[1])) < 0.05, 'sent grade ' + lastSim(h)[1]);
   } finally {
     h.cleanup();
+  }
+});
+
+test('an unchanged grade is not re-sent every second', async () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(gradedRoute(3000, 0));
+    h.Ride.start();
+    await flush();
+    const sent = function () {
+      return h.controls.filter(function (c) { return c.kind === 'sim'; }).length;
+    };
+    assert.equal(sent(), 1);
+    h.emit('bike', { data: { present: { speed: true, power: true }, speed: 30, power: 200 } });
+    h.advance(4000);
+    await flush();
+    assert.equal(sent(), 1, 'the same grade was written again');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a control write still in flight is not stacked', async () => {
+  const h = loadRide({ trainer: true, holdControl: true });
+  try {
+    h.Ride.setRoute(gradedRoute(3000, 0));
+    h.Ride.start();
+    await flush();
+    assert.equal(h.controls.length, 1);
+    // Seconds pass while the trainer has not answered: one write only.
+    h.advance(3000);
+    await flush();
+    assert.equal(h.controls.length, 1);
+    h.release();
+    await flush();
+    h.advance(1000);
+    await flush();
+    assert.equal(h.controls.length, 1, 'an unchanged grade is still skipped');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('trainer ranges decide the targets it is sent', async () => {
+  // No simulation: grade maps onto the resistance range the trainer reports.
+  const res = loadRide({ trainer: true, simulation: false, ranges: { resistance: { min: 0, max: 100 } } });
+  try {
+    res.Ride.setRoute(gradedRoute(3000, 10));
+    res.Ride.start();
+    await flush();
+    const levels = res.controls.filter(function (c) { return c.kind === 'resistance'; });
+    assert.equal(levels.length, 1);
+    assert.equal(levels[0].args[0], 100, 'a 0-100 trainer is not driven on 0-10');
+  } finally {
+    res.cleanup();
+  }
+
+  const erg = loadRide({ trainer: true, ranges: { power: { min: 50, max: 300 } } });
+  try {
+    erg.Ride.setMode('erg');
+    erg.Ride.setErgTarget(500);
+    assert.equal(erg.Ride.getState().ergTarget, 300);
+    erg.Ride.setErgTarget(10);
+    assert.equal(erg.Ride.getState().ergTarget, 50);
+  } finally {
+    erg.cleanup();
+  }
+
+  const manual = loadRide({ trainer: true, ranges: { resistance: { min: 0, max: 100 } } });
+  try {
+    manual.Ride.setMode('free');
+    manual.Ride.setResistance(50);
+    assert.equal(manual.Ride.getState().resistance, 50);
+    manual.Ride.setResistance(200);
+    assert.equal(manual.Ride.getState().resistance, 100);
+  } finally {
+    manual.cleanup();
   }
 });
 
@@ -552,11 +659,12 @@ test('autosave and restore keep the power trim', () => {
     // Loading the restored ride's route again keeps the trim.
     second.Ride.setRoute(gradedRoute(2000, 4));
     assert.equal(second.Ride.getState().powerTrim, -30);
-    // A different route starts without it.
+    // A different route cannot replace the one a paused ride started on.
     const other = gradedRoute(2000, 4);
     other.id = 'r2';
-    second.Ride.setRoute(other);
-    assert.equal(second.Ride.getState().powerTrim, 0);
+    assert.equal(second.Ride.setRoute(other), false);
+    assert.equal(second.Ride.getState().route.id, 'r1');
+    assert.equal(second.Ride.getState().powerTrim, -30);
   } finally {
     second.cleanup();
   }
@@ -767,6 +875,168 @@ test('a failed save keeps the ended ride and can be retried', async () => {
     assert.equal(h.store.has(AUTOSAVE_KEY), false);
   } finally {
     h.cleanup();
+  }
+});
+
+test('a save that never answers times out and keeps the ride', async () => {
+  const h = loadRide({ hangSave: true });
+  try {
+    h.Ride.setRoute(route(200, 'Loop'));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    h.advance(40000);
+    assert.equal(h.Ride.getState().status, 'finished');
+
+    const errors = [];
+    h.Ride.on('save-error', function (message) { errors.push(message); });
+
+    // Capture the save's own timeout instead of waiting 15 seconds for it.
+    const timers = [];
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = function (fn, ms) {
+      timers.push({ fn: fn, ms: ms });
+      return timers.length;
+    };
+    let saving;
+    try {
+      saving = h.Ride.save();
+      await flush();
+      assert.equal(h.Ride.getState().status, 'saving');
+      const timeout = timers.find(function (t) { return t.ms === 15000; });
+      assert.ok(timeout, 'save timeout was not scheduled');
+      timeout.fn();
+      assert.equal(await saving, false);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+    const s = h.Ride.getState();
+    assert.equal(s.status, 'finished');
+    assert.equal(s.samples > 0, true);
+    assert.equal(h.store.has(AUTOSAVE_KEY), true);
+    assert.match(errors[0], /timed out/);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a retried save posts the same ride ID, and the ride can be downloaded', async () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(200, 'Loop'));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    h.advance(40000);
+
+    h.setFail(true);
+    assert.equal(await h.Ride.save(), false);
+    const first = h.requests[0];
+    assert.match(first.id, /^\d{8}-\d{6}-[0-9a-f]{4}$/);
+
+    // The downloaded payload is exactly what the next attempt posts.
+    const downloaded = JSON.parse(h.Ride.saveJSON());
+    assert.deepEqual(downloaded, first);
+
+    h.setFail(false);
+    assert.equal(await h.Ride.save(), true);
+    assert.equal(h.requests.length, 2);
+    assert.equal(h.requests[1].id, first.id);
+    assert.deepEqual(h.requests[1], first);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a stalled tick does not inflate the moving time', () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(5000));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    const before = h.Ride.getState();
+    // A hidden tab or a blocked main thread: the wall clock moved a minute.
+    h.jump(60000);
+    const after = h.Ride.getState();
+    // Distance is capped at two seconds per tick; moving time must match it,
+    // or the saved average speed is wrong.
+    assert.ok(after.timerMs - before.timerMs <= 2100, 'timer jumped to ' + after.timerMs);
+    assert.ok(after.elapsedMs - before.elapsedMs >= 60000);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('stale trainer values stop counting as speed', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(route(5000));
+    h.Ride.start();
+    h.emit('bike', { data: { present: { speed: true, power: true }, speed: 36, power: 200 } });
+    h.advance(4000);
+    const settled = h.Ride.getState();
+    assert.equal(settled.live.speed, null, 'a stale speed is shown as absent');
+    const dist = settled.dist;
+    h.advance(4000);
+    assert.equal(h.Ride.getState().dist, dist, 'distance kept growing without new readings');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a route cannot be swapped or cleared under a running ride', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(route(1000));
+    h.Ride.start();
+    h.advance(2000);
+
+    const other = route(500);
+    other.id = 'r2';
+    assert.equal(h.Ride.setRoute(other), false);
+    assert.equal(h.Ride.getState().route.id, 'r1');
+    assert.equal(h.Ride.setRoute(null), false);
+    assert.equal(h.Ride.getState().route.id, 'r1');
+    assert.equal(h.Ride.getState().status, 'running');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a full browser storage is reported once, not swallowed', () => {
+  const h = loadRide({ trainer: true, fullStore: true });
+  try {
+    const warnings = [];
+    h.Ride.on('autosave-error', function () { warnings.push(1); });
+    h.Ride.setRoute(route(1000));
+    h.Ride.start();
+    h.advance(25000); // two autosave attempts
+    assert.equal(warnings.length, 1);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a restored ride whose route is gone cannot resume as a free ride', () => {
+  const first = loadRide({ trainer: true });
+  let saved;
+  try {
+    first.Ride.setRoute(route(1000, 'Loop'));
+    first.Ride.start();
+    first.Ride.pause();
+    saved = JSON.parse(first.store.get(AUTOSAVE_KEY));
+  } finally {
+    first.cleanup();
+  }
+
+  const second = loadRide({ trainer: true, store: [[AUTOSAVE_KEY, JSON.stringify(saved)]] });
+  try {
+    assert.equal(second.Ride.restore(second.Ride.loadAutosave()), true);
+    assert.equal(second.Ride.getState().status, 'paused');
+    assert.throws(function () { second.Ride.resume(); }, /route of this ride is not loaded/);
+    const s = second.Ride.getState();
+    assert.equal(s.status, 'paused');
+    assert.equal(s.mode, 'route');
+  } finally {
+    second.cleanup();
   }
 });
 

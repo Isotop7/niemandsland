@@ -148,9 +148,29 @@
   const rawPacket = $('#raw-packet');
   const rawLog = $('#raw-log');
   const logLines = [];
+  let lastPacketText = '–';
 
   function hex4(v) {
     return '0x' + v.toString(16).padStart(4, '0');
+  }
+
+  // The legacy views sit behind two closed disclosures. Updating their DOM
+  // on every notification is wasted work, so the latest values are kept and
+  // painted when the rider actually opens them.
+  let rawDetails = null;
+  let rawLegacy = null;
+
+  // The outer panel being open is enough: the legacy views are inside it
+  // and stay cheap until the rider opens them, but their content must be
+  // current when that happens.
+  function rawVisible() {
+    return !!(rawDetails && rawDetails.open);
+  }
+
+  function paintRaw() {
+    rawPacket.textContent = lastPacketText;
+    rawLog.textContent = logLines.length ? logLines.join('\n') : '–';
+    rawLog.scrollTop = rawLog.scrollHeight;
   }
 
   BLE.on('bike', function (e) {
@@ -160,7 +180,8 @@
       lines.push('  ' + name.padEnd(16) + (d[name] == null ? 'not available' : d[name]));
     });
     if (d.truncated) lines.push('  (unexpected extra bytes)');
-    rawPacket.textContent = lines.join('\n');
+    lastPacketText = lines.join('\n');
+    if (rawVisible()) rawPacket.textContent = lastPacketText;
   });
 
   BLE.on('log', function (e) {
@@ -168,14 +189,19 @@
     const stamp = t.toLocaleTimeString(undefined, { hour12: false });
     logLines.push(stamp + ' ' + (e.dir === 'tx' ? '→' : '←') + ' ' + (e.hex ? e.hex + '  ' : '') + e.text);
     if (logLines.length > 60) logLines.shift();
-    rawLog.textContent = logLines.join('\n');
-    rawLog.scrollTop = rawLog.scrollHeight;
+    if (rawVisible()) {
+      rawLog.textContent = logLines.join('\n');
+      rawLog.scrollTop = rawLog.scrollHeight;
+    }
   });
 
   // --- debug Bluetooth log -------------------------------------------------
 
   const BLELog = window.BLELog;
-  const rawDetails = $('#raw');
+  rawDetails = $('#raw');
+  rawLegacy = $('.raw-legacy');
+  if (rawDetails) rawDetails.addEventListener('toggle', paintRaw);
+  if (rawLegacy) rawLegacy.addEventListener('toggle', paintRaw);
   const logToggle = $('#ble-log-toggle');
   const logPre = $('#ble-debug-log');
   const logCount = $('#ble-log-count');
@@ -359,16 +385,26 @@
     renderStatusLine();
   });
 
+  // A trainer that drops or comes back mid-ride changes the resistance under
+  // the rider, so it is announced, not left to the small status line.
+  let lastTrainerState = '';
   BLE.on('device', function (e) {
     if (e.kind !== 'trainer') return;
+    const previous = lastTrainerState;
+    lastTrainerState = e.state;
     if (e.state === 'on') {
       if (!statusParts.trainer) statusParts.trainer = 'connected';
       renderStatusLine();
-    } else if (e.state !== 'connecting') {
-      statusParts.trainer = '';
-      statusParts.training = '';
-      statusParts.control = '';
-      renderStatusLine();
+      if (previous === 'error') toast('Trainer reconnected.');
+      return;
+    }
+    if (e.state === 'connecting') return;
+    statusParts.trainer = '';
+    statusParts.training = '';
+    statusParts.control = '';
+    renderStatusLine();
+    if (e.state === 'error' && previous !== 'error') {
+      toast(e.detail || 'Trainer disconnected. Reconnecting…', 'danger');
     }
   });
 
@@ -404,12 +440,17 @@
     if (reference) {
       if (!s.route) text = idle ? 'Load a route to ride at reference power.' : 'The route of this ride is not loaded.';
     } else if (!cap.connected) {
-      text = s.mode === 'route' ? 'Connect a trainer, or pick Reference power.' : 'Connect a trainer to start.';
+      // The source is fixed once a ride starts, so only an idle ride may be
+      // told to pick reference power.
+      text = s.mode === 'route'
+        ? (idle ? 'Connect a trainer, or pick Reference power.' : 'Connect a trainer to continue.')
+        : 'Connect a trainer to start.';
     } else if (!cap.controlPoint) text = 'This trainer cannot be controlled.';
     else if (s.controlError) text = 'Trainer: ' + s.controlError;
     else if (idle && s.mode === 'route' && !s.route) text = 'No route loaded: the ride will be free.';
+    // The line is always rendered (CSS reserves its height), so the ride
+    // buttons never move when a warning appears.
     hint.textContent = text;
-    hint.hidden = text === '';
   }
 
   // The route pane's source picker: the trainer, or a reference power for a
@@ -500,6 +541,7 @@
   // the power it plays at, a route or profile ride trims the grade.
   const powerButtons = $$('[data-action="power-minus"], [data-action="power-plus"]');
   const powerReset = $('[data-action="power-reset"]');
+  const powerLabel = $('#power-label');
   const trimLine = $('#trim-line');
   const trimHint = $('#trim-hint');
 
@@ -519,6 +561,13 @@
     const reference = s.mode === 'route' && s.source === 'reference';
     // Manual resistance has no grade and no honest watt figure.
     const manual = !erg && !reference && s.targetGrade == null;
+    // On a route or profile the number is a grade trim, not a power target;
+    // the label says so instead of leaving the rider guessing.
+    if (powerLabel) {
+      powerLabel.textContent = erg ? 'Target power'
+        : reference ? 'Reference power'
+          : manual ? 'Power' : 'Grade trim';
+    }
     // The sliders stay live while riding; only an ended ride freezes them.
     const frozen = s.status === 'saving' || s.status === 'finished';
     const locked = frozen || manual;
@@ -851,7 +900,19 @@
     syncSummary(s);
   }
 
-  setInterval(render, REFRESH_MS);
+  // Live values only change while a ride runs or a sensor streams. With no
+  // ride and no device the event handlers already repaint on every state
+  // change, so a four-times-a-second pass would only re-query the DOM.
+  function liveValues() {
+    if (Ride.getState().status !== 'idle') return true;
+    const d = BLE.devices;
+    return BLE.capabilities().connected
+      || (d.hr && d.hr.state === 'on')
+      || (d.csc && d.csc.state === 'on');
+  }
+  setInterval(function () {
+    if (liveValues()) render();
+  }, REFRESH_MS);
 
   // --- screen wake lock ----------------------------------------------------
 
@@ -891,6 +952,9 @@
   Ride.on('source', render);
   Ride.on('target', render);
   Ride.on('route', render);
+  Ride.on('autosave-error', function () {
+    toast('This browser cannot store the unfinished ride. Reloading now would lose it.', 'danger');
+  });
   Ride.on('saved', function (data) {
     // The saved card in the Rides panel already confirms the save.
     window.htmx.ajax('GET', '/rides/' + encodeURIComponent(data.id) + '/card', { target: '#ride-result', swap: 'innerHTML' });
@@ -983,13 +1047,18 @@
       || s.status === 'finished' || s.status === 'saving';
   }
 
-  // A ride must not have its route swapped underneath it.
+  // A ride must not have its route swapped underneath it. The same rule
+  // covers planning another route, loading a saved one and clearing it:
+  // below 1024px those stay visible while the ride runs.
   function updateSuggestAvailability(s) {
     const busy = rideBusy(s) || suggestPending;
     if (suggestButton) suggestButton.disabled = busy;
     suggestLengthButtons.forEach(function (button) { button.disabled = busy; });
     suggestLevelButtons.forEach(function (button) { button.disabled = busy; });
     $$('#suggestions .suggestion-pick').forEach(function (button) { button.disabled = busy; });
+    $$('#route-form button[type="submit"]').forEach(function (button) { button.disabled = busy; });
+    $$('.route-load').forEach(function (button) { button.disabled = busy; });
+    $$('[data-action="clear-route"]').forEach(function (button) { button.disabled = busy; });
   }
 
   function syncSegPicker(buttons, attr, value) {
@@ -1075,6 +1144,7 @@
         $('#from-lat').value = pos.coords.latitude.toFixed(6);
         $('#from-lon').value = pos.coords.longitude.toFixed(6);
         $('#from-suggest').replaceChildren();
+        setSuggestExpanded('from', false);
         setStarPressed('from', false);
         toast('Start point set to your current position.');
       }, function (err) {
@@ -1121,6 +1191,9 @@
     const target = event.detail.target;
     if (target.id === 'route-result') onRouteSwapped(target);
     if (target.id === 'suggestions') onSuggestionsSwapped(target);
+    if (target.id && target.id.slice(-8) === '-suggest') {
+      setSuggestExpanded(target.id.slice(0, -8), target.children.length > 0);
+    }
     if (target.id === 'rides-list' || target.id === 'ride-result') localTime();
     if (target.id === 'settings-body') {
       // The server rejected the form: put the cursor on the first problem.
@@ -1141,6 +1214,13 @@
         localStorage.removeItem(ACTIVE_ROUTE_KEY);
       } catch (err) {
         // Storage unavailable.
+      }
+      // A restored ride whose route was deleted cannot resume. Keep the
+      // banner reachable so its Discard button can still clear the autosave.
+      const s = Ride.getState();
+      if (s.status === 'paused' && !s.route) {
+        toast('The route of this ride no longer exists. Discard the unfinished ride to start over.', 'danger');
+        showResumeBanner(Ride.loadAutosave() || {});
       }
       return;
     }
@@ -1179,6 +1259,7 @@
         setStarPressed(field, true);
       } else {
         $('#' + field + '-suggest').replaceChildren();
+        setSuggestExpanded(field, false);
         setStarPressed(field, false);
       }
       $('#' + field + '-label').focus();
@@ -1215,6 +1296,7 @@
     $('#' + field + '-lon').value = '';
     // The text is no longer the favourite, and the geocode list takes the slot.
     $('#' + field + '-fav').replaceChildren();
+    setSuggestExpanded(field, false);
     setStarPressed(field, false);
     setStarExpanded(field, false);
   });
@@ -1243,6 +1325,7 @@
     $$('.suggest').forEach(function (el) {
       if (keepField && (el.id === keepField + '-suggest' || el.id === keepField + '-fav')) return;
       el.replaceChildren();
+      if (el.id.slice(-8) === '-suggest') setSuggestExpanded(el.id.slice(0, -8), false);
     });
     $$('[data-action="toggle-favourites"]').forEach(function (button) {
       if (keepField && button.dataset.field === keepField) return;
@@ -1263,6 +1346,12 @@
   function setStarExpanded(field, expanded) {
     const star = starFor(field);
     if (star) star.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+  }
+
+  // The suggestion input is the combobox; its list is the popup.
+  function setSuggestExpanded(field, expanded) {
+    const input = $('#' + field + '-label');
+    if (input) input.setAttribute('aria-expanded', expanded ? 'true' : 'false');
   }
 
   // The star opens the favourites of one field under it, and closes them
@@ -1340,6 +1429,9 @@
     modalOpener = document.activeElement;
     modal.hidden = false;
     modal.classList.add('is-active');
+    // Tab is trapped by script; inert also keeps a screen reader's virtual
+    // cursor inside the dialog.
+    pageShell.forEach(function (el) { el.inert = true; });
     window.htmx.ajax('GET', '/settings', { target: '#settings-body', swap: 'innerHTML' }).then(function () {
       const first = $('#settings-body input');
       if (first) first.focus();
@@ -1350,6 +1442,7 @@
     if (modal.hidden) return;
     modal.hidden = true;
     modal.classList.remove('is-active');
+    pageShell.forEach(function (el) { el.inert = false; });
     if (modalOpener && modalOpener.focus) modalOpener.focus();
   }
 
@@ -1535,6 +1628,22 @@
     summaryError.hidden = false;
     summaryErrorText.textContent = 'The ride could not be saved: ' + message;
   });
+  $('#ride-summary-download').addEventListener('click', function () {
+    // The server could not take the ride, so give the rider the exact payload
+    // save() would have posted. Nothing is lost with the tab.
+    const s = Ride.getState();
+    const id = s.summary && s.summary.id ? s.summary.id : 'ride';
+    const blob = new Blob([Ride.saveJSON()], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'niemandsland-' + id + '.json';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    toast('Ride data downloaded. It is the payload the server would have stored.');
+  });
   Ride.on('discarded', function () {
     toast('Ride discarded.');
   });
@@ -1560,6 +1669,9 @@
       return;
     }
     resumeBanner.hidden = true;
+    bannerDiscardAt = 0;
+    const discardLabel = $('span', $('#discard-ride'));
+    if (discardLabel) discardLabel.textContent = 'Discard';
     if (saved.routeId) {
       window.htmx.ajax('GET', '/routes/' + encodeURIComponent(saved.routeId), { target: '#route-result', swap: 'innerHTML' });
     }
@@ -1568,7 +1680,20 @@
       : 'Ride restored in the paused state. Check your trainer, then resume.');
   });
 
+  // The banner's discard is the only copy of a ride, so it arms first like
+  // the summary dialog's.
+  let bannerDiscardAt = 0;
   $('#discard-ride').addEventListener('click', function () {
+    const button = this;
+    const label = $('span', button);
+    if (!bannerDiscardAt) {
+      bannerDiscardAt = Date.now();
+      if (label) label.textContent = 'Really discard?';
+      return;
+    }
+    if (Date.now() - bannerDiscardAt < DISCARD_ARM_MS) return;
+    bannerDiscardAt = 0;
+    if (label) label.textContent = 'Discard';
     Ride.discardAutosave();
     resumeBanner.hidden = true;
   });

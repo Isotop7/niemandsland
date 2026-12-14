@@ -178,7 +178,12 @@ func NewStore(dir string) (*Store, error) {
 
 func (s *Store) path(id string) string { return filepath.Join(s.dir, id+".json") }
 
-// Save writes a route.
+// summaryPath is the small listing file next to a route. A route can be
+// hundreds of kilobytes of points; reading all of them to draw the list
+// makes every page load slower with each saved route.
+func (s *Store) summaryPath(id string) string { return filepath.Join(s.dir, id+".summary.json") }
+
+// Save writes a route and its listing file.
 func (s *Store) Save(r *Route) error {
 	if !ValidID(r.ID) {
 		return fmt.Errorf("invalid route ID %q", r.ID)
@@ -187,7 +192,15 @@ func (s *Store) Save(r *Route) error {
 	if err != nil {
 		return fmt.Errorf("encode route: %w", err)
 	}
-	return fsutil.WriteAtomic(s.path(r.ID), data)
+	if err := fsutil.WriteAtomic(s.path(r.ID), data); err != nil {
+		return err
+	}
+	// Best effort: List falls back to the full file, so a failed sidecar
+	// must not turn a saved route into an error.
+	if sum, err := json.Marshal(r.Summary()); err == nil {
+		_ = fsutil.WriteAtomic(s.summaryPath(r.ID), sum)
+	}
+	return nil
 }
 
 // Get loads a route by ID.
@@ -212,21 +225,44 @@ func (s *Store) Get(id string) (*Route, error) {
 	return &r, nil
 }
 
-// List returns the summaries of all routes, newest first. Unreadable files
-// are skipped so one bad file cannot hide the rest.
+// List returns the summaries of all routes, newest first. It reads the
+// small sidecar file, falling back to the full route for routes saved before
+// the sidecar existed. Unreadable files are skipped so one bad file cannot
+// hide the rest.
 func (s *Store) List() ([]Summary, error) {
 	entries, err := os.ReadDir(s.dir)
 	if err != nil {
 		return nil, fmt.Errorf("read route directory: %w", err)
 	}
 	out := make([]Summary, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".json") {
+		if e.IsDir() || !strings.HasSuffix(name, ".summary.json") {
+			continue
+		}
+		id := strings.TrimSuffix(name, ".summary.json")
+		if !ValidID(id) {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(s.dir, name))
+		if err != nil {
+			continue
+		}
+		var sum Summary
+		if err := json.Unmarshal(data, &sum); err != nil || sum.ID != id {
+			continue
+		}
+		seen[id] = true
+		out = append(out, sum)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || !strings.HasSuffix(name, ".json") || strings.HasSuffix(name, ".summary.json") {
 			continue
 		}
 		id := strings.TrimSuffix(name, ".json")
-		if !ValidID(id) {
+		if !ValidID(id) || seen[id] {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(s.dir, name))
@@ -258,6 +294,9 @@ func (s *Store) Delete(id string) error {
 			return ErrNotFound
 		}
 		return fmt.Errorf("delete route: %w", err)
+	}
+	if err := os.Remove(s.summaryPath(id)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("delete route summary: %w", err)
 	}
 	return nil
 }

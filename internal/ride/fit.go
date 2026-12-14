@@ -56,11 +56,13 @@ func EncodeFIT(r *Ride, s Summary) ([]byte, error) {
 	}
 	enc.WriteSession(fit.Session{LapStats: stats, NumLaps: 1, FirstLapIndex: 0, SubSport: subSport})
 	enc.WriteActivity(fit.Activity{
-		Timestamp:      lastTS,
-		TimerMS:        clampU32(s.TimerMS),
-		NumSessions:    1,
-		Type:           fit.ActivityTypeManual,
-		LocalTimestamp: lastTS + localOffsetSeconds(r.TimeZone, samples[len(samples)-1].TS),
+		Timestamp:   lastTS,
+		TimerMS:     clampU32(s.TimerMS),
+		NumSessions: 1,
+		Type:        fit.ActivityTypeManual,
+		// A negative offset is a normal value west of UTC; the FIT epoch is
+		// far enough from zero that the sum never wraps.
+		LocalTimestamp: clampU32(int64(lastTS) + localOffsetSeconds(r.TimeZone, samples[len(samples)-1].TS)),
 	})
 	return enc.Bytes(), nil
 }
@@ -149,8 +151,9 @@ func normalizeEvents(events []Event, firstMS, lastMS int64) []Event {
 }
 
 // localOffsetSeconds returns the UTC offset of the rider's time zone at
-// the end of the ride, for the activity's local timestamp.
-func localOffsetSeconds(zone string, unixMS int64) uint32 {
+// the end of the ride, for the activity's local timestamp. The offset can be
+// negative west of UTC.
+func localOffsetSeconds(zone string, unixMS int64) int64 {
 	loc := time.UTC
 	if zone != "" {
 		if l, err := time.LoadLocation(zone); err == nil {
@@ -158,10 +161,7 @@ func localOffsetSeconds(zone string, unixMS int64) uint32 {
 		}
 	}
 	_, offset := time.UnixMilli(unixMS).In(loc).Zone()
-	if offset < 0 {
-		return 0
-	}
-	return uint32(offset)
+	return int64(offset)
 }
 
 func serial() uint32 {

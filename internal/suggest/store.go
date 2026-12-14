@@ -2,8 +2,10 @@ package suggest
 
 import (
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"niemandsland/internal/geo"
@@ -109,13 +111,18 @@ func (s *Store) removeOrder(token string) {
 	}
 }
 
+// tokenFallback makes the fallback unique even when crypto/rand fails twice
+// in the same nanosecond.
+var tokenFallback atomic.Uint64
+
 // newToken is a random, unguessable handle for a suggestion set.
 func newToken() string {
 	var b [8]byte
 	if _, err := rand.Read(b[:]); err != nil {
-		// crypto/rand does not fail in practice; a predictable token is
-		// still only readable by the rider who generated it.
-		return hex.EncodeToString([]byte(time.Now().String()[:8]))
+		// crypto/rand does not fail in practice. A counter mixed with the
+		// clock still gives every set its own handle, unlike the truncated
+		// date the old fallback produced for a whole day.
+		binary.LittleEndian.PutUint64(b[:], uint64(time.Now().UnixNano())^tokenFallback.Add(1))
 	}
 	return hex.EncodeToString(b[:])
 }

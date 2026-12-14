@@ -17,6 +17,8 @@
   let scale = null;
   let focusDist = 0;
   let hoverListener = null;
+  // The listeners attached to the current SVG, so detach can remove them.
+  let bound = null;
 
   function x(dist) {
     return scale.x0 + SIM.clamp(dist / scale.length, 0, 1) * (scale.x1 - scale.x0);
@@ -28,6 +30,9 @@
 
   // Attach to the chart inside container (a route card).
   function attach(container, route) {
+    // A card replaced without an explicit detach must not keep the old SVG
+    // listeners alive.
+    detach();
     profile = route;
     svg = container.querySelector('svg[data-length]');
     wrap = container.querySelector('.chart');
@@ -52,14 +57,20 @@
     };
     tip = wrap.querySelector('.chart-tip');
     focusDist = 0;
-    svg.addEventListener('pointermove', onPointer);
-    svg.addEventListener('pointerleave', onLeave);
-    svg.addEventListener('keydown', onKey);
-    svg.addEventListener('blur', onLeave);
+    bound = { pointermove: onPointer, pointerleave: onLeave, keydown: onKey, blur: onLeave };
+    Object.keys(bound).forEach(function (evt) {
+      svg.addEventListener(evt, bound[evt]);
+    });
     setCursor(0, false);
   }
 
   function detach() {
+    if (svg && bound) {
+      Object.keys(bound).forEach(function (evt) {
+        svg.removeEventListener(evt, bound[evt]);
+      });
+    }
+    bound = null;
     profile = null;
     svg = null;
     wrap = null;

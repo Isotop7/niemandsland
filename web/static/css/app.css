@@ -276,6 +276,9 @@ body {
 }
 
 .hint {
+  /* The line is reserved whether or not there is a warning: buttons that
+     move under a rider's finger are worse than an empty line. */
+  min-height: 1.4em;
   margin: 12px 0 0;
   font-size: 14px;
   color: var(--nl-text-muted);
@@ -1695,7 +1698,8 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
 }
 
 .raw-legacy > summary {
-  min-height: 32px;
+  /* A touch target, like every other control in the panel. */
+  min-height: 44px;
   margin: 0;
   font-size: 12px;
   font-weight: 600;
@@ -2290,6 +2294,13 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
   border-radius: var(--nl-radius);
 }
 
+/* Touch zoom is off, but Leaflet still claims the whole gesture, so a
+   one-finger drag trapped the page and never scrolled it. Vertical drags
+   belong to the page; horizontal drags still pan the map. */
+.route-map.leaflet-touch-drag {
+  touch-action: pan-y;
+}
+
 .route-map:focus-visible {
   outline: 2px solid var(--nl-blue);
   outline-offset: 2px;
@@ -2849,5 +2860,29 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
 
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-value .num {
     font-size: 40px;
+  }
+}
+
+/* --- ride layout on phones and tablets -------------------------------
+   Below 1024px there is no cockpit; the page stacks. During a ride the
+   planner, the rides panel and the debug views still cost scrolling between
+   the live numbers and the controls, so they give way, and the metrics stay
+   at the top of the screen. The fixed ride buttons remain the way to pause
+   or finish. */
+
+@media (max-width: 1023px) {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .planner,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .rides,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #suggestions {
+    display: none;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: var(--nl-bg);
+    padding-bottom: 8px;
+    box-shadow: 0 8px 16px -12px var(--nl-shadow, rgba(0, 0, 0, 0.45));
   }
 }

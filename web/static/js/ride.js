@@ -16,6 +16,11 @@
   const CONTROL_MS = 1000;
   const AUTOSAVE_MS = 10000;
   const MIN_TIMER_MS = 1000;
+  // A save that never answers must not trap the cockpit in "Saving…".
+  const SAVE_TIMEOUT_MS = 15000;
+  // A trainer that stops notifying without dropping the link must not keep
+  // integrating its last speed into the distance.
+  const SENSOR_STALE_MS = 3000;
   // The settings' power for time estimates doubles as the reference power of
   // a ride without a trainer.
   const DEFAULT_REF_POWER = 150;
@@ -55,7 +60,9 @@
   // so stale numbers are never shown as live.
   const live = {
     speed: null, // km/h
+    speedAt: null, // when the speed was reported
     power: null, // W
+    powerAt: null, // when the power was reported
     cadence: null, // rpm from the trainer
     trainerHr: null, // bpm from the trainer
     energy: null, // kcal
@@ -63,6 +70,14 @@
     strapHr: null, // bpm from the heart rate strap
     sensorCadence: null, // rpm from a cadence sensor
   };
+
+  function fresh(at, now) {
+    return at != null && (now == null ? Date.now() : now) - at <= SENSOR_STALE_MS;
+  }
+
+  // Reported once per failure streak, so a ride nothing can save does not
+  // hide the fact that it is no longer recoverable.
+  let autosaveFailed = false;
 
   const state = {
     // finished waits for the rider to save or discard the ride.
@@ -101,6 +116,12 @@
     profileSeconds: 0,
     simUnsupported: false,
     controlError: '',
+    // One control exchange at a time; the trainer is polled once a second and
+    // a slow answer must not stack a queue behind it.
+    controlInFlight: false,
+    // The last command actually acknowledged, so an unchanged target is not
+    // re-sent and does not need an indication.
+    lastControlKey: null,
     resumeRouteId: null,
     // Why the ride ended and what it recorded: frozen when finish() runs, so
     // the summary in the dialog is what gets saved even minutes later.
@@ -111,6 +132,28 @@
   function round(v, digits) {
     const f = Math.pow(10, digits);
     return Math.round(v * f) / f;
+  }
+
+  // The server's ID shape (YYYYMMDD-HHMMSS-xxxx, UTC). Choosing it here once
+  // per ride makes a retried save idempotent instead of a second ride.
+  function newRideID(ms) {
+    const d = new Date(ms || Date.now());
+    function pad(n) {
+      return (n < 10 ? '0' : '') + n;
+    }
+    const stamp = String(d.getUTCFullYear()) + pad(d.getUTCMonth() + 1) + pad(d.getUTCDate())
+      + '-' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds());
+    const bytes = [0, 0];
+    if (root.crypto && typeof root.crypto.getRandomValues === 'function') {
+      bytes[0] = root.crypto.getRandomValues(new Uint8Array(1))[0];
+      bytes[1] = root.crypto.getRandomValues(new Uint8Array(1))[0];
+    } else {
+      bytes[0] = Math.floor(Math.random() * 256);
+      bytes[1] = Math.floor(Math.random() * 256);
+    }
+    return stamp + '-' + bytes.map(function (b) {
+      return (b < 16 ? '0' : '') + b.toString(16);
+    }).join('');
   }
 
   function isReference() {
@@ -149,8 +192,10 @@
 
   function currentSpeed() {
     if (isReference()) return referenceSpeed();
-    if (live.speed != null) return live.speed / 3.6;
-    if (live.power != null && live.power > 0) {
+    // A stale reading is absent: the trainer stopped notifying, so the
+    // distance must not keep growing at the last speed.
+    if (live.speed != null && fresh(live.speedAt)) return live.speed / 3.6;
+    if (live.power != null && live.power > 0 && fresh(live.powerAt)) {
       const grade = targetGrade() || 0;
       return SIM.virtualSpeed(live.power, grade, settings.riderKg + settings.bikeKg, settings.crr, settings.cw);
     }
@@ -239,8 +284,10 @@
       s.speed = round(referenceSpeed(), 3);
       s.power = Math.round(state.refPowerW);
     } else {
-      if (live.speed != null || live.power != null) s.speed = round(currentSpeed(), 3);
-      if (live.power != null) s.power = Math.round(live.power);
+      const speedFresh = live.speed != null && fresh(live.speedAt, ts);
+      const powerFresh = live.power != null && fresh(live.powerAt, ts);
+      if (speedFresh || powerFresh) s.speed = round(currentSpeed(), 3);
+      if (powerFresh) s.power = Math.round(live.power);
     }
     const cadence = currentCadence();
     if (cadence != null) s.cadence = Math.round(cadence);
@@ -260,11 +307,23 @@
     emit('control-error', state.controlError);
   }
 
+  // Skip a command whose target has not changed since the last acknowledged
+  // one: fewer writes, fewer indications to lose, quieter debug log.
+  async function sendControl(key, write) {
+    if (state.lastControlKey === key) return;
+    await write();
+    state.lastControlKey = key;
+  }
+
   async function applyControl() {
     // A reference ride never drives a trainer, even if one connects mid-ride.
     if (isReference()) return;
     const cap = BLE.capabilities();
     if (!cap.connected || !cap.controlPoint) return;
+    // A write that is still waiting for its indication must not collect a
+    // second one; the next tick tries again.
+    if (state.controlInFlight) return;
+    state.controlInFlight = true;
     state.lastControlAt = Date.now();
     try {
       const wanted = wantedGrade();
@@ -275,10 +334,13 @@
         // Ease towards the target so the resistance never jumps.
         state.sentGrade = state.sentGrade == null ? wanted : state.sentGrade + (wanted - state.sentGrade) * 0.6;
         if (cap.simulation && !state.simUnsupported) {
+          // 0.01 % is the protocol resolution; a coarser write loses part
+          // of a 10 W step at speed.
+          const grade = round(state.sentGrade, 2);
           try {
-            // 0.01 % is the protocol resolution; a coarser write loses part
-            // of a 10 W step at speed.
-            await BLE.control.setSimulation(0, round(state.sentGrade, 2), settings.crr, settings.cw);
+            await sendControl('sim:' + grade + ':' + settings.crr + ':' + settings.cw, function () {
+              return BLE.control.setSimulation(0, grade, settings.crr, settings.cw);
+            });
           } catch (err) {
             if (/not supported/i.test(err.message)) {
               // Remember the refusal and fall back to resistance below.
@@ -290,20 +352,49 @@
         }
         if (!cap.simulation || state.simUnsupported) {
           if (!cap.resistance) throw new Error('This trainer accepts no resistance commands.');
-          const level = SIM.resistanceForGrade(state.sentGrade, limits, 0, 10);
-          await BLE.control.setResistance(round(level, 1));
+          const level = round(resistanceLevel(state.sentGrade, limits, cap), 1);
+          await sendControl('res:' + level, function () {
+            return BLE.control.setResistance(level);
+          });
         }
       } else if (state.mode === 'erg') {
         if (!cap.power) throw new Error('This trainer has no power target.');
-        await BLE.control.setPower(state.ergTarget);
+        const range = powerRange(cap);
+        const watts = SIM.clamp(state.ergTarget, range.lo, range.hi);
+        await sendControl('erg:' + watts, function () {
+          return BLE.control.setPower(watts);
+        });
       } else {
         if (!cap.resistance) throw new Error('This trainer has no resistance target.');
-        await BLE.control.setResistance(state.resistance);
+        await sendControl('res:' + state.resistance, function () {
+          return BLE.control.setResistance(state.resistance);
+        });
       }
       state.controlError = '';
     } catch (err) {
       reportControlError(err);
+    } finally {
+      state.controlInFlight = false;
     }
+  }
+
+  // The resistance range the trainer reports, or the FTMS default when it
+  // reports none. A 0-100 trainer must not be driven on 0-10.
+  function resistanceRange(cap) {
+    const r = cap.ranges && cap.ranges.resistance;
+    if (r && r.max > r.min) return { lo: r.min, hi: r.max };
+    return { lo: 0, hi: 25.5 };
+  }
+
+  function powerRange(cap) {
+    const r = cap.ranges && cap.ranges.power;
+    if (r && r.max > r.min) return { lo: Math.max(0, r.min), hi: r.max };
+    return { lo: 0, hi: 2000 };
+  }
+
+  function resistanceLevel(grade, limits, cap) {
+    const range = resistanceRange(cap);
+    return SIM.resistanceForGrade(grade, limits, range.lo, range.hi);
   }
 
   // Flat and free: 0 % grade and no wind, or no resistance on a trainer
@@ -313,6 +404,9 @@
     if (cap.simulation && !state.simUnsupported) await BLE.control.setSimulation(0, 0, settings.crr, settings.cw);
     else if (cap.resistance) await BLE.control.setResistance(0);
     state.sentGrade = null;
+    // The trainer is somewhere else now, so the next target is never a
+    // duplicate of the last acknowledged one.
+    state.lastControlKey = null;
   }
 
   async function applyNeutral() {
@@ -363,8 +457,10 @@
     const wallDt = Math.max(0, (now - state.lastWall) / 1000);
     const dt = Math.min(wallDt, 2);
     state.lastWall = now;
+    // Elapsed follows the wall clock; moving time uses the same capped step
+    // as the distance, so a stalled tick cannot make average speed wrong.
     state.elapsedMs += wallDt * 1000;
-    state.timerMs += wallDt * 1000;
+    state.timerMs += dt * 1000;
     state.dist += currentSpeed() * dt;
     // The workout clock is moving time in free mode: a pause freezes it and
     // another mode suspends it.
@@ -391,13 +487,21 @@
 
   function setRoute(route) {
     const next = route || null;
-    // A restored ride asks for its route again by id; that must not undo the
-    // trim it was paused with.
-    const same = next && next.id && (next.id === state.resumeRouteId || (state.route && state.route.id === next.id));
+    // A running or paused ride keeps the route it started on. The one
+    // exception is the restored ride asking for its own route: that fills in
+    // the route it was paused without and must not undo its trim.
+    const paused = state.status === 'paused';
+    const resume = paused && state.route == null && next && next.id && next.id === state.resumeRouteId;
+    // The same route, or the restored ride's own route coming back: neither
+    // is a route swap, so neither resets the trim.
+    const same = next && next.id && ((state.route && next.id === state.route.id)
+      || (state.route == null && next.id === state.resumeRouteId));
+    if (state.status !== 'idle' && !resume && !(paused && same)) return false;
     state.route = next;
     if (!state.route) state.resumeRouteId = null;
     if (!same) resetTrim();
     emit('route', state.route);
+    return true;
   }
 
   function setMode(mode) {
@@ -444,13 +548,17 @@
   }
 
   function setErgTarget(watts) {
-    state.ergTarget = SIM.clamp(Math.round(watts), 0, 2000);
+    // The trainer's own range decides what is accepted; a target above its
+    // maximum would be refused every second.
+    const range = powerRange(BLE.capabilities());
+    state.ergTarget = SIM.clamp(Math.round(watts), range.lo, range.hi);
     if (state.status === 'running' && state.mode === 'erg') applyControl();
     emit('target', state.ergTarget);
   }
 
   function setResistance(level) {
-    state.resistance = SIM.clamp(round(level, 1), 0, 25.5);
+    const range = resistanceRange(BLE.capabilities());
+    state.resistance = SIM.clamp(round(level, 1), range.lo, range.hi);
     if (state.status === 'running' && state.mode === 'free') applyControl();
     emit('target', state.resistance);
   }
@@ -537,6 +645,8 @@
     state.stats = SIM.newStats();
     state.sentGrade = null;
     state.controlError = '';
+    state.controlInFlight = false;
+    state.lastControlKey = null;
     state.lastSampleAt = 0;
     state.lastControlAt = 0;
     state.lastAutosaveAt = 0;
@@ -595,11 +705,10 @@
   function resume() {
     if (state.status !== 'paused') return;
     if (state.mode === 'route' && !state.route) {
-      // The route of a restored ride could not be loaded. A reference ride
-      // cannot fall back to a free ride, which needs a trainer.
-      if (isReference()) throw new Error('The route of this ride is not loaded.');
-      state.mode = 'free';
-      emit('mode', 'free');
+      // The route of a restored ride could not be loaded. Falling back to a
+      // free ride would save the same samples under another name, so the
+      // ride waits until its route is back or it is discarded.
+      throw new Error('The route of this ride is not loaded. Load it again or discard the ride.');
     }
     state.status = 'running';
     // After a pause the trainer is at the flat again, so ramp back up.
@@ -608,6 +717,9 @@
     state.lastWall = now;
     state.lastSampleAt = now;
     state.lastControlAt = 0;
+    // The trainer was neutralised for the pause; the first target after the
+    // resume must go out even if it matches the pre-pause one.
+    state.lastControlKey = null;
     pushEvent('start', now);
     if (!isReference()) {
       BLE.control.start().catch(function () {});
@@ -631,6 +743,7 @@
     // dialog can stay open while a route swaps or the settings change.
     const sum = state.summary || {};
     return {
+      id: sum.id || '',
       name: sum.name || rideName(),
       routeId: sum.routeId || '',
       routeName: sum.routeName || '',
@@ -688,6 +801,8 @@
     }
     state.finishReason = reason === 'route' || reason === 'profile' ? reason : 'manual';
     state.summary = summarize(state.finishReason);
+    // One ID per ride, kept across retries of the save.
+    state.summary.id = newRideID(state.startedAt || Date.now());
     autosave();
     emit('finished', state.summary);
     emit('change', state.status);
@@ -714,12 +829,20 @@
     // the ride is being saved. A reference ride never touched the trainer.
     if (!isReference()) resetTrainer();
 
+    // A server or network that never answers must not leave the cockpit in
+    // "Saving…": abort and take the save-error path like any other failure.
+    const controller = typeof root.AbortController === 'function' ? new root.AbortController() : null;
+    const timer = setTimeout(function () {
+      if (controller) controller.abort();
+    }, SAVE_TIMEOUT_MS);
     try {
       const res = await fetch('/api/rides', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload()),
+        signal: controller ? controller.signal : undefined,
       });
+      clearTimeout(timer);
       let data = {};
       try {
         data = await res.json();
@@ -740,13 +863,24 @@
       emit('change', state.status);
       return true;
     } catch (err) {
-      // Keep everything so the rider can try again or discard.
+      clearTimeout(timer);
+      // Keep everything so the rider can try again (same ride ID, so the
+      // server stores it once) or download it.
       state.status = 'finished';
       autosave();
-      emit('save-error', err.message || String(err));
+      const message = err && err.name === 'AbortError'
+        ? 'The save timed out. The ride is still here: try again or download it.'
+        : (err.message || String(err));
+      emit('save-error', message);
       emit('change', state.status);
       return false;
     }
+  }
+
+  // The ride exactly as save() posts it, for download when the server cannot
+  // be reached.
+  function saveJSON() {
+    return JSON.stringify(payload(), null, 2);
   }
 
   function discard() {
@@ -789,8 +923,14 @@
         samples: state.samples,
         events: state.events,
       }));
+      autosaveFailed = false;
     } catch (err) {
-      // Storage may be full or disabled; the ride simply is not recoverable.
+      // Storage may be full or disabled. The ride is still in memory, but a
+      // reload would lose it; say so instead of failing silently.
+      if (!autosaveFailed) {
+        autosaveFailed = true;
+        emit('autosave-error', err);
+      }
     }
   }
 
@@ -910,13 +1050,15 @@
       maxSpeed: speed.max,
       live: {
         // A reference ride shows what the simulation produces, not a trainer
-        // reading, and nothing before it starts.
-        power: reference ? (riding ? state.refPowerW : null) : live.power,
+        // reading, and nothing before it starts. A stale trainer reading is
+        // shown as absent, like the distance treats it.
+        power: reference ? (riding ? state.refPowerW : null)
+          : (live.power != null && fresh(live.powerAt) ? live.power : null),
         hr: currentHr(),
         cadence: currentCadence(),
         speed: reference
           ? (state.status === 'running' ? round(referenceSpeed() * 3.6, 1) : null)
-          : live.speed,
+          : (live.speed != null && fresh(live.speedAt) ? live.speed : null),
         resistance: reference ? null : live.resistance,
         energy: reference ? null : live.energy,
       },
@@ -938,8 +1080,14 @@
 
   BLE.on('bike', function (e) {
     const d = e.data;
-    if (d.present.speed) live.speed = d.speed;
-    if (d.present.power) live.power = d.power;
+    if (d.present.speed) {
+      live.speed = d.speed;
+      live.speedAt = Date.now();
+    }
+    if (d.present.power) {
+      live.power = d.power;
+      live.powerAt = Date.now();
+    }
     if (d.present.cadence) live.cadence = d.cadence;
     if (d.present.heartRate) live.trainerHr = d.heartRate;
     if (d.present.resistance) live.resistance = d.resistance;
@@ -958,7 +1106,10 @@
     if (e.state === 'on' || e.state === 'connecting') return;
     if (e.kind === 'trainer') {
       live.speed = live.power = live.cadence = live.trainerHr = live.energy = live.resistance = null;
+      live.speedAt = live.powerAt = null;
       state.sentGrade = null;
+      // A reconnected trainer lost its targets with the link.
+      state.lastControlKey = null;
       // A reference ride does not depend on the trainer; only a trainer ride
       // has to stop when it drops.
       if (state.status === 'running' && !isReference()) {
@@ -992,6 +1143,7 @@
     finish: finish,
     keepRiding: keepRiding,
     save: save,
+    saveJSON: saveJSON,
     discard: discard,
     loadAutosave: loadAutosave,
     restore: restore,

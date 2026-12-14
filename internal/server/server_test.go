@@ -1,6 +1,8 @@
 package server
 
 import (
+	"archive/zip"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -9,11 +11,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"niemandsland/internal/fit"
+	"niemandsland/internal/fittest"
 	"niemandsland/internal/geo"
 	"niemandsland/internal/settings"
 )
@@ -924,6 +930,252 @@ func TestRideLifecycle(t *testing.T) {
 	fitResp.Body.Close()
 	if fitResp.StatusCode != http.StatusNotFound {
 		t.Errorf("fit after delete: HTTP %d", fitResp.StatusCode)
+	}
+}
+
+// The file the server hands out is what reaches Strava: decode it with the
+// independent reader and check the numbers the rider expects to see.
+func TestRideFITContents(t *testing.T) {
+	srv, _ := newTestApp(t)
+	resp, body := postRide(t, srv, ridePayload())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("save: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	fitResp, err := srv.Client().Get(srv.URL + "/rides/" + created.ID + "/fit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(fitResp.Body)
+	fitResp.Body.Close()
+	msgs := fittest.Parse(t, data)
+
+	// Every sample is a record with its position, power and distance.
+	records := fittest.Data(msgs, 20)
+	if len(records) != 10 {
+		t.Fatalf("%d records, want 10", len(records))
+	}
+	for i, rec := range records {
+		if got, want := rec.U16(t, 7), uint16(200); got != want {
+			t.Errorf("record %d power = %d, want %d", i, got, want)
+		}
+		if got, want := rec.U32(t, 5), uint32(i*8*100); got != want {
+			t.Errorf("record %d distance = %d cm, want %d", i, got, want)
+		}
+		wantLat := int32(math.Round((49.41461 + float64(i)*0.0001) * (1 << 31) / 180))
+		if got := rec.I32(t, 0); got != wantLat {
+			t.Errorf("record %d lat = %d, want %d", i, got, wantLat)
+		}
+	}
+
+	// The session carries the totals Strava shows.
+	sessions := fittest.Data(msgs, 18)
+	if len(sessions) != 1 {
+		t.Fatalf("%d sessions, want 1", len(sessions))
+	}
+	session := sessions[0]
+	if got, want := session.U32(t, 9), uint32(72*100); got != want {
+		t.Errorf("total_distance = %d, want %d", got, want)
+	}
+	if got, want := session.U32(t, 8), uint32(9000); got != want {
+		t.Errorf("total_timer_time = %d, want %d", got, want)
+	}
+	if got, want := session.U16(t, 20), uint16(200); got != want {
+		t.Errorf("avg_power = %d, want %d", got, want)
+	}
+	// A ride with a track is virtual: Strava draws the map and keeps it out
+	// of the indoor activities.
+	if got, want := session.U8(t, 6), uint8(fit.SubSportVirtualActivity); got != want {
+		t.Errorf("sub_sport = %d, want %d", got, want)
+	}
+
+	// The activity's local timestamp is the last sample in the rider's zone.
+	activities := fittest.Data(msgs, 34)
+	if len(activities) != 1 {
+		t.Fatalf("%d activities, want 1", len(activities))
+	}
+	utc := fit.Timestamp((1765560000000 + 9000) / 1000)
+	if got, want := activities[0].U32(t, 5), utc+3600; got != want {
+		t.Errorf("local_timestamp = %d, want %d (Berlin summer time)", got, want)
+	}
+}
+
+func TestRidesExportZip(t *testing.T) {
+	srv, _ := newTestApp(t)
+	for i := 0; i < 2; i++ {
+		payload := ridePayload()
+		payload["name"] = fmt.Sprintf("Ride %d", i)
+		payload["id"] = fmt.Sprintf("20251212-17200%d-abc1", i)
+		samples := payload["samples"].([]map[string]any)
+		start := int64(1765560000000 + i*3600000)
+		for j := range samples {
+			samples[j]["ts"] = start + int64(j)*1000
+		}
+		payload["events"] = []map[string]any{{"ts": start, "type": "start"}, {"ts": start + 9000, "type": "stop"}}
+		if resp, body := postRide(t, srv, payload); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("save %d: HTTP %d\n%s", i, resp.StatusCode, body)
+		}
+	}
+
+	resp, err := srv.Client().Get(srv.URL + "/rides/export.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/zip" {
+		t.Fatalf("HTTP %d, %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	if got := resp.Header.Get("Content-Disposition"); got != `attachment; filename="niemandsland-rides.zip"` {
+		t.Errorf("Content-Disposition = %q", got)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(rc)
+		rc.Close()
+		files[f.Name] = b
+	}
+	if len(files) != 4 {
+		t.Fatalf("zip holds %d files, want 4: %v", len(files), files)
+	}
+	for i := 0; i < 2; i++ {
+		id := fmt.Sprintf("20251212-17200%d-abc1", i)
+		fit, ok := files[id+".fit"]
+		if !ok || len(fit) < 12 || string(fit[8:12]) != ".FIT" {
+			t.Errorf("%s.fit is missing or not a FIT file", id)
+		}
+		meta, ok := files[id+".json"]
+		if !ok {
+			t.Errorf("%s.json is missing", id)
+		}
+		var sum map[string]any
+		if err := json.Unmarshal(meta, &sum); err != nil || sum["id"] != id {
+			t.Errorf("%s.json = %s, %v", id, meta, err)
+		}
+	}
+}
+
+func TestRideListIsNotCapped(t *testing.T) {
+	srv, _ := newTestApp(t)
+	for i := 0; i < 11; i++ {
+		payload := ridePayload()
+		payload["id"] = fmt.Sprintf("20251212-%06d-abcd", 120000+i)
+		start := int64(1765560000000 + i*3600000)
+		for j, s := range payload["samples"].([]map[string]any) {
+			s["ts"] = start + int64(j)*1000
+		}
+		payload["events"] = []map[string]any{{"ts": start, "type": "start"}, {"ts": start + 9000, "type": "stop"}}
+		if resp, body := postRide(t, srv, payload); resp.StatusCode != http.StatusCreated {
+			t.Fatalf("save %d: HTTP %d\n%s", i, resp.StatusCode, body)
+		}
+	}
+	list := read(t, do(t, srv, http.MethodGet, "/partials/rides", nil))
+	if got := strings.Count(list, `class="ride-item"`); got != 11 {
+		t.Errorf("rides list shows %d rides, want all 11", got)
+	}
+}
+
+func TestSettingsSaveFailureIsFormWide(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := newTestAppIn(t, dir)
+	// Replace the settings file with a directory: the app still runs, but
+	// the next save cannot rename over it.
+	path := filepath.Join(dir, "settings.json")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{
+		"riderKg": {"75"}, "bikeKg": {"10"}, "maxGrade": {"10"},
+		"crr": {"0.004"}, "estPowerW": {"150"}, "brouterUrl": {"https://example.com/brouter"},
+	}
+	body := read(t, do(t, srv, http.MethodPost, "/settings", form))
+	if !strings.Contains(body, "could not be saved") {
+		t.Errorf("save failure is not shown:\n%s", body)
+	}
+	if strings.Contains(body, `id="set-brouter-error"`) {
+		t.Errorf("save failure is blamed on the BRouter field:\n%s", body)
+	}
+}
+
+func TestRideSaveRetryIsIdempotent(t *testing.T) {
+	srv, _ := newTestApp(t)
+	payload := ridePayload()
+	payload["id"] = "20251212-172000-abc1"
+
+	resp, body := postRide(t, srv, payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("first save: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	var first struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.ID != payload["id"] {
+		t.Fatalf("stored ID = %q, want the chosen one", first.ID)
+	}
+
+	// The response was lost; the browser retries the same ride.
+	resp, body = postRide(t, srv, payload)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("retry: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	var retried struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &retried); err != nil || retried.ID != first.ID {
+		t.Fatalf("retry id = %q, %v", retried.ID, err)
+	}
+	if list := read(t, do(t, srv, http.MethodGet, "/partials/rides", nil)); strings.Count(list, `class="ride-item"`) != 1 {
+		t.Errorf("retry stored a second ride:\n%s", list)
+	}
+
+	// The same ID from a different ride is not that ride: it gets a new ID
+	// rather than overwriting the stored one.
+	other := ridePayload()
+	other["id"] = payload["id"]
+	other["name"] = "Morning ride"
+	firstSample := other["samples"].([]map[string]any)[0]
+	firstSample["ts"] = 1765563600000
+	other["events"] = []map[string]any{{"ts": 1765563600000, "type": "start"}, {"ts": 1765563609000, "type": "stop"}}
+	for i, s := range other["samples"].([]map[string]any) {
+		s["ts"] = 1765563600000 + i*1000
+	}
+	resp, body = postRide(t, srv, other)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("collision: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	var collided struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &collided); err != nil || collided.ID == first.ID {
+		t.Fatalf("collision reused the stored ID: %q, %v", collided.ID, err)
+	}
+
+	// A malformed ID is rejected like any other bad payload.
+	bad := ridePayload()
+	bad["id"] = "../../etc/passwd"
+	resp, body = postRide(t, srv, bad)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("bad id: HTTP %d\n%s", resp.StatusCode, body)
 	}
 }
 

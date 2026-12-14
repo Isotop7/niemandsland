@@ -62,6 +62,8 @@
       wantReconnect: false,
       attempts: 0,
       timer: null,
+      // Set while a disconnect waits for the trainer's reset answer.
+      closing: false,
     };
   }
 
@@ -235,7 +237,9 @@
       const timer = setTimeout(function () {
         waiting.delete(op);
         trace('control', '', null, 'op ' + hex2(op) + ': no response after ' + RESPONSE_TIMEOUT + ' ms');
-        resolve({ ok: true, timeout: true, resultName: 'no response' });
+        // A command the trainer never acknowledged did not succeed. Callers
+        // must be able to tell, or the grade silently falls behind.
+        resolve({ ok: false, timeout: true, resultName: 'no response' });
       }, RESPONSE_TIMEOUT);
       waiting.set(op, { resolve: resolve, timer: timer });
     });
@@ -289,7 +293,7 @@
   async function writeNow(bytes, label) {
     const d = devices.trainer;
     const ch = d.chars.control;
-    if (d.state !== 'on' || !ch) {
+    if ((d.state !== 'on' && !d.closing) || !ch) {
       trace('control', 'tx', bytes, label + ': refused, trainer not ready');
       throw new Error('The trainer is not ready.');
     }
@@ -565,6 +569,7 @@
     }
     d.chars = {};
     d.server = null;
+    d.closing = false;
     if (!d.wantReconnect) {
       setState(d, 'off', '');
       return;
@@ -574,13 +579,15 @@
   }
 
   function scheduleReconnect(d) {
-    if (d.attempts >= RECONNECT_DELAYS.length) {
-      trace('state', '', null, 'reconnect given up', { kind: d.kind, attempts: d.attempts });
-      setState(d, 'error', 'Connection lost. Connect again to continue.');
-      return;
-    }
-    const delay = RECONNECT_DELAYS[d.attempts];
+    // Keep trying at the last delay instead of giving up: the rider is on
+    // the bike and the granted device is still known, so a trainer that
+    // wakes late reconnects without the chooser.
+    const delay = RECONNECT_DELAYS[Math.min(d.attempts, RECONNECT_DELAYS.length - 1)];
     d.attempts += 1;
+    if (d.attempts === RECONNECT_DELAYS.length + 1) {
+      trace('state', '', null, 'reconnect continuing at the last delay', { kind: d.kind, attempts: d.attempts });
+      setState(d, 'error', 'Connection lost, retrying every ' + delay / 1000 + ' s.');
+    }
     trace('state', '', null, 'reconnect scheduled', { kind: d.kind, attempt: d.attempts, delay: delay });
     clearTimeout(d.timer);
     d.timer = setTimeout(async function () {
@@ -592,6 +599,9 @@
       } catch (err) {
         trace('error', '', null, 'reconnect attempt failed', { kind: d.kind, error: errText(err) });
         if (!d.device || !d.wantReconnect) return;
+        // openTrainer left the state at connecting; the attempt failed, so
+        // say so before scheduling the next one.
+        setState(d, 'error', 'Connection lost, retrying…');
         scheduleReconnect(d);
       }
     }, delay);
@@ -605,13 +615,20 @@
     d.attempts = 0;
     clearTimeout(d.timer);
     if (d.kind === 'trainer' && d.state === 'on' && d.chars.control) {
-      // Hand the trainer back in a neutral state before letting go.
+      // Hand the trainer back in a neutral state before letting go. The link
+      // must stay usable until the reset is answered, so the state only
+      // changes to off afterwards; setting it first made the queued write
+      // fail with "The trainer is not ready" and left the resistance on.
+      d.closing = true;
       control.reset().catch(function (err) {
         trace('control', '', null, 'reset before disconnect failed', { error: errText(err) });
       }).then(function () {
         if (d.server && d.server.connected) d.server.disconnect();
+        d.chars = {};
+        d.server = null;
+        d.closing = false;
+        setState(d, 'off', '');
       });
-      setState(d, 'off', '');
       return;
     }
     if (d.server && d.server.connected) d.server.disconnect();

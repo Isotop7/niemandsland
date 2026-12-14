@@ -97,6 +97,20 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
+func TestSummarizeClampsTinyMovingTime(t *testing.T) {
+	// A timer under a second with 72 m recorded would otherwise report an
+	// average speed of 72 m/s or more in the stored summary.
+	r := sampleRide()
+	r.TimerMS = 1
+	s, err := Summarize(r, "id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.AvgSpeed != 0 {
+		t.Errorf("average speed = %v m/s, want 0 for a sub-second timer", s.AvgSpeed)
+	}
+}
+
 func TestSummarizeUsesTrainerEnergy(t *testing.T) {
 	r := sampleRide()
 	for i := range r.Samples {
@@ -425,30 +439,35 @@ func TestEncodeFITMixedPositionIsVirtual(t *testing.T) {
 }
 
 func TestEncodeFITLocalTimestamp(t *testing.T) {
-	loc, err := time.LoadLocation("Europe/Berlin")
-	if err != nil {
-		t.Skip("time zone database not available")
+	// East and west of UTC: a negative offset must be applied, not dropped.
+	for _, zone := range []string{"Europe/Berlin", "America/New_York"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Skip("time zone database not available")
+		}
+		r := sampleRide()
+		r.TimeZone = zone
+		s, _ := Summarize(r, "id")
+		data, err := EncodeFIT(r, s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		act := fittest.Data(fittest.Parse(t, data), 34)[0]
+		_, offset := time.UnixMilli(baseMS + 9000).In(loc).Zone()
+		if got, want := act.U32(t, 5), fit.Timestamp(baseMS/1000+9)+uint32(offset); got != want {
+			t.Errorf("%s: local_timestamp = %d, want %d (offset %d s)", zone, got, want, offset)
+		}
 	}
+
 	r := sampleRide()
-	r.TimeZone = "Europe/Berlin"
+	// An unknown zone must not break the file.
+	r.TimeZone = "Mars/Olympus"
 	s, _ := Summarize(r, "id")
 	data, err := EncodeFIT(r, s)
 	if err != nil {
 		t.Fatal(err)
 	}
 	act := fittest.Data(fittest.Parse(t, data), 34)[0]
-	_, offset := time.UnixMilli(baseMS + 9000).In(loc).Zone()
-	if got, want := act.U32(t, 5), fit.Timestamp(baseMS/1000+9)+uint32(offset); got != want {
-		t.Errorf("local_timestamp = %d, want %d (offset %d s)", got, want, offset)
-	}
-
-	// An unknown zone must not break the file.
-	r.TimeZone = "Mars/Olympus"
-	data, err = EncodeFIT(r, s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	act = fittest.Data(fittest.Parse(t, data), 34)[0]
 	if got, want := act.U32(t, 5), fit.Timestamp(baseMS/1000+9); got != want {
 		t.Errorf("local_timestamp with unknown zone = %d, want %d", got, want)
 	}
@@ -588,6 +607,38 @@ func TestStore(t *testing.T) {
 	// The second ride (summary + FIT) plus the two junk files.
 	if entries, _ := os.ReadDir(dir); len(entries) != 4 {
 		t.Errorf("directory holds %d entries after delete, want 4", len(entries))
+	}
+}
+
+func TestStoreHonoursChosenID(t *testing.T) {
+	st, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := sampleRide()
+	r.ID = "20251212-172000-abc1"
+	sum, err := st.Save(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.ID != r.ID {
+		t.Fatalf("stored ID = %q, want the chosen %q", sum.ID, r.ID)
+	}
+
+	// A retry of the same save does not overwrite the stored ride; the
+	// handler reads it back instead.
+	retry := sampleRide()
+	retry.ID = r.ID
+	retry.Name = "Different name"
+	if _, err := st.Save(retry); !errors.Is(err, ErrExists) {
+		t.Fatalf("retry = %v, want ErrExists", err)
+	}
+	got, err := st.Get(r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Name != sum.Name {
+		t.Errorf("stored ride was overwritten: name %q, want %q", got.Name, sum.Name)
 	}
 }
 

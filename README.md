@@ -17,12 +17,12 @@ Built for Van Rysel D100, but speaks standard Bluetooth Fitness Machine Service,
   - *Route*: trainer simulate gradient of route at your position.
   - *ERG*: hold target power.
   - *Free*: hold resistance level, or follow one of two time-based grade profiles: *Rolling hills* (flat and climb blocks for set duration) and *Staged intervals* (flat, rising or pyramid, with optional warm-up and cool-down). Workout end by itself and is saved.
-- **Sensors**: heart rate strap (Bluetooth HRS), optional cadence sensor (CSC). Every field trainer send shown, raw packets one click away.
+- **Sensors**: heart rate strap (Bluetooth HRS), optional cadence sensor (CSC). Every field the trainer sends is shown in the *Bluetooth data* panel, with raw packets under *Older packet views*.
 - **Recording**: one sample per second. Ride end → server write FIT file; download it, upload to Strava.
 - **Map**: route on OpenStreetMap tiles, with start, finish, your position. The dark theme inverts the tile pane. Zoom set in metres (100 m up to 50 km, or whole route), stay there while map follow you.
 - **Time estimate**: route card show how long route take at power set in settings. Same power play the route at reference power.
 - **Favourite places**: star next to From, Via or To saves place in that field; same star later fills any of the three fields with it.
-- **Extras**: saved routes, ride list, autosave in browser so reload not lose ride, screen wake lock while riding.
+- **Extras**: saved routes, full ride list with a ZIP export of every FIT and summary, autosave in browser so reload not lose ride, screen wake lock while riding.
 
 ## Requirements
 
@@ -57,7 +57,7 @@ task build
 | `-cert` | `data/tls/cert.pem` | TLS certificate file |
 | `-key` | `data/tls/key.pem` | TLS private key file |
 
-App no login, so keep on localhost. Reach from phone on same network: start with `-addr 0.0.0.0:8443`, open `https://<ip>:8443`; generated certificate cover this machine's addresses, phone warn about it. Use certificate browser already trust? Pass own with `-cert` and `-key`.
+App has no login. Anyone who can reach its address can read, delete and change everything: rides, routes, settings, and the BRouter address the server fetches from. Keep it on localhost or a network you trust. Reach from phone on same network: start with `-addr 0.0.0.0:8443`, open `https://<ip>:8443`; generated certificate cover the addresses of the machine running the app, phone warn about it. Use certificate browser already trust? Pass own with `-cert` and `-key`, or put reverse proxy in front and let it end TLS.
 
 `task` list everything else: `build`, `test`, `test:js`, `check`, `e2e`, `trust`, `untrust`, `clean`. Run tasks take `ADDR` and `DATA` variables, e.g. `task run ADDR=0.0.0.0:8443`. Without go-task installed, use `go` commands shown here.
 
@@ -70,7 +70,7 @@ docker run --rm -p 8443:8443 -v "$PWD/data:/data" niemandsland
 
 Image build static binary, serve on `0.0.0.0:8443` and keep rides, routes, settings and certificate in `/data`. Mount that directory, or loses everything with the container.
 
-App still serve HTTPS only: from another machine browser warn about the self-signed certificate. Web Bluetooth need secure context, so accept the warning (or pass own certificate with `-cert` and `-key`, or put reverse proxy in front):
+App still serve HTTPS only: from another machine browser warn about the self-signed certificate. In Docker the generated certificate cover the container's addresses, not the host name you open, so expect a name mismatch too. Web Bluetooth need secure context, so accept the warning (or pass own certificate with `-cert` and `-key`, or put reverse proxy in front):
 
 ```sh
 docker run --rm -p 8443:8443 -v "$PWD/data:/data" \
@@ -179,7 +179,7 @@ Server render HTML, htmx swap fragments (routes, suggestions, rides, settings, f
 
 ```sh
 task test       # go test ./...
-task test:js    # node --test web/static/js/{ftms,sim,profiles,map,blelog,ride}.test.js
+task test:js    # node --test web/static/js/{ftms,sim,profiles,map,blelog,ble,ride}.test.js
 ```
 
 Go tests cover FIT encoder (including round trip through small reader), profile builder, both upstream clients against fake servers, stores, certificate, every HTTP handler. JavaScript tests cover FTMS packet parser, control point commands, simulation helpers, map zoom maths; need Node 18 or newer, not required to run app.

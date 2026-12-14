@@ -450,20 +450,22 @@ async function run() {
   check(await page.locator('#ble-log-count').textContent() === '0 entries', 'Clear empties the log');
   check(await debugLog() === 'No entries yet.', 'the empty log says so');
 
-  // A dropped indication keeps the app working but shows the 4 s timeout.
+  // A dropped indication keeps the app working, but the command is a
+  // failure after the 4 s timeout rather than a silent success.
   const timedOut = await page.evaluate(async function () {
     window.__mock.faults.dropResponse[0x04] = true;
     const started = Date.now();
-    let timeout = false;
+    let failure = '';
     try {
-      const res = await window.BLE.control.setResistance(5);
-      timeout = !!res.timeout;
+      await window.BLE.control.setResistance(5);
+    } catch (err) {
+      failure = err.message;
     } finally {
       window.__mock.faults.dropResponse[0x04] = false;
     }
-    return { timeout: timeout, elapsed: Date.now() - started };
+    return { failure: failure, elapsed: Date.now() - started };
   });
-  check(timedOut.timeout === true && timedOut.elapsed >= 3800, 'a missing indication still resolves after the timeout: ' + JSON.stringify(timedOut));
+  check(timedOut.failure === 'no response' && timedOut.elapsed >= 3800, 'a missing indication fails after the timeout: ' + JSON.stringify(timedOut));
   await page.waitForFunction(function () {
     return document.querySelector('#ble-debug-log').textContent.indexOf('no response after 4000 ms') >= 0;
   }, null, { timeout: 5000 });
@@ -689,7 +691,10 @@ async function run() {
   await page.waitForFunction(function () { return document.querySelector('#chart-cursor').getAttribute('visibility') === 'visible'; });
   const cursorBefore = await page.locator('#chart-cursor').getAttribute('transform');
   const simWrites = await page.evaluate(function () { return window.__mock.writes.filter(function (w) { return w.op === 0x11; }).map(function (w) { return ((w.bytes[3] | (w.bytes[4] << 8)) << 16 >> 16) / 100; }); });
-  check(simWrites.length >= 2, 'simulation parameters are sent: ' + simWrites.length);
+  // An unchanged grade is not re-sent: one write is enough until the road
+  // changes, and no two consecutive writes repeat a value.
+  check(simWrites.length >= 1 && new Set(simWrites).size === simWrites.length,
+    'simulation parameters are sent once per distinct grade: ' + JSON.stringify(simWrites));
   check(simWrites.every(function (g) { return Math.abs(g) <= 10; }), 'grades stay inside the trainer range: ' + JSON.stringify(simWrites));
   check(await page.evaluate(function () { return window.__mock.writes.some(function (w) { return w.op === 0x07; }); }), 'start or resume was sent');
   await page.waitForTimeout(6000);
@@ -986,7 +991,7 @@ async function run() {
 
   await page.click('#btn-pause');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
-  check(await page.locator('#control-hint').isHidden(), 'a pause sends no trainer command and reports no error');
+  check((await page.locator('#control-hint').textContent()) === '', 'a pause sends no trainer command and reports no error');
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   check(await page.evaluate(function () { return window.__mock.writes.length; }) === refWrites, 'resume sends no trainer commands');

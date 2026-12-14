@@ -63,7 +63,9 @@ func (p *Photon) Search(ctx context.Context, query, lang string, limit int) ([]S
 	if !photonLangs[lang] {
 		lang = "en"
 	}
-	key := lang + "|" + strings.ToLower(query)
+	// The limit is part of the key: a suggestion list (5) and a place
+	// resolve (1) for the same text must not share an answer.
+	key := lang + "|" + strconv.Itoa(limit) + "|" + strings.ToLower(query)
 
 	p.mu.Lock()
 	if e, ok := p.cache[key]; ok && time.Since(e.at) < 10*time.Minute {
