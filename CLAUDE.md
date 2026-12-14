@@ -70,7 +70,15 @@ Point `i` is at distance `i * step`; the last point sits exactly at `length`. `S
 
 ### Gradient control
 
-Grade comes from the profile at the current distance, is clamped to the settings' maximum grade and the trainer's inclination range, eased 60 % of the way per control step, then sent with *Set Indoor Bike Simulation Parameters*. If the trainer answers "not supported", the engine remembers that and maps grade linearly onto *Set Target Resistance Level*. Distance integrates the trainer's reported speed; without a speed reading it is derived from power with `SIM.virtualSpeed`. A reference ride instead uses `SIM.referenceSpeed`, the same clamp (1 m/s to 60 km/h) the route time estimate uses, so a playback lasts about as long as the estimate on the card.
+Grade comes from the profile at the current distance, is clamped to the settings' maximum grade and the trainer's inclination range, moved by the rider's power trim (see below), clamped again, eased 60 % of the way per control step, then sent with *Set Indoor Bike Simulation Parameters* at the protocol's 0.01 % resolution. If the trainer answers "not supported", the engine remembers that and maps grade linearly onto *Set Target Resistance Level*. Distance integrates the trainer's reported speed; without a speed reading it is derived from power with `SIM.virtualSpeed`. A reference ride instead uses `SIM.referenceSpeed`, the same clamp (1 m/s to 60 km/h) the route time estimate uses, so a playback lasts about as long as the estimate on the card.
+
+### Power adjustment
+
+One −10 / +10 W row sits in `#control` outside the mode panes and works in every ride mode; Reset is hidden in ERG. ERG steps `state.ergTarget`, a reference ride steps `state.refPowerW` inside 20–1000 W, and a route ride or a free-mode profile steps `state.powerTrim` (±300 W) as a grade trim. Free manual resistance has no grade and no honest watt figure, so the buttons are disabled there.
+
+`SIM.trimmedGrade(grade, trimW, speedMs, massKg, crr)` returns the grade at which the same speed costs `trimW` watts more or less. The aero term cancels at a fixed speed, so it is closed form: with `s = sinθ + crr cosθ + T/(v m g)`, `θ′ = asin(s/√(1+crr²)) − atan(crr)`. Below 1 m/s the conversion is floored, so a trim grows stronger at a crawl instead of dividing by zero; with no speed reading it does nothing. The trim is applied between the two clamps so a negative trim still eases a profile steeper than the maximum grade, and a positive trim still saturates at the cap.
+
+The conversion speed is a running mean of the measured speed (α = 0.3), updated at most once a second. Raw speed makes grade and speed pump each other between control steps (up to ±7 percentage points in a simulated weak-rider climb); the filter converges in every simulated case. Recorded samples keep the true route or profile grade, and no new event type is added. `powerTrim` is autosaved and restored; `start()` keeps a trim set while idle, `setProfile()`, a genuinely different `setRoute()` and a successful save reset it. `getState()` exposes `powerTrim`, `effectiveGrade` and `sentGrade`; `app.js` renders the row (`renderPower`) and the grade line `profile % → sent %`.
 
 ### Free-mode profiles
 

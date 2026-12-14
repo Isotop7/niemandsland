@@ -230,6 +230,20 @@
           <button type="button" class="button is-danger is-outlined" id="btn-finish" disabled><svg class="icon" aria-hidden="true"><use href="#i-finish"/></svg><span>Finish</span></button>
         </div>
 
+        <div class="power-trim" id="power-trim" role="group" aria-label="Power adjustment">
+          <p class="label" id="power-label">Power</p>
+          <div class="stepper">
+            <button type="button" class="button" data-action="power-minus" aria-label="Decrease power by 10 watts">−10</button>
+            <output class="stepper-value" id="power-value" aria-labelledby="power-label">
+              <span data-metric="ergTarget" hidden>150</span><span data-metric="refPowerW" hidden>150</span><span data-metric="powerTrim">0</span><span class="unit">W</span>
+            </output>
+            <button type="button" class="button" data-action="power-plus" aria-label="Increase power by 10 watts">+10</button>
+            <button type="button" class="button is-small" data-action="power-reset" aria-label="Reset the power adjustment">Reset</button>
+          </div>
+          <p class="trim-line" id="trim-line" hidden>Grade <span data-metric="trimFrom">–</span> % → <span data-metric="trimTo">–</span> %</p>
+          <p class="hint" id="trim-hint" hidden>Power can be adjusted on a route, a profile or in ERG.</p>
+        </div>
+
         <div class="mode-pane" id="pane-route" role="tabpanel" aria-labelledby="tab-route">
           <div class="seg-picker is-two" id="source-picker" role="group" aria-label="Route ride source">
             <button type="button" class="seg-option" data-source="trainer" aria-pressed="true">Trainer</button>
@@ -246,11 +260,6 @@
 
         <div class="mode-pane" id="pane-erg" role="tabpanel" aria-labelledby="tab-erg" hidden>
           <label class="label" for="erg-range">Target power</label>
-          <div class="stepper">
-            <button type="button" class="button" data-action="erg-minus" aria-label="Decrease target power by 10 watts">−10</button>
-            <output class="stepper-value" for="erg-range"><span data-metric="ergTarget">150</span><span class="unit">W</span></output>
-            <button type="button" class="button" data-action="erg-plus" aria-label="Increase target power by 10 watts">+10</button>
-          </div>
           <input type="range" id="erg-range" min="0" max="1000" step="5" value="150">
         </div>
 

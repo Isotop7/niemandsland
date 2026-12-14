@@ -42,6 +42,23 @@
     return (lo + hi) / 2;
   }
 
+  /*
+   * Grade at which a rider of the given mass spends trimW fewer watts at the
+   * same speed. Negative watts ease the road, positive watts steepen it.
+   * P = v (m g (sin θ + crr cos θ) + ½ ρ cw v²), so the aero term cancels at
+   * a fixed speed and the result is closed form. Below a walking pace the
+   * conversion is floored, which makes the trim stronger, not infinite.
+   */
+  const TRIM_MIN_SPEED = 1; // m/s
+  function trimmedGrade(gradePct, trimW, speedMs, massKg, crr) {
+    if (!trimW || !(speedMs > 0) || !(massKg > 0)) return gradePct;
+    const v = speedMs > TRIM_MIN_SPEED ? speedMs : TRIM_MIN_SPEED;
+    const theta = Math.atan(gradePct / 100);
+    const s = Math.sin(theta) + crr * Math.cos(theta) + trimW / (v * massKg * G);
+    const phi = Math.asin(clamp(s / Math.sqrt(1 + crr * crr), -1, 1)) - Math.atan(crr);
+    return Math.tan(phi) * 100;
+  }
+
   function segment(route, dist) {
     const n = route.ele.length;
     if (dist <= 0) return { i: 0, t: 0 };
@@ -186,6 +203,8 @@
   return {
     virtualSpeed: virtualSpeed,
     referenceSpeed: referenceSpeed,
+    trimmedGrade: trimmedGrade,
+    TRIM_MIN_SPEED: TRIM_MIN_SPEED,
     at: at,
     climbLeft: climbLeft,
     gradeLimits: gradeLimits,

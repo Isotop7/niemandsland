@@ -847,6 +847,43 @@ body {
   line-height: 1.1;
 }
 
+/* The power adjustment row: one control for every ride mode. */
+.power-trim {
+  margin-top: 12px;
+}
+
+.power-trim .stepper {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+}
+
+.power-trim .stepper .button {
+  min-width: 56px;
+}
+
+.power-trim .trim-line {
+  margin: 4px 0 0;
+  text-align: center;
+  font-size: 13px;
+  color: var(--nl-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.power-trim #trim-hint {
+  margin-top: 6px;
+  text-align: center;
+}
+
+@media (max-width: 480px) {
+  .power-trim .stepper .button {
+    min-width: 52px;
+    padding-inline: 8px;
+  }
+
+  .power-trim .stepper-value {
+    font-size: 24px;
+  }
+}
+
 /* Sliders: a filled track and a thumb big enough to hit with sweaty hands.
    app.js writes --range-fill as the value changes. */
 input[type="range"] {

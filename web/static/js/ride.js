@@ -21,6 +21,11 @@
   const DEFAULT_REF_POWER = 150;
   const MIN_REF_POWER = 20;
   const MAX_REF_POWER = 1000;
+  // The rider's power adjustment: ±300 W covers any route, and a damped speed
+  // reference keeps the grade trim from oscillating between control steps.
+  const TRIM_MAX_W = 300;
+  const TRIM_SPEED_ALPHA = 0.3;
+  const TRIM_SPEED_MS = 1000;
 
   const listeners = {};
   function on(evt, fn) {
@@ -79,6 +84,11 @@
     lastControlAt: 0,
     lastAutosaveAt: 0,
     sentGrade: null,
+    // A grade ride (route or profile) is eased by the rider's power
+    // adjustment: trimSpeed is the damped speed the trim is converted at.
+    powerTrim: 0,
+    trimSpeed: null,
+    lastTrimSpeedAt: 0,
     ergTarget: 150,
     resistance: 2,
     // The free-mode profile: its preset, the rider's parameters and the
@@ -157,6 +167,43 @@
     return profileTarget();
   }
 
+  /*
+   * The speed the power trim is converted at: a running mean, updated once a
+   * second. The measured speed follows every grade change, so feeding it raw
+   * lets the trim and the trainer pump each other; the damping does not.
+   */
+  function updateTrimSpeed() {
+    const now = Date.now();
+    if (now - state.lastTrimSpeedAt < TRIM_SPEED_MS) return;
+    state.lastTrimSpeedAt = now;
+    const v = currentSpeed();
+    if (!(v > 0)) return;
+    state.trimSpeed = state.trimSpeed == null ? v : state.trimSpeed + (v - state.trimSpeed) * TRIM_SPEED_ALPHA;
+  }
+
+  /*
+   * The grade the trainer is asked for: the profile grade clamped to the
+   * limits, moved by the power trim, then clamped again. Trimming before the
+   * final clamp lets a negative trim ease a route that is steeper than the
+   * maximum grade; with the other order that case would do nothing.
+   */
+  function wantedGrade() {
+    const grade = targetGrade();
+    if (grade == null) return null;
+    const cap = BLE.capabilities();
+    const limits = SIM.gradeLimits(settings.maxGrade, cap.ranges ? cap.ranges.inclination : null);
+    const base = SIM.clamp(grade, limits.lo, limits.hi);
+    if (!state.powerTrim) return base;
+    const trimmed = SIM.trimmedGrade(
+      base,
+      state.powerTrim,
+      state.trimSpeed,
+      settings.riderKg + settings.bikeKg,
+      settings.crr
+    );
+    return SIM.clamp(trimmed, limits.lo, limits.hi);
+  }
+
   // Timer events must fall inside the recorded span, so they share the
   // timestamp of the sample they accompany.
   function pushEvent(type, ts) {
@@ -210,16 +257,18 @@
     if (!cap.connected || !cap.controlPoint) return;
     state.lastControlAt = Date.now();
     try {
-      const wantedGrade = targetGrade();
-      if (wantedGrade != null) {
+      const wanted = wantedGrade();
+      if (wanted != null) {
         // A route and a free-mode profile both drive the trainer by grade.
-        const limits = SIM.gradeLimits(settings.maxGrade, cap.ranges.inclination);
-        const wanted = SIM.clamp(wantedGrade, limits.lo, limits.hi);
+        updateTrimSpeed();
+        const limits = SIM.gradeLimits(settings.maxGrade, cap.ranges ? cap.ranges.inclination : null);
         // Ease towards the target so the resistance never jumps.
         state.sentGrade = state.sentGrade == null ? wanted : state.sentGrade + (wanted - state.sentGrade) * 0.6;
         if (cap.simulation && !state.simUnsupported) {
           try {
-            await BLE.control.setSimulation(0, round(state.sentGrade, 1), settings.crr, settings.cw);
+            // 0.01 % is the protocol resolution; a coarser write loses part
+            // of a 10 W step at speed.
+            await BLE.control.setSimulation(0, round(state.sentGrade, 2), settings.crr, settings.cw);
           } catch (err) {
             if (/not supported/i.test(err.message)) {
               // Remember the refusal and fall back to resistance below.
@@ -331,8 +380,13 @@
   // --- public actions ------------------------------------------------------
 
   function setRoute(route) {
-    state.route = route || null;
+    const next = route || null;
+    // A restored ride asks for its route again by id; that must not undo the
+    // trim it was paused with.
+    const same = next && next.id && (next.id === state.resumeRouteId || (state.route && state.route.id === next.id));
+    state.route = next;
     if (!state.route) state.resumeRouteId = null;
+    if (!same) resetTrim();
     emit('route', state.route);
   }
 
@@ -374,6 +428,7 @@
     state.profile = preset ? PROFILES.build(preset, params, settings.maxGrade) : null;
     state.profileSeconds = 0;
     state.sentGrade = null;
+    resetTrim();
     emit('profile', state.profile);
     return true;
   }
@@ -388,6 +443,53 @@
     state.resistance = SIM.clamp(round(level, 1), 0, 25.5);
     if (state.status === 'running' && state.mode === 'free') applyControl();
     emit('target', state.resistance);
+  }
+
+  function resetTrim() {
+    state.powerTrim = 0;
+    state.trimSpeed = null;
+    state.lastTrimSpeedAt = 0;
+  }
+
+  /*
+   * The rider's -10 / +10 W control. ERG steps its target power, a reference
+   * ride steps the power it plays at, and a grade ride (route or profile)
+   * trims the grade so the trainer asks for that many watts more or less at
+   * the current speed. Manual resistance has no grade to trim, so it is left
+   * alone and returns false.
+   */
+  function adjustPower(deltaW) {
+    const step = Math.round(Number(deltaW));
+    if (!Number.isFinite(step) || step === 0 || state.status === 'saving') return false;
+    if (state.mode === 'erg') {
+      setErgTarget(state.ergTarget + step);
+      return true;
+    }
+    if (isReference()) {
+      state.refPowerW = refPower(state.refPowerW + step);
+      emit('target', state.refPowerW);
+      return true;
+    }
+    if (targetGrade() == null) return false;
+    state.powerTrim = SIM.clamp(state.powerTrim + step, -TRIM_MAX_W, TRIM_MAX_W);
+    if (state.status === 'running') applyControl();
+    emit('target', state.powerTrim);
+    return true;
+  }
+
+  function resetPower() {
+    if (state.mode === 'erg' || state.status === 'saving') return false;
+    if (isReference()) {
+      if (state.refPowerW === settings.estPowerW) return false;
+      state.refPowerW = settings.estPowerW;
+      emit('target', state.refPowerW);
+      return true;
+    }
+    if (!state.powerTrim) return false;
+    resetTrim();
+    if (state.status === 'running') applyControl();
+    emit('target', 0);
+    return true;
   }
 
   // The settings field may be missing, zero or out of range; the engine keeps
@@ -549,6 +651,7 @@
       if (!res.ok) throw new Error(data.error || 'The ride could not be saved.');
       discardAutosave();
       resetRide();
+      resetTrim();
       state.status = 'idle';
       emit('saved', data);
       // Back to the trainer: the next simulated ride is picked deliberately.
@@ -582,6 +685,7 @@
         profilePreset: state.profilePreset,
         profileParams: state.profileParams,
         profileSeconds: state.profileSeconds,
+        powerTrim: state.powerTrim,
         dist: state.dist,
         elapsedMs: state.elapsedMs,
         timerMs: state.timerMs,
@@ -630,6 +734,10 @@
     state.profile = state.profilePreset
       ? PROFILES.build(state.profilePreset, state.profileParams, settings.maxGrade) : null;
     state.profileSeconds = Number(saved.profileSeconds) || 0;
+    // Older autosaves carry no trim; the speed reference starts afresh.
+    state.powerTrim = SIM.clamp(Math.round(Number(saved.powerTrim) || 0), -TRIM_MAX_W, TRIM_MAX_W);
+    state.trimSpeed = null;
+    state.lastTrimSpeedAt = 0;
     state.dist = Number(saved.dist) || 0;
     state.elapsedMs = Number(saved.elapsedMs) || 0;
     state.timerMs = Number(saved.timerMs) || 0;
@@ -717,6 +825,9 @@
         energy: reference ? null : live.energy,
       },
       ergTarget: state.ergTarget,
+      powerTrim: state.powerTrim,
+      effectiveGrade: wantedGrade(),
+      sentGrade: state.sentGrade,
       resistance: state.resistance,
       profile: profileView(),
       controlError: state.controlError,
@@ -773,6 +884,8 @@
     setSource: setSource,
     setErgTarget: setErgTarget,
     setResistance: setResistance,
+    adjustPower: adjustPower,
+    resetPower: resetPower,
     setProfile: setProfile,
     setSettings: setSettings,
     start: start,
