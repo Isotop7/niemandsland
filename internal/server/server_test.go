@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"niemandsland/internal/fit"
+	"niemandsland/internal/fittest"
 	"niemandsland/internal/geo"
 	"niemandsland/internal/settings"
 )
@@ -924,6 +926,79 @@ func TestRideLifecycle(t *testing.T) {
 	fitResp.Body.Close()
 	if fitResp.StatusCode != http.StatusNotFound {
 		t.Errorf("fit after delete: HTTP %d", fitResp.StatusCode)
+	}
+}
+
+// The file the server hands out is what reaches Strava: decode it with the
+// independent reader and check the numbers the rider expects to see.
+func TestRideFITContents(t *testing.T) {
+	srv, _ := newTestApp(t)
+	resp, body := postRide(t, srv, ridePayload())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("save: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	fitResp, err := srv.Client().Get(srv.URL + "/rides/" + created.ID + "/fit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(fitResp.Body)
+	fitResp.Body.Close()
+	msgs := fittest.Parse(t, data)
+
+	// Every sample is a record with its position, power and distance.
+	records := fittest.Data(msgs, 20)
+	if len(records) != 10 {
+		t.Fatalf("%d records, want 10", len(records))
+	}
+	for i, rec := range records {
+		if got, want := rec.U16(t, 7), uint16(200); got != want {
+			t.Errorf("record %d power = %d, want %d", i, got, want)
+		}
+		if got, want := rec.U32(t, 5), uint32(i*8*100); got != want {
+			t.Errorf("record %d distance = %d cm, want %d", i, got, want)
+		}
+		wantLat := int32(math.Round((49.41461 + float64(i)*0.0001) * (1 << 31) / 180))
+		if got := rec.I32(t, 0); got != wantLat {
+			t.Errorf("record %d lat = %d, want %d", i, got, wantLat)
+		}
+	}
+
+	// The session carries the totals Strava shows.
+	sessions := fittest.Data(msgs, 18)
+	if len(sessions) != 1 {
+		t.Fatalf("%d sessions, want 1", len(sessions))
+	}
+	session := sessions[0]
+	if got, want := session.U32(t, 9), uint32(72*100); got != want {
+		t.Errorf("total_distance = %d, want %d", got, want)
+	}
+	if got, want := session.U32(t, 8), uint32(9000); got != want {
+		t.Errorf("total_timer_time = %d, want %d", got, want)
+	}
+	if got, want := session.U16(t, 20), uint16(200); got != want {
+		t.Errorf("avg_power = %d, want %d", got, want)
+	}
+	// A ride with a track is virtual: Strava draws the map and keeps it out
+	// of the indoor activities.
+	if got, want := session.U8(t, 6), uint8(fit.SubSportVirtualActivity); got != want {
+		t.Errorf("sub_sport = %d, want %d", got, want)
+	}
+
+	// The activity's local timestamp is the last sample in the rider's zone.
+	activities := fittest.Data(msgs, 34)
+	if len(activities) != 1 {
+		t.Fatalf("%d activities, want 1", len(activities))
+	}
+	utc := fit.Timestamp((1765560000000 + 9000) / 1000)
+	if got, want := activities[0].U32(t, 5), utc+3600; got != want {
+		t.Errorf("local_timestamp = %d, want %d (Berlin summer time)", got, want)
 	}
 }
 
