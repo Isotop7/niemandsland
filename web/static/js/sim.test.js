@@ -221,3 +221,75 @@ test('time estimate of an empty route', () => {
   assert.equal(SIM.estimateTime({ ele: [], length: 0, step: 20, grade: [] }, 200, 85, 0.004, 0.374), null);
   assert.equal(SIM.estimateTime(steady(2000, 0), 0, 85, 0.004, 0.374) > 0, true);
 });
+
+test('a grade trim without watts or speed leaves the grade alone', () => {
+  assert.equal(SIM.trimmedGrade(8, 0, 2.5, 85, 0.004), 8);
+  assert.equal(SIM.trimmedGrade(8, NaN, 2.5, 85, 0.004), 8);
+  assert.equal(SIM.trimmedGrade(8, -10, 0, 85, 0.004), 8);
+  assert.equal(SIM.trimmedGrade(8, -10, NaN, 85, 0.004), 8);
+  assert.equal(SIM.trimmedGrade(-3, undefined, null, 85, 0.004), -3);
+});
+
+test('a trim of T watts changes the road term by T / (v m g)', () => {
+  const mass = 85;
+  const crr = 0.004;
+  const g = 9.81;
+  for (const grade of [-5, 0, 4, 8]) {
+    for (const trim of [-100, -30, 10, 60]) {
+      for (const v of [1.2, 2.5, 6, 10]) {
+        const eff = SIM.trimmedGrade(grade, trim, v, mass, crr);
+        const theta = Math.atan(grade / 100);
+        const phi = Math.atan(eff / 100);
+        const delta = Math.sin(phi) + crr * Math.cos(phi) - (Math.sin(theta) + crr * Math.cos(theta));
+        assert.ok(Math.abs(delta - trim / (v * mass * g)) < 1e-9, `grade ${grade} trim ${trim} v ${v}: ${delta}`);
+      }
+    }
+  }
+});
+
+test('the trimmed grade reproduces the same speed at T fewer watts', () => {
+  for (const grade of [-4, 0, 6, 10]) {
+    for (const trim of [-200, -50, -10, 20]) {
+      for (const power of [120, 200, 300]) {
+        if (power + trim <= 0) continue;
+        const v = SIM.virtualSpeed(power, grade, 85, 0.004, 0.374);
+        const eff = SIM.trimmedGrade(grade, trim, v, 85, 0.004);
+        const back = SIM.virtualSpeed(power + trim, eff, 85, 0.004, 0.374);
+        assert.ok(Math.abs(back - v) < 1e-4, `grade ${grade} trim ${trim} power ${power}: ${back} vs ${v}`);
+      }
+    }
+  }
+});
+
+test('a trim at a fixed speed matches the measured relief', () => {
+  // 85 kg, crr 0.004, cw 0.374. Measured with the power model.
+  const cases = [
+    [2.5, 8, -10, 7.516],
+    [2.5, 8, -30, 6.549],
+    [8, 0, -10, -0.150],
+    [8, 0, -30, -0.450],
+  ];
+  for (const c of cases) {
+    const eff = SIM.trimmedGrade(c[1], c[2], c[0], 85, 0.004);
+    assert.ok(Math.abs(eff - c[3]) < 0.01, `${c.join(', ')}: got ${eff}`);
+  }
+});
+
+test('a trim below a walking pace uses the floor, not division by zero', () => {
+  const floor = SIM.trimmedGrade(8, -10, 1, 85, 0.004);
+  assert.ok(Math.abs(floor - 6.791) < 0.01, 'got ' + floor);
+  assert.equal(SIM.trimmedGrade(8, -10, 0.4, 85, 0.004), floor);
+  // A negative speed is a reading error, not a crawl: the grade stays.
+  assert.equal(SIM.trimmedGrade(8, -10, -3, 85, 0.004), 8);
+});
+
+test('a trim is monotone in watts and stays finite', () => {
+  const easy = SIM.trimmedGrade(5, -50, 3, 85, 0.004);
+  const none = SIM.trimmedGrade(5, 0, 3, 85, 0.004);
+  const hard = SIM.trimmedGrade(5, 50, 3, 85, 0.004);
+  assert.ok(easy < none && none < hard, `${easy} < ${none} < ${hard}`);
+  for (const trim of [-1e6, 1e6]) {
+    const eff = SIM.trimmedGrade(5, trim, 3, 85, 0.004);
+    assert.ok(Number.isFinite(eff), 'got ' + eff);
+  }
+});

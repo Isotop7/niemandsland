@@ -5,6 +5,7 @@ const path = require('path');
 const https = require('https');
 const { spawn } = require('child_process');
 const { chromium } = require('playwright');
+const SIM = require('../web/static/js/sim.js');
 
 const BASE = process.env.NL_BASE || 'https://127.0.0.1:8443';
 const SHOTS = process.env.NL_SHOTS || 'e2e/screenshots';
@@ -688,6 +689,35 @@ async function run() {
   check(mapRide.done && mapRide.done.length > 20, 'the ridden part of the route is drawn');
   check(Math.abs(mapRide.dx) < 20 && Math.abs(mapRide.dy) < 20, 'the map keeps the rider near the centre: ' + mapRide.dx.toFixed(0) + ', ' + mapRide.dy.toFixed(0) + ' px');
   check((await mapState()).scale === 500, 'the zoom step stays at 500 m while the map follows');
+
+  // The power adjustment eases the grade without leaving the route.
+  const routeJSON = await page.evaluate(function () { return JSON.parse(document.querySelector('.route-card').dataset.route); });
+  await page.click('[data-action="power-minus"]');
+  await page.click('[data-action="power-minus"]');
+  check(await page.locator('[data-metric="powerTrim"]').textContent() === '-20', 'power falls by 20 W');
+  await page.waitForTimeout(3500);
+  const trimRead = await page.evaluate(function () {
+    const s = window.Ride.getState();
+    const w = window.__mock.writes.filter(function (x) { return x.op === 0x11; });
+    const bytes = w[w.length - 1].bytes;
+    return {
+      sent: ((bytes[3] | (bytes[4] << 8)) << 16 >> 16) / 100,
+      grade: s.targetGrade,
+      speed: s.live.speed / 3.6,
+      trim: s.powerTrim,
+      line: document.querySelector('#trim-line').textContent,
+      lineShown: !document.querySelector('#trim-line').hidden,
+    };
+  });
+  const wantTrim = Math.max(-10, Math.min(10, SIM.trimmedGrade(Math.max(-10, Math.min(10, trimRead.grade)), -20, trimRead.speed, 85, 0.004)));
+  check(trimRead.trim === -20, 'the engine holds the trim');
+  check(Math.abs(trimRead.sent - wantTrim) < 0.4, 'the trainer gets the trimmed grade: ' + trimRead.sent + ' vs ' + wantTrim.toFixed(2));
+  check(trimRead.sent < trimRead.grade + 0.05, 'the trimmed grade is below the profile: ' + trimRead.sent + ' at ' + trimRead.grade);
+  check(trimRead.lineShown && /Grade [+-]?\d+\.\d % → [+-]?\d+\.\d %/.test(trimRead.line), 'the row shows both grades: ' + trimRead.line);
+  await page.click('[data-action="power-reset"]');
+  check(await page.locator('[data-metric="powerTrim"]').textContent() === '0', 'Reset clears the adjustment');
+  // Keep one step on for the layout audits: the trim line is part of the row.
+  await page.click('[data-action="power-minus"]');
   check(await page.locator('#raw-log').textContent().then(function (t) { return t.indexOf('simulation: grade') >= 0; }), 'control log lists simulation writes');
   check(await page.locator('#raw').isVisible(), 'the Bluetooth panel stays visible during a ride while recording');
   await page.evaluate(function () { document.getElementById('raw').open = true; });
@@ -710,9 +740,16 @@ async function run() {
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   await page.waitForTimeout(2500);
+  const rideRequest = page.waitForRequest(function (r) { return r.method() === 'POST' && r.url().indexOf('/api/rides') >= 0; });
   await page.click('#btn-finish');
   await page.waitForSelector('#ride-result .ride-saved', { timeout: 15000 });
   check(true, 'ride is saved and the card appears');
+  // The trim changes what the trainer is told, never what the route recorded.
+  const ridePayload = JSON.parse((await rideRequest).postData());
+  const offTrack = ridePayload.samples.filter(function (s) {
+    return s.grade != null && Math.abs(s.grade - Math.round(SIM.at(routeJSON, s.dist).grade * 100) / 100) > 0.02;
+  });
+  check(offTrack.length === 0, 'samples keep the true route grade: ' + JSON.stringify(offTrack.slice(0, 3)));
   await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 1; }, null, { timeout: 10000 }).then(function () { check(true, 'ride appears in the list'); }, function () { check(false, 'ride appears in the list (count ' + document.querySelectorAll('#rides-list .ride-item').length + ')'); });
   const fitHref = await page.locator('#ride-result a[download]').getAttribute('href');
   const fit = await page.request.get(BASE + fitHref);
@@ -726,7 +763,7 @@ async function run() {
   console.log('== modes');
   await page.click('#tab-erg');
   check(await page.locator('#pane-erg').isVisible() && await page.locator('#pane-route').isHidden(), 'ERG pane shows');
-  await page.click('[data-action="erg-plus"]');
+  await page.click('[data-action="power-plus"]');
   check(await page.locator('[data-metric="ergTarget"]').textContent() === '160', 'ERG target steps by 10 W');
   await page.click('#tab-free');
   check(await page.locator('#pane-free').isVisible(), 'Free pane shows');
@@ -755,6 +792,24 @@ async function run() {
   const profileLine = await page.locator('#profile-line').textContent();
   check(/^On · 6\.0 % · \d+:\d\d left · Round 1 of 1$/.test(profileLine), 'the line names the current block: ' + profileLine);
   check(await page.locator('#profile-strip .strip-seg.is-current').count() === 1, 'the current block is highlighted');
+  // The same control eases a free-mode workout.
+  await page.click('[data-action="power-minus"]');
+  await page.click('[data-action="power-minus"]');
+  await page.waitForTimeout(3500);
+  const freeTrim = await page.evaluate(function () {
+    const w = window.__mock.writes.filter(function (x) { return x.op === 0x11; });
+    const bytes = w[w.length - 1].bytes;
+    const s = window.Ride.getState();
+    return {
+      sent: ((bytes[3] | (bytes[4] << 8)) << 16 >> 16) / 100,
+      grade: s.targetGrade,
+      trim: s.powerTrim,
+      line: document.querySelector('#profile-line').textContent,
+    };
+  });
+  check(freeTrim.trim === -20 && freeTrim.sent < freeTrim.grade - 0.2, 'the workout is eased: ' + freeTrim.sent + ' vs ' + freeTrim.grade);
+  check(/^On · 6\.0 %/.test(freeTrim.line), 'the workout still reports its own grade: ' + freeTrim.line);
+  await page.click('[data-action="power-reset"]');
   // The workout ends by itself and is saved, without pressing Finish.
   await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 2; }, null, { timeout: 100000 });
   const savedWorkout = await page.locator('#rides-list .ride-item .ride-name').first().textContent();
@@ -837,6 +892,13 @@ async function run() {
   check(refMetrics.cadence === '–', 'no cadence without a trainer or sensor');
   check(refMetrics.grade !== '–' && refMetrics.ele !== '–' && Number(refMetrics.remaining) > 0, 'route readouts are filled');
   check(refMetrics.writes === refWrites, 'no trainer commands are sent');
+  // On a reference ride the control steps the power it plays at.
+  await page.click('[data-action="power-minus"]');
+  check(await page.locator('[data-metric="refPowerW"]').textContent() === '140', 'reference power falls by 10 W');
+  check((await page.locator('#source-note').textContent()).indexOf('140 W') >= 0, 'the note follows the reference power');
+  check(await page.evaluate(function () { return window.__mock.writes.length; }) === refWrites, 'the step sends no trainer command');
+  await page.click('[data-action="power-reset"]');
+  check(await page.locator('[data-metric="refPowerW"]').textContent() === '150', 'Reset restores the reference power');
   check(refMetrics.source === 'reference', 'the page marks the source');
   check(await page.locator('#source-picker [data-source="reference"]').isDisabled(), 'the source is locked during the ride');
   check(await page.locator('#tab-erg').isDisabled(), 'the ride mode is locked during the ride');

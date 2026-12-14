@@ -63,6 +63,11 @@
     return (v > 0 ? '+' : '') + v.toFixed(1);
   }
 
+  function signedInt(v) {
+    if (v == null || !Number.isFinite(v)) return null;
+    return (v > 0 ? '+' : '') + Math.round(v);
+  }
+
   // --- toasts --------------------------------------------------------------
 
   function toast(message, kind) {
@@ -481,11 +486,51 @@
   ergRange.addEventListener('input', function () {
     Ride.setErgTarget(Number(ergRange.value));
   });
-  $$('[data-action="erg-minus"], [data-action="erg-plus"]').forEach(function (button) {
+
+  // One power control for every mode: ERG steps its target, a reference ride
+  // the power it plays at, a route or profile ride trims the grade.
+  const powerButtons = $$('[data-action="power-minus"], [data-action="power-plus"]');
+  const powerReset = $('[data-action="power-reset"]');
+  const trimLine = $('#trim-line');
+  const trimHint = $('#trim-hint');
+
+  powerButtons.forEach(function (button) {
     button.addEventListener('click', function () {
-      Ride.setErgTarget(Ride.getState().ergTarget + (button.dataset.action === 'erg-plus' ? 10 : -10));
+      Ride.adjustPower(button.dataset.action === 'power-plus' ? 10 : -10);
+      render();
     });
   });
+  powerReset.addEventListener('click', function () {
+    Ride.resetPower();
+    render();
+  });
+
+  function renderPower(s) {
+    const erg = s.mode === 'erg';
+    const reference = s.mode === 'route' && s.source === 'reference';
+    // Manual resistance has no grade and no honest watt figure.
+    const manual = !erg && !reference && s.targetGrade == null;
+    const locked = s.status === 'saving' || manual;
+    powerButtons.forEach(function (button) {
+      button.disabled = locked;
+    });
+    powerReset.hidden = erg;
+    powerReset.disabled = locked || (reference ? s.refPowerW === s.estPowerW : s.powerTrim === 0);
+    $$('#power-value [data-metric]').forEach(function (el) {
+      const name = el.dataset.metric;
+      el.hidden = name === 'ergTarget' ? !erg : name === 'refPowerW' ? !reference : erg || reference;
+    });
+    setMetric('powerTrim', signedInt(s.powerTrim));
+    setMetric('refPowerW', int(s.refPowerW));
+
+    const trim = !erg && !manual && s.targetGrade != null && (s.status === 'running' || s.status === 'paused');
+    trimLine.hidden = !trim;
+    if (trim) {
+      setMetric('trimFrom', signed(s.targetGrade));
+      setMetric('trimTo', s.status === 'running' && s.sentGrade != null ? signed(s.sentGrade) : signed(s.effectiveGrade));
+    }
+    trimHint.hidden = !manual;
+  }
 
   const resRange = $('#res-range');
   resRange.addEventListener('input', function () {
@@ -775,6 +820,7 @@
     if (rideChanged) RouteMap.refresh();
     renderControls(s);
     renderSource(s);
+    renderPower(s);
     // Without a trainer there is nothing to report, but a reference ride has
     // to say where its numbers come from.
     if (!statusParts.trainer) {
