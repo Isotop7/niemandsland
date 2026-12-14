@@ -305,7 +305,7 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
     margin: 0;
   }
 
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-head > div {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-head > div:first-child {
     display: flex;
     align-items: baseline;
     gap: 12px;

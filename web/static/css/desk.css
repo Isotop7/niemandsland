@@ -182,7 +182,7 @@
     margin: 0;
   }
 
-  body[data-ride="idle"] .route-head > div {
+  body[data-ride="idle"] .route-head > div:first-child {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
