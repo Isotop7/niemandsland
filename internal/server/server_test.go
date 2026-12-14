@@ -110,7 +110,7 @@ func newTestAppIn(t *testing.T, dir string) (*httptest.Server, *fakeUpstreams) {
 		up.brouterQuery = r.URL.RawQuery
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(up.brouterCode)
-		io.WriteString(w, up.brouterBody)
+		_, _ = io.WriteString(w, up.brouterBody)
 	}))
 	t.Cleanup(up.brouter.Close)
 
@@ -119,7 +119,7 @@ func newTestAppIn(t *testing.T, dir string) (*httptest.Server, *fakeUpstreams) {
 		up.photonQuery = r.URL.RawQuery
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(up.photonCode)
-		io.WriteString(w, up.photonBody)
+		_, _ = io.WriteString(w, up.photonBody)
 	}))
 	t.Cleanup(up.photon.Close)
 
@@ -150,7 +150,7 @@ func do(t *testing.T, srv *httptest.Server, method, path string, form url.Values
 	if form != nil {
 		body = strings.NewReader(form.Encode())
 	}
-	req, err := http.NewRequest(method, srv.URL+path, body)
+	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, body)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +162,7 @@ func do(t *testing.T, srv *httptest.Server, method, path string, form url.Values
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { resp.Body.Close() })
+	t.Cleanup(func() { _ = resp.Body.Close() })
 	return resp
 }
 
@@ -251,18 +251,18 @@ func TestIndexTheme(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			req, err := http.NewRequest(http.MethodGet, srv.URL+"/", nil)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if tc.cookie != "" {
-				req.AddCookie(&http.Cookie{Name: themeCookie, Value: tc.cookie})
+				req.AddCookie(&http.Cookie{Name: themeCookie, Value: tc.cookie, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 			}
 			resp, err := srv.Client().Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			body := read(t, resp)
 			if !strings.Contains(body, `<html lang="en" data-theme="`+tc.want+`">`) {
 				t.Errorf("index lacks data-theme=%q:\n%s", tc.want, body[:200])
@@ -292,12 +292,16 @@ func TestStaticFiles(t *testing.T) {
 		{"/static/nope.js", 404, "", ""},
 	}
 	for _, tc := range tests {
-		resp, err := srv.Client().Get(srv.URL + tc.path)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := srv.Client().Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		read(t, resp)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != tc.status {
 			t.Errorf("%s: HTTP %d, want %d", tc.path, resp.StatusCode, tc.status)
 		}
@@ -517,12 +521,17 @@ func TestSuggestUsesSavedBRouterAddress(t *testing.T) {
 func TestSuggestFragmentRedirectsPlainRequests(t *testing.T) {
 	srv, _ := newTestApp(t)
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.PostForm(srv.URL+"/suggestions", suggestForm())
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/suggestions", strings.NewReader(suggestForm().Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	read(t, resp)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
 		t.Errorf("HTTP %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
@@ -683,7 +692,10 @@ func TestGeocode(t *testing.T) {
 	}
 
 	// The browser language picks the language of the results.
-	req, _ := http.NewRequest(http.MethodGet, srv.URL+"/geocode?field=to&to_label=Heidel", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/geocode?field=to&to_label=Heidel", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	req.Header.Set("HX-Request", "true")
 	req.Header.Set("Accept-Language", "de-DE,de;q=0.9")
 	resp, err := srv.Client().Do(req)
@@ -691,7 +703,7 @@ func TestGeocode(t *testing.T) {
 		t.Fatal(err)
 	}
 	read(t, resp)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if !strings.Contains(up.photonQuery, "lang=de") {
 		t.Errorf("Photon query lacks lang=de: %q", up.photonQuery)
 	}
@@ -865,11 +877,16 @@ func postRide(t *testing.T, srv *httptest.Server, payload any) (*http.Response, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := srv.Client().Post(srv.URL+"/api/rides", "application/json", strings.NewReader(string(data)))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/rides", strings.NewReader(string(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { resp.Body.Close() })
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
 	return resp, read(t, resp)
 }
 
@@ -892,12 +909,16 @@ func TestRideLifecycle(t *testing.T) {
 	}
 
 	// The FIT file downloads with the right headers and a FIT header.
-	fitResp, err := srv.Client().Get(srv.URL + created.FITURL)
+	fitReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+created.FITURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fitResp, err := srv.Client().Do(fitReq)
 	if err != nil {
 		t.Fatal(err)
 	}
 	fit, _ := io.ReadAll(fitResp.Body)
-	fitResp.Body.Close()
+	_ = fitResp.Body.Close()
 	if fitResp.StatusCode != http.StatusOK {
 		t.Fatalf("fit: HTTP %d", fitResp.StatusCode)
 	}
@@ -929,9 +950,16 @@ func TestRideLifecycle(t *testing.T) {
 	if strings.Contains(after, "Evening ride") || !strings.Contains(after, "No rides yet") {
 		t.Errorf("delete ride:\n%s", after)
 	}
-	fitResp, _ = srv.Client().Get(srv.URL + created.FITURL)
-	io.Copy(io.Discard, fitResp.Body)
-	fitResp.Body.Close()
+	fitReq, err = http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+created.FITURL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fitResp, err = srv.Client().Do(fitReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, fitResp.Body)
+	_ = fitResp.Body.Close()
 	if fitResp.StatusCode != http.StatusNotFound {
 		t.Errorf("fit after delete: HTTP %d", fitResp.StatusCode)
 	}
@@ -952,12 +980,16 @@ func TestRideFITContents(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	fitResp, err := srv.Client().Get(srv.URL + "/rides/" + created.ID + "/fit")
+	fitReq, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/rides/"+created.ID+"/fit", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fitResp, err := srv.Client().Do(fitReq)
 	if err != nil {
 		t.Fatal(err)
 	}
 	data, _ := io.ReadAll(fitResp.Body)
-	fitResp.Body.Close()
+	_ = fitResp.Body.Close()
 	msgs := fittest.Parse(t, data)
 
 	// Every sample is a record with its position, power and distance.
@@ -1027,12 +1059,16 @@ func TestRidesExportZip(t *testing.T) {
 		}
 	}
 
-	resp, err := srv.Client().Get(srv.URL + "/rides/export.zip")
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/rides/export.zip", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	data, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/zip" {
 		t.Fatalf("HTTP %d, %q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
@@ -1050,7 +1086,9 @@ func TestRidesExportZip(t *testing.T) {
 			t.Fatal(err)
 		}
 		b, _ := io.ReadAll(rc)
-		rc.Close()
+		if err := rc.Close(); err != nil {
+			t.Error(err)
+		}
 		files[f.Name] = b
 	}
 	if len(files) != 4 {
@@ -1102,7 +1140,7 @@ func TestSettingsSaveFailureIsFormWide(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(path, 0o755); err != nil {
+	if err := os.MkdirAll(path, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	form := url.Values{
@@ -1204,12 +1242,17 @@ func TestRideCreateInvalid(t *testing.T) {
 		}
 	}
 
-	resp, err := srv.Client().Post(srv.URL+"/api/rides", "application/json", strings.NewReader("{not json"))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/api/rides", strings.NewReader("{not json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	read(t, resp)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("malformed JSON: HTTP %d", resp.StatusCode)
 	}
@@ -1313,7 +1356,10 @@ func TestCrossSiteRequestsAreRefused(t *testing.T) {
 		{"Origin": "http://evil.example"},
 		{"Origin": "null"},
 	} {
-		req, _ := http.NewRequest(http.MethodPost, srv.URL+"/routes", strings.NewReader(planForm().Encode()))
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/routes", strings.NewReader(planForm().Encode()))
+		if err != nil {
+			t.Fatal(err)
+		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		req.Header.Set("HX-Request", "true")
 		for k, v := range headers {
@@ -1324,14 +1370,17 @@ func TestCrossSiteRequestsAreRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 		read(t, resp)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusForbidden {
 			t.Errorf("%v: HTTP %d, want 403", headers, resp.StatusCode)
 		}
 	}
 
 	// Same-origin requests pass.
-	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/routes", strings.NewReader(planForm().Encode()))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/routes", strings.NewReader(planForm().Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
 	req.Header.Set("Sec-Fetch-Site", "same-origin")
@@ -1341,20 +1390,23 @@ func TestCrossSiteRequestsAreRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := read(t, resp)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, "route-card") {
 		t.Errorf("same-origin request: HTTP %d\n%s", resp.StatusCode, body)
 	}
 
 	// A read-only cross-site request is harmless and allowed.
-	req, _ = http.NewRequest(http.MethodGet, srv.URL+"/", nil)
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	resp, err = srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	read(t, resp)
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("cross-site GET: HTTP %d", resp.StatusCode)
 	}
@@ -1364,12 +1416,16 @@ func TestFragmentsRedirectPlainRequests(t *testing.T) {
 	srv, _ := newTestApp(t)
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	for _, path := range []string{"/settings", "/partials/rides", "/partials/routes", "/partials/route-empty", "/geocode?field=from&from_label=Heidelberg", "/favourites?field=from"} {
-		resp, err := client.Get(srv.URL + path)
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		read(t, resp)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
 			t.Errorf("%s: HTTP %d, Location %q", path, resp.StatusCode, resp.Header.Get("Location"))
 		}
@@ -1381,14 +1437,17 @@ func TestFragmentsRedirectPlainRequests(t *testing.T) {
 		{http.MethodDelete, "/favourites/20251212-100000-abcd"},
 	} {
 		method, path := c.method, c.path
-		req, _ := http.NewRequest(method, srv.URL+path, strings.NewReader("field=from&from_label=Hbf"))
+		req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, strings.NewReader("field=from&from_label=Hbf"))
+		if err != nil {
+			t.Fatal(err)
+		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
 		read(t, resp)
-		resp.Body.Close()
+		_ = resp.Body.Close()
 		if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
 			t.Errorf("%s %s: HTTP %d, Location %q", method, path, resp.StatusCode, resp.Header.Get("Location"))
 		}

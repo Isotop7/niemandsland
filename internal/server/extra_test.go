@@ -80,11 +80,15 @@ func TestRouteRenameGPXAndClimbs(t *testing.T) {
 		t.Errorf("invalid rename changed the route")
 	}
 
-	resp, err := srv.Client().Get(srv.URL + "/routes/" + id + "/gpx")
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/routes/"+id+"/gpx", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
 	data, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GPX HTTP %d\n%s", resp.StatusCode, data)
@@ -135,11 +139,11 @@ func TestSkippedRideIsReportedAndManifestedInZip(t *testing.T) {
 		t.Fatalf("save ride: HTTP %d\n%s", resp.StatusCode, body)
 	}
 	const badID = "20251212-160000-eeee"
-	if err := os.WriteFile(filepath.Join(dir, "rides", badID+".json"), []byte("{"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "rides", badID+".json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	// A second ride whose ID does not match its file is skipped too.
-	if err := os.WriteFile(filepath.Join(dir, "rides", "20251212-160100-ffff.json"), []byte(`{"id":"other"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "rides", "20251212-160100-ffff.json"), []byte(`{"id":"other"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -148,11 +152,15 @@ func TestSkippedRideIsReportedAndManifestedInZip(t *testing.T) {
 		t.Errorf("rides list does not report the skipped file:\n%s", list)
 	}
 
-	zresp, err := srv.Client().Get(srv.URL + "/rides/export.zip")
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/rides/export.zip", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer zresp.Body.Close()
+	zresp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = zresp.Body.Close() }()
 	raw, err := io.ReadAll(zresp.Body)
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +179,9 @@ func TestSkippedRideIsReportedAndManifestedInZip(t *testing.T) {
 				t.Fatal(err)
 			}
 			data, _ := io.ReadAll(rc)
-			rc.Close()
+			if err := rc.Close(); err != nil {
+				t.Error(err)
+			}
 			manifest = string(data)
 		}
 	}
@@ -187,7 +197,7 @@ func TestCorruptSettingsNeedExplicitReset(t *testing.T) {
 	dir := t.TempDir()
 	srv, _ := newTestAppIn(t, dir)
 	path := filepath.Join(dir, "settings.json")
-	if err := os.WriteFile(path, []byte("{broken"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("{broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	index := read(t, do(t, srv, http.MethodGet, "/", nil))
@@ -202,21 +212,21 @@ func TestCorruptSettingsNeedExplicitReset(t *testing.T) {
 	if !strings.Contains(save, "Reset them to defaults before saving") {
 		t.Errorf("save was not refused:\n%s", save)
 	}
-	if data, _ := os.ReadFile(path); string(data) != "{broken" {
+	if data, _ := os.ReadFile(path); string(data) != "{broken" { //nolint:gosec // Path is under the test's temporary directory.
 		t.Errorf("refused save touched the corrupt file: %q", data)
 	}
 	reset := read(t, do(t, srv, http.MethodPost, "/settings/reset", nil))
 	if !strings.Contains(reset, "Settings saved.") {
 		t.Errorf("reset response:\n%s", reset)
 	}
-	if data, _ := os.ReadFile(path); strings.Contains(string(data), "{broken") || !strings.Contains(string(data), "brouter.de") {
+	if data, _ := os.ReadFile(path); strings.Contains(string(data), "{broken") || !strings.Contains(string(data), "brouter.de") { //nolint:gosec // Path is under the test's temporary directory.
 		t.Errorf("reset did not write defaults: %s", data)
 	}
 }
 
 func TestHostAllowlistAndBRouterDestination(t *testing.T) {
 	srv, _ := newTestApp(t)
-	req, err := http.NewRequest(http.MethodGet, srv.URL+"/healthz", nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/healthz", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,13 +235,16 @@ func TestHostAllowlistAndBRouterDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("rebinding Host status = %d, want 403", resp.StatusCode)
 	}
 
 	// Origin null and cross-origin mutations are refused.
-	req, _ = http.NewRequest(http.MethodPost, srv.URL+"/settings", strings.NewReader(settingsForm("https://brouter.de/brouter").Encode()))
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/settings", strings.NewReader(settingsForm("https://brouter.de/brouter").Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("HX-Request", "true")
 	req.Header.Set("Origin", "null")
@@ -239,7 +252,7 @@ func TestHostAllowlistAndBRouterDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp.Body.Close()
+	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("Origin null status = %d, want 403", resp.StatusCode)
 	}

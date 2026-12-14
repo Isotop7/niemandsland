@@ -36,7 +36,7 @@ func newUpstream(t *testing.T) *upstream {
 		u.lastAgent = r.Header.Get("User-Agent")
 		w.Header().Set("Content-Type", u.content)
 		w.WriteHeader(u.status)
-		w.Write(u.body)
+		_, _ = w.Write(u.body)
 	}))
 	t.Cleanup(u.srv.Close)
 	return u
@@ -53,7 +53,7 @@ func newHandler(t *testing.T, u *upstream) *Handler {
 func get(t *testing.T, h http.Handler, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 	return rec
 }
 
@@ -199,7 +199,7 @@ func TestTheProviderSeesWhoAsks(t *testing.T) {
 	u := newUpstream(t)
 	h := newHandler(t, u)
 
-	req := httptest.NewRequest(http.MethodGet, tilePath(1, 0, 0), nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tilePath(1, 0, 0), nil)
 	req.Host = "bike.example:8443"
 	req.TLS = nil
 	rec := httptest.NewRecorder()
@@ -215,7 +215,7 @@ func TestTheProviderSeesWhoAsks(t *testing.T) {
 	}
 
 	// A request without a host sends no referer rather than a broken one.
-	req = httptest.NewRequest(http.MethodGet, tilePath(1, 0, 1), nil)
+	req = httptest.NewRequestWithContext(t.Context(), http.MethodGet, tilePath(1, 0, 1), nil)
 	req.Host = ""
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)

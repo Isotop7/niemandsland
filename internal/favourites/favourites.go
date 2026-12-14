@@ -73,7 +73,7 @@ func (st *Store) load() ([]Favourite, error) {
 	}
 	var list []Favourite
 	if err := json.Unmarshal(data, &list); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrCorrupt, err)
+		return nil, fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
 	// One hand-edited entry must not hide every other place, like the route
 	// and ride stores: skip the bad ones.
@@ -168,7 +168,7 @@ func (st *Store) write(list []Favourite) error {
 	if err != nil {
 		return fmt.Errorf("encode favourites: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(st.path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(st.path), 0o750); err != nil {
 		return fmt.Errorf("create favourites directory: %w", err)
 	}
 	return fsutil.WriteAtomic(st.path, append(data, '\n'))

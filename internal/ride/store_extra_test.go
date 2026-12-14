@@ -121,10 +121,10 @@ func TestListDetailedReportsSkippedFiles(t *testing.T) {
 	if _, err := st.Save(sampleRide()); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "20251212-160000-eeee.json"), []byte("{"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "20251212-160000-eeee.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "20251212-160100-ffff.json"), []byte(`{"id":"other"}`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "20251212-160100-ffff.json"), []byte(`{"id":"other"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	listing, err := st.ListDetailed()
@@ -159,7 +159,7 @@ func TestStoreRename(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fitBefore, err := os.ReadFile(filepath.Join(dir, sum.ID+".fit"))
+	fitBefore, err := os.ReadFile(filepath.Join(dir, sum.ID+".fit")) //nolint:gosec // Path is under the test's ride directory.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestStoreRename(t *testing.T) {
 	if err != nil || got.Name != "Sunday spin" {
 		t.Errorf("stored name = %q, %v", got.Name, err)
 	}
-	fitAfter, err := os.ReadFile(filepath.Join(dir, sum.ID+".fit"))
+	fitAfter, err := os.ReadFile(filepath.Join(dir, sum.ID+".fit")) //nolint:gosec // Path is under the test's ride directory.
 	if err != nil || string(fitAfter) != string(fitBefore) {
 		t.Errorf("rename modified the FIT file")
 	}

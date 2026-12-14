@@ -155,7 +155,7 @@ func (m Msg) U16(t testing.TB, num uint8) uint16 {
 // I16 reads a signed 16-bit field.
 func (m Msg) I16(t testing.TB, num uint8) int16 {
 	t.Helper()
-	return int16(m.U16(t, num))
+	return int16(m.U16(t, num)) //nolint:gosec // Two's-complement reinterpretation of the raw field.
 }
 
 // U32 reads an unsigned 32-bit field.
@@ -167,5 +167,5 @@ func (m Msg) U32(t testing.TB, num uint8) uint32 {
 // I32 reads a signed 32-bit field.
 func (m Msg) I32(t testing.TB, num uint8) int32 {
 	t.Helper()
-	return int32(m.U32(t, num))
+	return int32(m.U32(t, num)) //nolint:gosec // Two's-complement reinterpretation of the raw field.
 }

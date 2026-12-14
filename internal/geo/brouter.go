@@ -209,7 +209,7 @@ func get(ctx context.Context, client *http.Client, rawURL, accept string) ([]byt
 	if err != nil {
 		return nil, &UnreachableError{Host: req.URL.Host, Err: err}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return nil, fmt.Errorf("could not read the response from %s: %w", req.URL.Host, err)

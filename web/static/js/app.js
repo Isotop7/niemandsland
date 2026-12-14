@@ -208,7 +208,7 @@
   // on every notification is wasted work, so the latest values are kept and
   // painted when the rider actually opens them.
   let rawDetails = null;
-  let rawLegacy = null;
+  let rawLegacy;
 
   // The outer panel being open is enough: the legacy views are inside it
   // and stay cheap until the rider opens them, but their content must be
@@ -363,7 +363,7 @@
       field.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0';
       document.body.append(field);
       field.select();
-      let copied = false;
+      let copied;
       try {
         copied = document.execCommand('copy');
       } catch (err) {
@@ -2378,7 +2378,7 @@
     const saved = Ride.loadAutosave();
     if (saved) showResumeBanner(saved);
 
-    let active = null;
+    let active;
     try {
       active = localStorage.getItem(ACTIVE_ROUTE_KEY);
     } catch (err) {

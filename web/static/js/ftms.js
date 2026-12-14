@@ -284,7 +284,6 @@
       if (o + 4 > dv.byteLength) return null;
       out.crankRevs = dv.getUint16(o, true);
       out.crankTime = dv.getUint16(o + 2, true);
-      o += 4;
     }
     return out;
   }

@@ -15,7 +15,7 @@ func TestBRouterRoute(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"type":"FeatureCollection","features":[{
+		_, _ = w.Write([]byte(`{"type":"FeatureCollection","features":[{
 			"type":"Feature",
 			"geometry":{"type":"LineString","coordinates":[[8.681495,49.41461,114.0],[8.683,49.416,118.5],[8.687872,49.420318,116.0]]},
 			"properties":{"track-length":"1472","filtered ascend":"4","plain-ascend":"2","total-time":"264"}
@@ -55,7 +55,7 @@ func TestBRouterLoop(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"type":"FeatureCollection","features":[{
+		_, _ = w.Write([]byte(`{"type":"FeatureCollection","features":[{
 			"type":"Feature",
 			"geometry":{"type":"LineString","coordinates":[[8.69,49.41,111.0],[8.68,49.42,120.0],[8.69,49.41,111.0]]},
 			"properties":{"track-length":"9642","filtered ascend":"10","total-time":"1654"}
@@ -91,7 +91,7 @@ func TestBRouterLoopBearingWraps(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotQuery = r.URL.RawQuery
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"features":[{"geometry":{"coordinates":[[8.69,49.41,100],[8.69,49.41,100]]}}]}`))
+		_, _ = w.Write([]byte(`{"features":[{"geometry":{"coordinates":[[8.69,49.41,100],[8.69,49.41,100]]}}]}`))
 	}))
 	defer srv.Close()
 	b := &BRouter{BaseURL: srv.URL, Client: srv.Client()}
@@ -160,7 +160,7 @@ func TestBRouterErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(tc.status)
-				w.Write([]byte(tc.body))
+				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
 			b := &BRouter{BaseURL: srv.URL, Client: srv.Client()}
@@ -208,7 +208,7 @@ func TestPhotonSearch(t *testing.T) {
 		atomic.AddInt32(&hits, 1)
 		gotQuery = r.URL.RawQuery
 		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(photonBody))
+		_, _ = w.Write([]byte(photonBody))
 	}))
 	defer srv.Close()
 
@@ -273,7 +273,7 @@ func TestPhotonRateLimit(t *testing.T) {
 	var hits int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		atomic.AddInt32(&hits, 1)
-		w.Write([]byte(photonBody))
+		_, _ = w.Write([]byte(photonBody))
 	}))
 	defer srv.Close()
 	p := &Photon{BaseURL: srv.URL, Client: srv.Client(), Interval: 150 * time.Millisecond}
@@ -294,7 +294,7 @@ func TestPhotonRateLimit(t *testing.T) {
 func TestPhotonErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
-		w.Write([]byte("<html>bad gateway</html>"))
+		_, _ = w.Write([]byte("<html>bad gateway</html>"))
 	}))
 	defer srv.Close()
 	p := &Photon{BaseURL: srv.URL, Client: srv.Client(), Interval: -1}

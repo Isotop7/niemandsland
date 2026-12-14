@@ -46,7 +46,7 @@ func TestFTPOptionalAndValidated(t *testing.T) {
 func TestLoadMarksCorruptWithSentinelAndKeepsFTP(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
-	if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	st := NewStore(path)

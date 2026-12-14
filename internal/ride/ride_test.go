@@ -260,7 +260,7 @@ func TestEncodeFIT(t *testing.T) {
 		if got, want := rec.U32(t, 5), uint32(i*800); got != want {
 			t.Errorf("record %d distance = %d cm, want %d", i, got, want)
 		}
-		if got := rec.U16(t, 7); got != uint16(r.Samples[i].PowerValue()) {
+		if got := rec.U16(t, 7); got != uint16(r.Samples[i].PowerValue()) { //nolint:gosec // Power is bounded by ride.Validate.
 			t.Errorf("record %d power = %d", i, got)
 		}
 	}
@@ -454,7 +454,7 @@ func TestEncodeFITLocalTimestamp(t *testing.T) {
 		}
 		act := fittest.Data(fittest.Parse(t, data), 34)[0]
 		_, offset := time.UnixMilli(baseMS + 9000).In(loc).Zone()
-		if got, want := act.U32(t, 5), fit.Timestamp(baseMS/1000+9)+uint32(offset); got != want {
+		if got, want := act.U32(t, 5), fit.Timestamp(baseMS/1000+9)+uint32(offset); got != want { //nolint:gosec // The test time zones have small offsets.
 			t.Errorf("%s: local_timestamp = %d, want %d (offset %d s)", zone, got, want, offset)
 		}
 	}
@@ -541,7 +541,7 @@ func TestStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(fitPath)
+	data, err := os.ReadFile(fitPath) //nolint:gosec // Path is under the test's ride directory.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -582,10 +582,10 @@ func TestStore(t *testing.T) {
 	}
 
 	// Unreadable files are skipped, not fatal.
-	if err := os.WriteFile(filepath.Join(dir, "20251212-160000-ffff.json"), []byte("{"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "20251212-160000-ffff.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "notes.json"), []byte("{}"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "notes.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if list, err = st.List(); err != nil || len(list) != 2 {

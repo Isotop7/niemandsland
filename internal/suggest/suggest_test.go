@@ -2,6 +2,7 @@ package suggest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -283,7 +284,7 @@ func TestGenerateRejectsLengthsOutsideTheBand(t *testing.T) {
 }
 
 func TestGenerateNeedsARouter(t *testing.T) {
-	if _, err := Generate(context.Background(), nil, Options{}); err != ErrNoRouter {
+	if _, err := Generate(context.Background(), nil, Options{}); !errors.Is(err, ErrNoRouter) {
 		t.Fatalf("err = %v, want ErrNoRouter", err)
 	}
 }

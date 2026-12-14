@@ -145,7 +145,7 @@ func TestStore(t *testing.T) {
 		"20251212-100000-bad2.json": `{"id":"other"}`,
 		"readme.txt":                "x",
 	} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -194,7 +194,7 @@ func TestListUsesSummarySidecar(t *testing.T) {
 
 	// The listing no longer needs the points: a broken main file must not
 	// hide a route whose sidecar is intact.
-	if err := os.WriteFile(filepath.Join(st.dir, r.ID+".json"), []byte("{"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(st.dir, r.ID+".json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	list, err := st.List()
@@ -203,12 +203,12 @@ func TestListUsesSummarySidecar(t *testing.T) {
 	}
 
 	// A route saved before the sidecar existed still lists.
-	os.Remove(filepath.Join(st.dir, r.ID+".summary.json"))
+	_ = os.Remove(filepath.Join(st.dir, r.ID+".summary.json"))
 	full, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(st.dir, r.ID+".json"), full, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(st.dir, r.ID+".json"), full, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if list, err = st.List(); err != nil || len(list) != 1 || list[0].ID != r.ID {

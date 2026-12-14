@@ -19,7 +19,7 @@ func TestCRCMatchesBitwiseDefinition(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		in := make([]byte, i)
 		for j := range in {
-			in[j] = byte(i*31 + j*17)
+			in[j] = byte(i*31 + j*17) //nolint:gosec // Test data needs arbitrary byte values.
 		}
 		inputs = append(inputs, in)
 	}

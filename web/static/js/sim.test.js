@@ -193,7 +193,7 @@ function steady(lengthM, gradePct) {
     length: lengthM,
     step: 100,
     lat: Array.from({ length: n }, (_, i) => 49 + i * 0.001),
-    lon: Array.from({ length: n }, (_, i) => 8),
+    lon: Array.from({ length: n }, () => 8),
     ele: Array.from({ length: n }, (_, i) => 100 + i * gradePct),
     grade: Array.from({ length: n }, () => gradePct),
   };

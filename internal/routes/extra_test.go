@@ -20,7 +20,7 @@ func TestRenameUpdatesRouteAndSidecar(t *testing.T) {
 	if err := st.Save(r); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(filepath.Join(dir, r.ID+".json"))
+	before, err := os.ReadFile(filepath.Join(dir, r.ID+".json")) //nolint:gosec // Path is under the test's route directory.
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestRenameUpdatesRouteAndSidecar(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].Name != "New name" {
 		t.Errorf("listing = %+v, %v", list, err)
 	}
-	after, _ := os.ReadFile(filepath.Join(dir, r.ID+".json"))
+	after, _ := os.ReadFile(filepath.Join(dir, r.ID+".json")) //nolint:gosec // Path is under the test's route directory.
 	if string(before) == string(after) {
 		t.Error("route file did not change")
 	}
@@ -110,7 +110,7 @@ func TestListReportsSkippedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A corrupt sidecar with a readable route falls back and is not reported.
-	if err := os.WriteFile(filepath.Join(dir, r.ID+".summary.json"), []byte("{"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, r.ID+".summary.json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	listing, err := st.ListDetailed()
@@ -121,7 +121,7 @@ func TestListReportsSkippedFiles(t *testing.T) {
 		t.Fatalf("fallback listing = %+v", listing)
 	}
 	// Both files corrupt: report it once.
-	if err := os.WriteFile(filepath.Join(dir, r.ID+".json"), []byte("{"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, r.ID+".json"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	listing, err = st.ListDetailed()

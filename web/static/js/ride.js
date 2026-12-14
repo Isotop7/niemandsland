@@ -874,11 +874,11 @@
         body: JSON.stringify(payload()),
         signal: controller ? controller.signal : undefined,
       });
-      let data = {};
+      let data;
       try {
         data = await res.json();
       } catch (err) {
-        if (res.ok) throw new Error('The server sent an unreadable answer. The ride is still here.');
+        if (res.ok) throw new Error('The server sent an unreadable answer. The ride is still here.', { cause: err });
         data = {};
       }
       if (!res.ok) throw new Error(data.error || 'The ride could not be saved.');

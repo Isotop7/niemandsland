@@ -75,7 +75,7 @@ function fakeTrainer() {
     connected: true,
     failConnect: false,
     missingService: false,
-    getPrimaryService(uuid) {
+    getPrimaryService() {
       if (this.missingService) {
         const err = new Error('service not found');
         err.name = 'NotFoundError';

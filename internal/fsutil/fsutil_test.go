@@ -21,6 +21,7 @@ func TestWriteAtomicUnsyncedIsInstalled(t *testing.T) {
 	if !Installed(err) {
 		t.Fatalf("Installed(%v) = false, want true", err)
 	}
+	//nolint:gosec // path is created under t.TempDir.
 	if got, readErr := os.ReadFile(path); readErr != nil || string(got) != "kept" {
 		t.Fatalf("installed file = %q, %v; want kept", got, readErr)
 	}
@@ -33,7 +34,7 @@ func TestWriteAtomicPreRenameFailureIsNotInstalled(t *testing.T) {
 	dir := t.TempDir()
 	// A directory at the destination makes the rename fail before install.
 	path := filepath.Join(dir, "taken")
-	if err := os.Mkdir(path, 0o755); err != nil {
+	if err := os.Mkdir(path, 0o750); err != nil {
 		t.Fatal(err)
 	}
 	err := WriteAtomic(path, []byte("data"))
@@ -60,12 +61,14 @@ func TestWriteAtomicCreatesAndReplaces(t *testing.T) {
 	if err := WriteAtomic(path, []byte("first")); err != nil {
 		t.Fatalf("write: %v", err)
 	}
+	//nolint:gosec // path is created under t.TempDir.
 	if got, err := os.ReadFile(path); err != nil || string(got) != "first" {
 		t.Fatalf("read back = %q, %v", got, err)
 	}
 	if err := WriteAtomic(path, []byte("second")); err != nil {
 		t.Fatalf("replace: %v", err)
 	}
+	//nolint:gosec // path is created under t.TempDir.
 	if got, err := os.ReadFile(path); err != nil || string(got) != "second" {
 		t.Fatalf("read back after replace = %q, %v", got, err)
 	}

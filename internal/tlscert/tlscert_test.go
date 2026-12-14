@@ -99,7 +99,7 @@ func TestEnsureKeepsExistingPair(t *testing.T) {
 	if _, err := Ensure(certPath, keyPath, now); err != nil {
 		t.Fatalf("first Ensure: %v", err)
 	}
-	certBefore, err := os.ReadFile(certPath)
+	certBefore, err := os.ReadFile(certPath) //nolint:gosec // Path is under the test's temporary directory.
 	if err != nil {
 		t.Fatalf("read certificate: %v", err)
 	}
@@ -111,7 +111,7 @@ func TestEnsureKeepsExistingPair(t *testing.T) {
 	if created {
 		t.Fatal("created = true for a valid pair, want false")
 	}
-	certAfter, err := os.ReadFile(certPath)
+	certAfter, err := os.ReadFile(certPath) //nolint:gosec // Path is under the test's temporary directory.
 	if err != nil {
 		t.Fatalf("read certificate: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestEnsureReplacesExpiredPair(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generate: %v", err)
 	}
-	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
+	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
 		t.Fatalf("write certificate: %v", err)
 	}
 	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
@@ -154,7 +154,7 @@ func TestEnsureReplacesUnreadablePair(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(certPath), 0o700); err != nil {
 		t.Fatalf("create directory: %v", err)
 	}
-	if err := os.WriteFile(certPath, []byte("not a certificate"), 0o644); err != nil {
+	if err := os.WriteFile(certPath, []byte("not a certificate"), 0o600); err != nil {
 		t.Fatalf("write certificate: %v", err)
 	}
 	if err := os.WriteFile(keyPath, []byte("not a key"), 0o600); err != nil {
@@ -186,7 +186,7 @@ func TestFingerprint(t *testing.T) {
 		t.Fatalf("fingerprint has %d parts, want %d: %s", len(parts), sha256.Size, got)
 	}
 
-	pemBytes, err := os.ReadFile(certPath)
+	pemBytes, err := os.ReadFile(certPath) //nolint:gosec // Path is under the test's temporary directory.
 	if err != nil {
 		t.Fatalf("read certificate: %v", err)
 	}

@@ -126,7 +126,7 @@ func TestStore(t *testing.T) {
 		t.Error("a rejected save must not change the file")
 	}
 
-	if err := os.WriteFile(path, []byte("{not json"), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if back, err = st.Load(); err == nil {
@@ -136,7 +136,7 @@ func TestStore(t *testing.T) {
 	}
 
 	// A file without the newer fields still loads.
-	if err := os.WriteFile(path, []byte(`{"riderKg":90,"bikeKg":8}`), 0o644); err != nil {
+	if err := os.WriteFile(path, []byte(`{"riderKg":90,"bikeKg":8}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	back, err = st.Load()

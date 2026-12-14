@@ -209,9 +209,9 @@ type value uint32
 
 func u8(v uint8) value    { return value(v) }
 func u16(v uint16) value  { return value(v) }
-func i16(v int16) value   { return value(uint16(v)) }
+func i16(v int16) value   { return value(uint16(v)) } //nolint:gosec // Fixed-width FIT encoding keeps the raw bits.
 func u32(v uint32) value  { return value(v) }
-func i32(v int32) value   { return value(uint32(v)) }
+func i32(v int32) value   { return value(uint32(v)) } //nolint:gosec // Fixed-width FIT encoding keeps the raw bits.
 func u32z(v uint32) value { return value(v) }
 
 func (e *Encoder) define(local uint8, d mesgDef) {
@@ -225,7 +225,7 @@ func (e *Encoder) define(local uint8, d mesgDef) {
 	var g [2]byte
 	binary.LittleEndian.PutUint16(g[:], d.global)
 	e.buf.Write(g[:])
-	e.buf.WriteByte(byte(len(d.fields)))
+	e.buf.WriteByte(byte(len(d.fields))) //nolint:gosec // A FIT definition holds at most 255 fields.
 	for _, f := range d.fields {
 		e.buf.WriteByte(f.num)
 		e.buf.WriteByte(f.size)
@@ -240,7 +240,7 @@ func (e *Encoder) data(local uint8, d mesgDef, vals ...value) {
 	e.buf.WriteByte(local) // data message, no developer data
 	for i, v := range vals {
 		for s := uint8(0); s < d.fields[i].size; s++ {
-			e.buf.WriteByte(byte(v >> (8 * s)))
+			e.buf.WriteByte(byte(v >> (8 * s))) //nolint:gosec // Truncation is the little-endian byte extraction.
 		}
 	}
 }
@@ -380,7 +380,7 @@ func (e *Encoder) WriteSession(s Session) {
 		panic("fit: session needs a sub-sport")
 	}
 	e.define(localSession, defSession)
-	vals := append(s.LapStats.values(), s.LapStats.stats()...)
+	vals := append(s.values(), s.stats()...)
 	vals = append(vals,
 		u16(s.FirstLapIndex),
 		u16(s.NumLaps),
@@ -423,14 +423,14 @@ func (e *Encoder) Bytes() []byte {
 	hdr[0] = headerSize
 	hdr[1] = protocolVersion
 	binary.LittleEndian.PutUint16(hdr[2:], profileVersion)
-	binary.LittleEndian.PutUint32(hdr[4:], uint32(len(data)))
+	binary.LittleEndian.PutUint32(hdr[4:], uint32(len(data))) //nolint:gosec // The FIT header has a 32-bit data size.
 	copy(hdr[8:], ".FIT")
 	binary.LittleEndian.PutUint16(hdr[12:], CRC(hdr[:12]))
 	out = append(out, hdr[:]...)
 	out = append(out, data...)
 
 	crc := CRC(out)
-	out = append(out, byte(crc), byte(crc>>8))
+	out = append(out, byte(crc), byte(crc>>8)) //nolint:gosec // CRC-16 is split into its two low bytes.
 	return out
 }
 
@@ -459,7 +459,7 @@ func Timestamp(unix int64) uint32 {
 	if unix < EpochUnix {
 		return 0
 	}
-	return uint32(unix - EpochUnix)
+	return uint32(unix - EpochUnix) //nolint:gosec // FIT timestamps are 32-bit seconds since the FIT epoch.
 }
 
 func u8ptr(p *uint8, invalid uint8) value {

@@ -103,7 +103,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", contentType(body))
 	w.Header().Set("Cache-Control", "public, max-age=604800")
-	w.Write(body)
+	if _, err := w.Write(body); err != nil { //nolint:gosec // body is an image with a verified image content type.
+		h.logError(err)
+	}
 }
 
 // parsePath turns /tiles/{set}/{z}/{x}/{y}.png into numbers, refusing
@@ -153,7 +155,7 @@ func referer(r *http.Request) string {
 
 func (h *Handler) tile(ctx context.Context, set, ref string, z, x, y int) ([]byte, error) {
 	path := h.path(set, z, x, y)
-	if data, err := os.ReadFile(path); err == nil {
+	if data, err := os.ReadFile(path); err == nil { //nolint:gosec // path comes from the parsed tile cache coordinates.
 		return data, nil
 	}
 
@@ -162,7 +164,7 @@ func (h *Handler) tile(ctx context.Context, set, ref string, z, x, y int) ([]byt
 	lock.Lock()
 	defer lock.Unlock()
 
-	if data, err := os.ReadFile(path); err == nil {
+	if data, err := os.ReadFile(path); err == nil { //nolint:gosec // path comes from the parsed tile cache coordinates.
 		return data, nil
 	}
 	// A provider that just failed is not asked again for every tile of the
@@ -185,7 +187,7 @@ func (h *Handler) tile(ctx context.Context, set, ref string, z, x, y int) ([]byt
 		}
 		return nil, err
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, fmt.Errorf("create tile directory: %w", err)
 	}
 	if err := fsutil.WriteAtomic(path, data); err != nil {
@@ -241,6 +243,7 @@ func (h *Handler) fetch(ctx context.Context, template, ref string, z, x, y int) 
 	}
 	// A tile the browser abandoned (a pan moves on) must not keep its
 	// request open for the whole client timeout.
+	//nolint:gosec // The tile URL comes from the fixed HTTPS provider template.
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
 		return nil, false, fmt.Errorf("tile URL: %w", err)
@@ -249,11 +252,11 @@ func (h *Handler) fetch(ctx context.Context, template, ref string, z, x, y int) 
 	if ref != "" {
 		req.Header.Set("Referer", ref)
 	}
-	resp, err := h.client.Do(req)
+	resp, err := h.client.Do(req) //nolint:gosec // Same fixed provider URL as the request above.
 	if err != nil {
 		return nil, true, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, false, fmt.Errorf("tile provider answered HTTP %d", resp.StatusCode)
 	}

@@ -29,6 +29,8 @@ func (l Level) Label() string {
 	switch l {
 	case Easy:
 		return "Easy"
+	case Moderate:
+		return "Moderate"
 	case Hard:
 		return "Hard"
 	default:
@@ -41,6 +43,8 @@ func (l Level) Class() string {
 	switch l {
 	case Easy:
 		return "easy"
+	case Moderate:
+		return "moderate"
 	case Hard:
 		return "hard"
 	default:
@@ -274,7 +278,7 @@ func ascentEdge(perKM float64, want Level) float64 {
 		if perKM < HardMinAscentPerKM {
 			return HardMinAscentPerKM - perKM
 		}
-	default:
+	case Moderate:
 		if perKM < EasyMaxAscentPerKM {
 			return EasyMaxAscentPerKM - perKM
 		}

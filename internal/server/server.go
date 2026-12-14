@@ -114,6 +114,7 @@ func New(cfg Config) (*Server, error) {
 
 	bearing := cfg.SuggestBearing
 	if bearing == nil {
+		//nolint:gosec // A loop bearing is not security-sensitive.
 		bearing = func() float64 { return float64(rand.Intn(360)) }
 	}
 	allowed := newHostAllowlist(cfg.AllowedHosts)
@@ -138,7 +139,7 @@ func New(cfg Config) (*Server, error) {
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.Write([]byte("ok\n"))
+		_, _ = w.Write([]byte("ok\n"))
 	})
 
 	mux.HandleFunc("GET /geocode", s.handleGeocode)
@@ -926,7 +927,7 @@ func (s *Server) handleRouteGPX(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/gpx+xml; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="niemandsland-route-`+route.ID+`.gpx"`)
-	if _, err := w.Write(data); err != nil {
+	if _, err := w.Write(data); err != nil { //nolint:gosec // GPX is XML-escaped by Route.GPX.
 		s.log.Printf("gpx route: write: %v", err)
 	}
 }
@@ -1172,7 +1173,11 @@ func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/zip")
 	w.Header().Set("Content-Disposition", `attachment; filename="niemandsland-rides.zip"`)
 	zw := zip.NewWriter(w)
-	defer zw.Close()
+	defer func() {
+		if err := zw.Close(); err != nil {
+			s.log.Printf("export rides: close: %v", err)
+		}
+	}()
 	if len(listing.Skipped) > 0 {
 		buf := &strings.Builder{}
 		buf.WriteString("These summary files were skipped because they could not be read:\n")
@@ -1214,11 +1219,11 @@ func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 }
 
 func zipFile(zw *zip.Writer, name, path string) error {
-	src, err := os.Open(path)
+	src, err := os.Open(path) //nolint:gosec // path is resolved by the ride store's validated ID.
 	if err != nil {
 		return err
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	dst, err := zw.Create(name)
 	if err != nil {
 		return err
@@ -1254,6 +1259,7 @@ func (s *Server) handleRideFIT(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", `attachment; filename="niemandsland-`+id+`.fit"`)
+	//nolint:gosec // FITPath validates the ride ID before resolving path.
 	http.ServeFile(w, r, path)
 }
 
@@ -1321,7 +1327,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	}
 
 	listing, listErr := s.rides.ListDetailed()
-	ridesList := ridesListData{}
+	var ridesList ridesListData
 	if listErr != nil {
 		s.log.Printf("history: %v", listErr)
 		ridesList = ridesListData{Error: "Saved rides could not be listed."}

@@ -66,7 +66,7 @@ func NewID(t time.Time) string {
 	var b [2]byte
 	if _, err := rand.Read(b[:]); err != nil {
 		// crypto/rand does not fail in practice; fall back to the clock.
-		return t.UTC().Format("20060102-150405") + "-" + hex.EncodeToString([]byte{byte(t.UnixNano()), byte(t.UnixNano() >> 8)})
+		return t.UTC().Format("20060102-150405") + "-" + fmt.Sprintf("%04x", t.UnixNano()&0xffff)
 	}
 	return t.UTC().Format("20060102-150405") + "-" + hex.EncodeToString(b[:])
 }
@@ -86,8 +86,8 @@ func WriteAtomic(path string, data []byte) error {
 	}
 	name := tmp.Name()
 	fail := func(err error) error {
-		tmp.Close()
-		os.Remove(name)
+		_ = tmp.Close()
+		_ = os.Remove(name)
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	if _, err := tmp.Write(data); err != nil {
@@ -97,11 +97,11 @@ func WriteAtomic(path string, data []byte) error {
 		return fail(err)
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		return fmt.Errorf("write %s: %w", path, err)
 	}
 	if err := os.Rename(name, path); err != nil {
-		os.Remove(name)
+		_ = os.Remove(name)
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
 	if err := syncDirectory(dir); err != nil {
@@ -111,12 +111,13 @@ func WriteAtomic(path string, data []byte) error {
 }
 
 func syncDir(dir string) error {
+	//nolint:gosec // dir is the caller's store directory, not request input.
 	d, err := os.Open(dir)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", dir, err)
 	}
 	if err := d.Sync(); err != nil {
-		d.Close()
+		_ = d.Close()
 		return fmt.Errorf("sync %s: %w", dir, err)
 	}
 	return d.Close()

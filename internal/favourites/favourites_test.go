@@ -159,7 +159,7 @@ func TestRemove(t *testing.T) {
 
 func TestLoadCorruptFile(t *testing.T) {
 	st := newTestStore(t)
-	if err := os.WriteFile(st.path, []byte("{"), 0o644); err != nil {
+	if err := os.WriteFile(st.path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.Load(); err == nil {
@@ -168,7 +168,7 @@ func TestLoadCorruptFile(t *testing.T) {
 
 	// A hand-edited entry with an ID that is not ours is skipped, so it can
 	// never become a path-like ID, and it does not hide the valid entries.
-	if err := os.WriteFile(st.path, []byte(`[{"id":"../escape","name":"Evil","label":"x","lat":49,"lon":8},{"id":"20260101-120000-abcd","name":"Home","label":"x","lat":49,"lon":8}]`), 0o644); err != nil {
+	if err := os.WriteFile(st.path, []byte(`[{"id":"../escape","name":"Evil","label":"x","lat":49,"lon":8},{"id":"20260101-120000-abcd","name":"Home","label":"x","lat":49,"lon":8}]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	list, err := st.Load()
@@ -179,7 +179,7 @@ func TestLoadCorruptFile(t *testing.T) {
 		t.Errorf("Load with one bad entry = %+v, want only Home", list)
 	}
 	// Add refuses to append to a file it cannot read.
-	if err := os.WriteFile(st.path, []byte("{"), 0o644); err != nil {
+	if err := os.WriteFile(st.path, []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := st.Add(Favourite{Name: "Home", Label: "Somewhere", Lat: 49, Lon: 8}); err == nil {

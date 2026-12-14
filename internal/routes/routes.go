@@ -185,7 +185,7 @@ type Store struct {
 
 // NewStore opens (and creates) a route directory.
 func NewStore(dir string) (*Store, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("create route directory: %w", err)
 	}
 	return &Store{dir: dir}, nil
@@ -276,6 +276,7 @@ func (s *Store) ListDetailed() (Listing, error) {
 		if !ValidID(id) {
 			continue
 		}
+		//nolint:gosec // name comes from ReadDir on the route directory.
 		data, err := os.ReadFile(filepath.Join(s.dir, name))
 		if err != nil {
 			sidecarIssues[id] = "unreadable"
@@ -302,6 +303,7 @@ func (s *Store) ListDetailed() (Listing, error) {
 		if !ValidID(id) || seen[id] {
 			continue
 		}
+		//nolint:gosec // name comes from ReadDir on the route directory.
 		data, err := os.ReadFile(filepath.Join(s.dir, name))
 		if err != nil {
 			skipped = append(skipped, Skipped{ID: id, Reason: "unreadable"})

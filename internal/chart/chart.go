@@ -348,10 +348,7 @@ func formatTick(v float64) string {
 }
 
 func num(v float64) string {
-	s := strconv.FormatFloat(v, 'f', 1, 64)
-	if strings.HasSuffix(s, ".0") {
-		s = s[:len(s)-2]
-	}
+	s := strings.TrimSuffix(strconv.FormatFloat(v, 'f', 1, 64), ".0")
 	if s == "-0" {
 		s = "0"
 	}

@@ -46,7 +46,7 @@ type Store struct {
 
 // NewStore opens (and creates) a ride directory.
 func NewStore(dir string) (*Store, error) {
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return nil, fmt.Errorf("create ride directory: %w", err)
 	}
 	return &Store{dir: dir}, nil
@@ -104,7 +104,7 @@ func (s *Store) Save(r *Ride) (Summary, error) {
 	}
 	if err := writeFile(s.metaPath(id), meta); err != nil {
 		if !fsutil.Installed(err) {
-			os.Remove(s.fitPath(id))
+			_ = os.Remove(s.fitPath(id))
 			return Summary{}, err
 		}
 		if warning == nil {
@@ -138,6 +138,7 @@ func (s *Store) ListDetailed() (Listing, error) {
 		if !ValidID(id) {
 			continue
 		}
+		//nolint:gosec // name comes from ReadDir on the store directory.
 		data, err := os.ReadFile(filepath.Join(s.dir, name))
 		if err != nil {
 			skipped = append(skipped, Skipped{ID: id, Reason: "unreadable"})

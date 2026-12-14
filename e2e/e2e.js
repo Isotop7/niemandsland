@@ -1223,7 +1223,6 @@ async function run() {
   await closeSheets(page);
 
   console.log('== settings');
-  const bootBefore = await page.evaluate(function () { return JSON.parse(document.querySelector('#boot').dataset.boot); });
   await page.click('[data-action="open-settings"]');
   await page.waitForSelector('#settings-modal.is-active #settings-form');
   check(await page.locator('#settings-form').isVisible(), 'settings dialog opens');

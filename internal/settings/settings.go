@@ -122,21 +122,21 @@ func (s Settings) Validate() error {
 func checkBRouterURL(raw string) error {
 	switch {
 	case raw == "":
-		return errors.New("BRouter URL is required.")
+		return errors.New("BRouter URL is required")
 	case len(raw) > maxURLLen:
-		return errors.New("BRouter URL is too long.")
+		return errors.New("BRouter URL is too long")
 	case strings.ContainsAny(raw, " \t\r\n"):
-		return errors.New("BRouter URL must not contain spaces.")
+		return errors.New("BRouter URL must not contain spaces")
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return errors.New("BRouter URL is not valid.")
+		return errors.New("BRouter URL is not valid")
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
-		return errors.New("BRouter URL must start with http:// or https://.")
+		return errors.New("BRouter URL must start with http:// or https://")
 	}
 	if u.Host == "" {
-		return errors.New("BRouter URL needs a host.")
+		return errors.New("BRouter URL needs a host")
 	}
 	return nil
 }
@@ -150,10 +150,10 @@ func CheckDestination(raw string, allowPrivate bool) error {
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
-		return errors.New("BRouter URL is not valid.")
+		return errors.New("BRouter URL is not valid")
 	}
 	if geo.IsPrivateHost(u.Hostname()) {
-		return errors.New("BRouter URL must be public unless a private BRouter is enabled.")
+		return errors.New("BRouter URL must be public unless a private BRouter is enabled")
 	}
 	return nil
 }
@@ -193,7 +193,7 @@ func (st *Store) Load() (Settings, error) {
 		BRouterURL *string  `json:"brouterUrl"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
-		return Defaults(), fmt.Errorf("%w: %v", ErrCorrupt, err)
+		return Defaults(), fmt.Errorf("%w: %w", ErrCorrupt, err)
 	}
 	s := Defaults()
 	if stored.RiderKG != nil {
@@ -229,7 +229,7 @@ func (st *Store) Save(s Settings) error {
 	if err != nil {
 		return fmt.Errorf("encode settings: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(st.path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(st.path), 0o750); err != nil {
 		return fmt.Errorf("create settings directory: %w", err)
 	}
 	return fsutil.WriteAtomic(st.path, append(data, '\n'))

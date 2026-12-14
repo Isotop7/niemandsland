@@ -58,7 +58,7 @@ func Ensure(certPath, keyPath string, now time.Time) (created bool, err error) {
 // Fingerprint returns the SHA-256 fingerprint of the certificate at certPath,
 // in the colon-separated form browsers show.
 func Fingerprint(certPath string) (string, error) {
-	pemBytes, err := os.ReadFile(certPath)
+	pemBytes, err := os.ReadFile(certPath) //nolint:gosec // The certificate path is an operator setting.
 	if err != nil {
 		return "", fmt.Errorf("read certificate: %w", err)
 	}

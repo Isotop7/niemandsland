@@ -59,7 +59,8 @@ func main() {
 		logger.Fatalf("start: %v", err)
 	}
 
-	listener, err := net.Listen("tcp", *addr)
+	var listenConfig net.ListenConfig
+	listener, err := listenConfig.Listen(context.Background(), "tcp", *addr)
 	if err != nil {
 		logger.Fatalf("listen: %v", err)
 	}
