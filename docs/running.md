@@ -1,0 +1,82 @@
+# Running
+
+Back to [README](../README.md).
+
+## Run
+
+```sh
+task run
+```
+
+Same as `go run ./cmd/niemandsland`. Then open <https://127.0.0.1:8443>.
+
+First start create self-signed certificate in `data/tls`, so browser show warning once: choose *Advanced*, then *Proceed*. App serve HTTPS only, because Web Bluetooth need secure page.
+
+Rather not click through warning? `task trust` add certificate to certificate stores of Chromium-based browsers it find (need `certutil` from nss-tools). Restart browser afterwards; `task untrust` remove it again. Handshake errors such browser log before that normal for certificate it not trust yet.
+
+Build binary instead:
+
+```sh
+task build
+./niemandsland --addr 127.0.0.1:8443 --data data
+```
+
+| Flag | Environment | Default | Meaning |
+|---|---|---|---|
+| `--addr` | `NL_ADDR` | `127.0.0.1:8443` | Address to listen on |
+| `--data` | `NL_DATA` | `data` | Directory for routes, rides and settings |
+| `--photon` | `NL_PHOTON` | public Photon | Geocoder base URL |
+| `--cert` | `NL_CERT` | empty | TLS certificate file; default is self-signed in the data directory |
+| `--key` | `NL_KEY` | empty | TLS private key file; default is next to the certificate |
+| `--cert-info` | `NL_CERT_INFO` | off | Ensure the certificate, print its fingerprint and exit |
+| `--allowed-hosts` | `NL_ALLOWED_HOSTS` | loopback only | Comma-separated Host names (optionally `host:port`) the app answers |
+| `--allow-private-brouter` | `NL_ALLOW_PRIVATE_BROUTER` | off | Allow BRouter URLs on localhost or private networks |
+
+A flag wins over an environment variable, which wins over the default. An empty variable counts as unset. Booleans accept `true/false`, `1/0`, `yes/no` and `on/off`; lists are comma-separated. Flags use two dashes and accept `--name value` or `--name=value`; single-dash flags are rejected. `--help` prints the same reference. `NIEMANDSLAND_ALLOW_PRIVATE_BROUTER` still works as a deprecated fallback when `NL_ALLOW_PRIVATE_BROUTER` is unset.
+
+App has no login. Anyone who can reach its address can read, delete and change everything: rides, routes, settings, and the BRouter address the server fetches from. Keep it on localhost or a network you trust. Every request must carry an allowed Host header, and state-changing requests must be same-origin, which blocks DNS rebinding from another web page. Reach from phone on same network: start with `--addr 0.0.0.0:8443`, open `https://<ip>:8443`, and add that name or IP with `--allowed-hosts`; generated certificate cover the addresses of the machine running the app, phone warn about it. Use certificate browser already trust? Pass own with `--cert` and `--key`, or put reverse proxy in front and let it end TLS.
+
+`task` list everything else: `build`, `test`, `test:js`, `lint`, `vuln`, `check`, `e2e`, `screenshots`, `trust`, `untrust`, `hooks`, `clean`. Run tasks take `ADDR` and `DATA` variables, e.g. `task run ADDR=0.0.0.0:8443`. Without go-task installed, use `go` commands shown here.
+
+After cloning, enable the checked-in git hooks once:
+
+```sh
+task hooks
+```
+
+The `commit-msg` hook checks semantic version bumps: `feat` needs a minor or major bump, `fix` and `perf` need a patch or higher bump, and a breaking change (`!` or `BREAKING CHANGE:`) needs a major bump. Any change to `internal/version/version.go` must increase the version. CI validates the version format and that it did not decrease from the base branch. When a version bump lands on `main`, CI tags that commit `v<version>` and creates a GitHub release with generated notes after the tests pass. Use `git commit --no-verify` only when deliberately bypassing the hook.
+
+## Docker
+
+```sh
+docker build -t niemandsland .
+docker run --rm -p 8443:8443 -v "$PWD/data:/data" niemandsland
+```
+
+Image build static binary, serve on `0.0.0.0:8443` and keep rides, routes, settings and certificate in `/data`. Mount that directory, or loses everything with the container.
+
+App still serve HTTPS only: from another machine browser warn about the self-signed certificate. In Docker the generated certificate cover the container's addresses, not the host name you open, so expect a name mismatch too. Web Bluetooth need secure context, so accept the warning (or pass own certificate with `--cert` and `--key`, or put reverse proxy in front):
+
+```sh
+docker run --rm -p 8443:8443 -v "$PWD/data:/data" \
+  -v "$PWD/tls:/tls:ro" niemandsland \
+  --cert /tls/cert.pem --key /tls/key.pem
+```
+
+The image sets `NL_ADDR=0.0.0.0:8443` and `NL_DATA=/data` as defaults. Override any startup option with `-e`, for example a different listen port:
+
+```sh
+docker run --rm -p 9443:9443 -v "$PWD/data:/data" \
+  -e NL_ADDR=0.0.0.0:9443 niemandsland
+```
+
+Every push to `main` publish image to GitHub Container Registry as `ghcr.io/isotop7/niemandsland`, tagged `latest` and `sha-<short commit>`:
+
+```sh
+docker pull ghcr.io/isotop7/niemandsland:latest
+docker run --rm -p 8443:8443 -v "$PWD/data:/data" ghcr.io/isotop7/niemandsland:latest
+```
+
+Package start private. To pull without login, open package page on GitHub, *Package settings*, *Danger Zone*, *Change visibility*, and pick *Public*. Private package need `echo $CR_PAT | docker login ghcr.io -u USERNAME --password-stdin` first.
+
+Pull requests to `main` build the image and start it once, but not publish it. Tests, static analysis and the browser test run first; the image is built only when they all pass, and a push to `main` is published only after the smoke test of that exact image succeeds.
