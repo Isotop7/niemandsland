@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 
 	"niemandsland/internal/cli"
 	"niemandsland/internal/server"
+	"niemandsland/internal/settings"
 	"niemandsland/internal/tlscert"
 	"niemandsland/internal/version"
 )
@@ -39,6 +41,8 @@ func main() {
 		logger.Printf("config: %s", warning)
 	}
 	logger.Printf("Niemandsland %s", version.Version)
+	logOptions(logger, opts)
+	logSettings(logger, opts.DataDir)
 
 	cert, key, err := certificate(opts.CertFile, opts.KeyFile, opts.DataDir, logger)
 	if err != nil {
@@ -93,6 +97,25 @@ func main() {
 	if err := httpSrv.Shutdown(ctx); err != nil {
 		logger.Printf("shutdown: %v", err)
 	}
+}
+
+// logOptions dumps the resolved startup options.
+func logOptions(logger *log.Logger, opts cli.Options) {
+	logger.Printf("config: addr=%q data=%q photon=%q cert=%q key=%q cert-info=%t allowed-hosts=%q allow-private-brouter=%t",
+		opts.Addr, opts.DataDir, opts.PhotonURL, opts.CertFile, opts.KeyFile, opts.CertInfo,
+		strings.Join(opts.AllowedHosts, ","), opts.AllowPrivateBRouter)
+}
+
+// logSettings dumps the stored rider settings. A read error is logged and the
+// values are skipped; the server falls back to the defaults on its own load.
+func logSettings(logger *log.Logger, dataDir string) {
+	set, err := settings.NewStore(filepath.Join(dataDir, "settings.json")).Load()
+	if err != nil {
+		logger.Printf("settings: %v", err)
+		return
+	}
+	logger.Printf("settings: riderKg=%g bikeKg=%g maxGrade=%g crr=%g estPowerW=%g ftpW=%g brouterUrl=%q",
+		set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.EstPowerW, set.FTPW, set.BRouterURL)
 }
 
 // certificate returns the certificate and key files to serve. Without --cert
