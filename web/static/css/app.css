@@ -2644,7 +2644,7 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 }
 
 /* A phone held sideways on the handlebar: the metrics share one row. */
-@media (min-width: 760px) and (max-height: 480px) {
+@media (min-width: 640px) and (max-height: 480px) {
   .tiles {
     grid-template-columns: repeat(auto-fit, minmax(100px, 1fr));
     gap: 8px;
@@ -2674,9 +2674,9 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
     min-height: 44px;
   }
 
-  /* A phone on the bars, ride running: the device chips give up their
+  /* A phone on the bars, ride active: the device chips give up their
      row so the metrics and the chart get the height. */
-  body[data-ride="running"] .devices {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .devices {
     display: none;
   }
 }

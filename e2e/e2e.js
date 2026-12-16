@@ -364,7 +364,16 @@ function mockBluetooth() {
 
 async function layoutAudit(page, label) {
   const result = await page.evaluate(function () {
-    const out = { small: [], unnamed: [], overflow: document.documentElement.scrollWidth > window.innerWidth + 1, tiny: [] };
+    const out = { small: [], unnamed: [], overflow: document.documentElement.scrollWidth > window.innerWidth + 1, tiny: [], wide: [] };
+    if (out.overflow) {
+      for (const el of document.querySelectorAll('body *')) {
+        const r = el.getBoundingClientRect();
+        if (r.width > 0 && (r.right > window.innerWidth + 1 || r.left < -1) && !el.closest('.leaflet-container')) {
+          out.wide.push((el.id || el.className || el.tagName) + ' ' + Math.round(r.left) + '-' + Math.round(r.right));
+          if (out.wide.length >= 5) break;
+        }
+      }
+    }
     const els = Array.from(document.querySelectorAll('button, a[href], input:not([type=hidden]), select'))
       // Map attribution links are credits, not controls, and stay small.
       .filter(function (el) { return !el.closest('.leaflet-control-attribution'); });
@@ -403,7 +412,7 @@ async function layoutAudit(page, label) {
     }
     return out;
   });
-  check(!result.overflow, label + ': no horizontal overflow');
+  check(!result.overflow, label + ': no horizontal overflow ' + JSON.stringify(result.wide));
   check(result.unnamed.length === 0, label + ': every control has a name ' + JSON.stringify(result.unnamed));
   check(result.small.length === 0, label + ': touch targets >= 44px ' + JSON.stringify(result.small));
   check(result.tiny.length === 0, label + ': no text below 12px ' + JSON.stringify(result.tiny.slice(0, 5)));
@@ -491,6 +500,80 @@ async function rideFit(page, label, want) {
   check(result.readoutsOut.length === 0, label + ': every live readout is in view ' + JSON.stringify(result.readoutsOut));
   check(result.chartFill !== null && Math.abs(result.chartFill) <= 1, label + ': the profile fills its cell ' + JSON.stringify(result.chartFill));
   check(result.dotRound === null || Math.abs(parseFloat(result.dotRound) - parseFloat(result.dotRound.split('x')[1])) <= 1, label + ': the cursor dot stays round ' + result.dotRound);
+}
+
+// A landscape phone keeps the eight metrics in one row, with the profile
+// and map beside each other and the Control panel reachable above the
+// fixed ride bar.
+async function landscapeRide(page, label) {
+  const result = await page.evaluate(function () {
+    const shown = function (el) {
+      return !!(el && !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none');
+    };
+    const tiles = Array.from(document.querySelectorAll('.tiles .tile')).filter(shown);
+    const tops = tiles.map(function (el) { return Math.round(el.getBoundingClientRect().top); });
+    const metrics = Array.from(document.querySelectorAll('.tiles [data-metric]')).filter(shown);
+    const out = [];
+    for (const el of metrics) {
+      const r = el.getBoundingClientRect();
+      if (r.top < -1 || r.bottom > window.innerHeight + 1 || r.left < -1 || r.right > window.innerWidth + 1) {
+        out.push((el.dataset.metric || el.className) + ' ' + Math.round(r.top) + '-' + Math.round(r.bottom));
+      }
+    }
+    const liveEl = document.querySelector('#live-chart');
+    const profileEl = document.querySelector('#route-result .chart');
+    const chartEl = shown(liveEl) ? liveEl : (shown(profileEl) ? profileEl : null);
+    const chart = chartEl ? chartEl.getBoundingClientRect() : null;
+    const map = shown(document.querySelector('#route-map')) ? document.querySelector('#route-map').getBoundingClientRect() : null;
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    const control = document.querySelector('#control').getBoundingClientRect();
+    const bar = document.querySelector('.ride-actions').getBoundingClientRect();
+    return {
+      tiles: tiles.length,
+      oneRow: tops.length > 0 && Math.max.apply(null, tops) - Math.min.apply(null, tops) <= 1,
+      metricsOut: out,
+      sideBySide: !!chart && !!map && chart.right <= map.left + 1 && chart.width > 0 && map.height > 0,
+      mapHeight: map ? Math.round(map.height) : 0,
+      controlUnderBar: control.bottom - bar.top,
+    };
+  });
+  if (result.tiles !== 8) check(false, label + ': all eight metrics are shown ' + JSON.stringify(result));
+  check(result.oneRow, label + ': the metrics share one row ' + JSON.stringify(result));
+  check(result.metricsOut.length === 0, label + ': every metric is in view ' + JSON.stringify(result));
+  check(result.sideBySide && result.mapHeight >= 100, label + ': the chart and map share one row ' + JSON.stringify(result));
+  check(result.controlUnderBar <= 1, label + ': the ride bar does not cover the Control panel ' + JSON.stringify(result));
+}
+
+// The summary dialog's actions must be reachable on a short viewport,
+// either inside the viewport or through an internal scroller.
+async function summaryReachable(page, label) {
+  const result = await page.evaluate(function () {
+    const modal = document.querySelector('#ride-summary-modal .modal-card');
+    if (!modal) return { missing: true };
+    const buttons = ['#ride-summary-save', '#ride-summary-keep', '#ride-summary-discard'].map(function (sel) {
+      const el = document.querySelector(sel);
+      if (!el || !el.getClientRects().length) return { sel: sel, missing: true };
+      const r = el.getBoundingClientRect();
+      let scroller = null;
+      for (let p = el.parentElement; p; p = p.parentElement) {
+        const s = getComputedStyle(p);
+        if ((s.overflowY === 'auto' || s.overflowY === 'scroll') && p.scrollHeight > p.clientHeight + 1) {
+          scroller = p;
+          break;
+        }
+      }
+      return {
+        sel: sel,
+        inView: r.top >= -1 && r.bottom <= window.innerHeight + 1 && r.left >= -1 && r.right <= window.innerWidth + 1,
+        scroller: !!scroller,
+      };
+    });
+    return { missing: false, buttons: buttons, modalH: Math.round(modal.getBoundingClientRect().height) };
+  });
+  check(!result.missing, label + ': the summary card is present ' + JSON.stringify(result));
+  for (const b of result.buttons) {
+    check(!b.missing && (b.inView || b.scroller), label + ': ' + b.sel + ' is reachable ' + JSON.stringify(result));
+  }
 }
 
 // The idle planning desk fits the viewport: no page scroll, the workspace
@@ -1673,7 +1756,7 @@ async function run() {
   check(/\d+:\d\d/.test(await page.locator('[data-route-estimate]').textContent()), 'the time estimate is shown after a reload');
   check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'true', 'the logging choice survives a reload');
 
-  for (const vp of [{ name: 'laptop', width: 1366, height: 650 }, { name: 'tablet', width: 768, height: 1024 }, { name: 'mobile', width: 375, height: 812 }, { name: 'phone-landscape', width: 812, height: 375 }]) {
+  for (const vp of [{ name: 'laptop', width: 1366, height: 650 }, { name: 'tablet', width: 768, height: 1024 }, { name: 'mobile', width: 375, height: 812 }, { name: 'nexus4', width: 384, height: 640 }, { name: 'nexus4-landscape', width: 640, height: 384 }, { name: 'phone-landscape', width: 812, height: 375 }]) {
     console.log('== ' + vp.name);
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.reload({ waitUntil: 'networkidle' });
@@ -1688,6 +1771,7 @@ async function run() {
     await page.screenshot({ path: path.join(SHOTS, '04-' + vp.name + '-riding.png'), fullPage: true });
     await page.screenshot({ path: path.join(SHOTS, '05-' + vp.name + '-viewport.png') });
     await layoutAudit(page, vp.name);
+    if (vp.name === 'nexus4-landscape') await landscapeRide(page, vp.name + ' riding');
     // Only the two-column layout promises to fit the screen.
     await page.evaluate(function () { document.getElementById('ble-log-toggle').click(); });
     if (vp.width >= 1024) {
@@ -1703,6 +1787,7 @@ async function run() {
     await page.click('#btn-finish');
     await openSummary(page);
     await layoutAudit(page, vp.name + ' summary');
+    if (vp.name === 'nexus4' || vp.name === 'nexus4-landscape') await summaryReachable(page, vp.name + ' summary');
     await page.click('#ride-summary-save');
     await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; }, null, { timeout: 15000 });
     await page.waitForTimeout(500);
