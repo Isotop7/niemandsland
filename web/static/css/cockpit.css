@@ -124,13 +124,98 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
 }
 
 /* A phone held sideways: eight cells in one row. */
-@media (min-width: 760px) and (max-width: 1023px) and (max-height: 480px) {
+@media (min-width: 640px) and (max-width: 1023px) and (max-height: 480px) {
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles {
     grid-template-columns: repeat(8, minmax(0, 1fr));
   }
 
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-value .num {
     font-size: 22px;
+  }
+
+  /* The stacked landscape cockpit keeps the profile and the map side by
+     side so the Control panel follows them instead of sitting below a
+     tall map. Wrappers go flat; the route panel owns the grid. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #route-panel {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #route-panel > .panel-title {
+    display: none;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #route-result,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-card {
+    display: contents;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-head {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    margin-bottom: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-meta,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-estimate {
+    display: none;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-card .chart,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #live-chart {
+    grid-column: 1;
+    grid-row: 2;
+    height: 180px;
+    min-height: 0;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-card .chart svg {
+    height: 100%;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .legend,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .climbs {
+    display: none;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #map-panel {
+    grid-column: 2;
+    grid-row: 2;
+    min-width: 0;
+    min-height: 0;
+    margin-top: 0;
+  }
+
+  /* The narrow map column keeps the bar on one row: icon buttons and a
+     compact scale. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-bar {
+    gap: 4px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-bar .button {
+    min-width: 44px;
+    padding-inline: 8px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-bar .map-scale {
+    min-width: 0;
+    padding: 0 2px;
+    font-size: 12px;
+    white-space: nowrap;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .map-bar-label {
+    display: none;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-map {
+    height: 128px;
+  }
+
+  /* A free ride has no map to share the row with. */
+  body[data-chart="live"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #route-panel:not(:has(#map-panel:not([hidden]))) #live-chart {
+    grid-column: 1 / -1;
   }
 }
 
