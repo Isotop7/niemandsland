@@ -68,6 +68,17 @@ function check(cond, what) {
   else console.log('  ok: ' + what);
 }
 
+// htmx processes swapped content after its settle delay, so new buttons have
+// no htmx listener yet while they still carry the htmx-added class.
+async function htmxReady(page, selector) {
+  await page.waitForFunction(function (sel) {
+    const el = document.querySelector(sel);
+    if (!el) return false;
+    if (el.closest('.htmx-added, .htmx-settling, .htmx-swapping')) return false;
+    return !el.querySelector('.htmx-added, .htmx-settling, .htmx-swapping');
+  }, selector, { timeout: 5000 });
+}
+
 // Set a range input and fire the event the page listens for.
 async function setRange(page, selector, value) {
   await page.locator(selector).evaluate(function (el, v) {
@@ -657,11 +668,13 @@ async function run() {
   const fromLon = await page.inputValue('#from-lon');
   await star('from').click();
   await page.waitForSelector('#from-fav .fav-panel', { timeout: 10000 });
+  await htmxReady(page, '#from-fav');
   check((await page.locator('#from-fav').textContent()).indexOf('No favourites yet.') >= 0, 'the list starts empty');
   check(await star('from').getAttribute('aria-expanded') === 'true', 'the star reports the open list');
   await page.fill('#fav-name-from', 'Home');
   await page.click('#fav-save-from');
   await page.waitForSelector('#from-fav [data-pick]', { timeout: 10000 });
+  await htmxReady(page, '#from-fav');
   check((await page.locator('#from-fav .suggest-note').first().textContent()).indexOf('Saved as Home.') >= 0, 'saving reports the name');
   check(await star('from').getAttribute('aria-pressed') === 'true', 'the star is filled for a saved place');
   const saved = page.locator('#from-fav [data-pick]').first();
@@ -676,6 +689,7 @@ async function run() {
   check(await page.locator('#from-fav > *').count() === 0 && await star('from').getAttribute('aria-expanded') === 'false', 'Escape closes the list');
   await star('from').click();
   await page.waitForSelector('#from-fav .fav-panel', { timeout: 10000 });
+  await htmxReady(page, '#from-fav');
   check(await page.locator('#from-fav .fav-panel').isVisible(), 'the star opens the list again');
   await page.click('#from-label');
   check(await page.locator('#from-fav > *').count() === 1, 'the field that owns the list keeps it open');
@@ -1664,6 +1678,7 @@ async function run() {
   await page.reload({ waitUntil: 'networkidle' });
   await star('from').click();
   await page.waitForSelector('#from-fav [data-pick]', { timeout: 10000 });
+  await htmxReady(page, '#from-fav');
   check((await page.locator('#from-fav').textContent()).indexOf('Home') >= 0, 'the favourite survives reloads');
   await layoutAudit(page, 'mobile favourites open');
   await page.click('#from-fav .icon-button');
