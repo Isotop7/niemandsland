@@ -10,6 +10,8 @@ vars:
   # touches a running app or real rides.
   E2E_ADDR: '{{.E2E_ADDR | default "127.0.0.1:8444"}}'
   E2E_DATA: '{{.E2E_DATA | default ".e2e-data"}}'
+  SHOTS_ADDR: '{{.SHOTS_ADDR | default "127.0.0.1:8445"}}'
+  SHOTS_DATA: '{{.SHOTS_DATA | default ".shots-data"}}'
   # npm's node_modules can contain Go files; only check this module's packages.
   GO_PKGS: './cmd/... ./internal/... ./web/...'
 
@@ -82,6 +84,12 @@ tasks:
       # The test starts the binary, runs against it and stops it again.
       - NL_START=./{{.BIN}} NL_BASE=https://{{.E2E_ADDR}} NL_E2E_DATA={{.E2E_DATA}} node e2e/e2e.js
 
+  screenshots:
+    desc: Capture README screenshots from a clean data directory (needs Playwright and network for map tiles)
+    cmds:
+      - task: build
+      - NL_START=./{{.BIN}} NL_BASE=https://{{.SHOTS_ADDR}} NL_SHOTS_DATA={{.SHOTS_DATA}} node e2e/readme-shots.js
+
   trust:
     desc: Let Chromium-based browsers trust the app's certificate (needs nss-tools)
     cmds:
@@ -136,4 +144,4 @@ tasks:
   clean:
     desc: Remove the binary, the browser test's data directory and the map tile cache
     cmds:
-      - rm -rf {{.BIN}} {{.E2E_DATA}} {{.DATA}}/tiles
+      - rm -rf {{.BIN}} {{.E2E_DATA}} {{.SHOTS_DATA}} {{.DATA}}/tiles
