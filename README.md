@@ -4,6 +4,13 @@
 
 # Niemandsland
 
+<p align="center">
+  <a href="https://github.com/Isotop7/niemandsland/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Isotop7/niemandsland/ci.yml?branch=main" alt="CI status"></a>
+  <a href="https://github.com/Isotop7/niemandsland/blob/main/go.mod"><img src="https://img.shields.io/github/go-mod/go-version/Isotop7/niemandsland" alt="Go version"></a>
+  <a href="https://github.com/Isotop7/niemandsland/releases"><img src="https://img.shields.io/github/v/release/Isotop7/niemandsland" alt="Latest release"></a>
+  <a href="https://github.com/Isotop7/niemandsland/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Isotop7/niemandsland" alt="License: MIT"></a>
+</p>
+
 Bike home trainer controller for browser. Plan route, ride it on smart trainer that follow route gradient, keep ride as FIT file for Strava. No game layer: route profile, live numbers, recording.
 
 Built for Van Rysel D100, but speaks standard Bluetooth Fitness Machine Service, so any FTMS trainer work.
@@ -29,7 +36,8 @@ Built for Van Rysel D100, but speaks standard Bluetooth Fitness Machine Service,
 
 ## Requirements
 
-- Go 1.22 or newer. Server uses only standard library.
+- Go 1.27.5 or newer. Server uses only standard library.
+- Node 22 or newer, only for the JavaScript tests and E2E tooling.
 - Chromium-based browser: Chrome, Edge or Opera on computer or Android phone. Web Bluetooth not exist in Firefox or Safari. On Linux still experimental: enable `chrome://flags/#enable-experimental-web-platform-features`.
 - Trainer with Bluetooth FTMS, plus Bluetooth heart rate strap if want heart rate in recording.
 
@@ -75,7 +83,7 @@ After cloning, enable the checked-in git hooks once:
 task hooks
 ```
 
-The `commit-msg` hook checks semantic version bumps: `feat` needs a minor or major bump, `fix` and `perf` need a patch or higher bump, and a breaking change (`!` or `BREAKING CHANGE:`) needs a major bump. Any change to `internal/version/version.go` must increase the version. CI validates the version format and that it did not decrease from the base branch. Use `git commit --no-verify` only when deliberately bypassing the hook.
+The `commit-msg` hook checks semantic version bumps: `feat` needs a minor or major bump, `fix` and `perf` need a patch or higher bump, and a breaking change (`!` or `BREAKING CHANGE:`) needs a major bump. Any change to `internal/version/version.go` must increase the version. CI validates the version format and that it did not decrease from the base branch. When a version bump lands on `main`, CI tags that commit `v<version>` and creates a GitHub release with generated notes after the tests pass. Use `git commit --no-verify` only when deliberately bypassing the hook.
 
 ## Docker
 
