@@ -1,0 +1,82 @@
+{{define "error_page"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{{.Status}} {{.StatusText}} · Niemandsland</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f1f4f8;
+      --surface: #ffffff;
+      --border: #d9e0e9;
+      --text: #131920;
+      --muted: #56616f;
+      --danger: #dc2626;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b0d10;
+        --surface: #12161b;
+        --border: #262d37;
+        --text: #e8ecf1;
+        --muted: #8f9bab;
+        --danger: #ef4444;
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+    main {
+      width: min(100%, 460px);
+      padding: 32px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+    }
+    .brand {
+      margin: 0 0 16px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    h1 {
+      margin: 0 0 12px;
+      font-size: 2rem;
+      line-height: 1.15;
+    }
+    h1 span {
+      display: block;
+      margin-bottom: 4px;
+      font-size: 0.85rem;
+      font-weight: 700;
+      color: var(--danger);
+    }
+    p.message {
+      margin: 0;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="brand">Niemandsland</p>
+    <h1><span>{{.Status}}</span>{{.StatusText}}</h1>
+    <p class="message">{{.Message}}</p>
+  </main>
+</body>
+</html>
+{{end}}

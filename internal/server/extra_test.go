@@ -235,9 +235,21 @@ func TestHostAllowlistAndBRouterDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	body := read(t, resp)
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("rebinding Host status = %d, want 403", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Errorf("rebinding Host Content-Type = %q, want text/html", ct)
+	}
+	for _, want := range []string{"<!DOCTYPE html>", "403", "Forbidden", "host not allowed"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("rebinding Host body missing %q:\n%s", want, body)
+		}
+	}
+	if strings.Contains(body, "<script") || strings.Contains(body, "<link") {
+		t.Errorf("rebinding Host page loads external assets:\n%s", body)
 	}
 
 	// Origin null and cross-origin mutations are refused.

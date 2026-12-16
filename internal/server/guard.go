@@ -90,7 +90,7 @@ func sameOriginOnly(allowed hostAllowlist, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, port, ok := allowed.allowsHost(r.Host)
 		if !ok {
-			http.Error(w, "host not allowed", http.StatusForbidden)
+			writeErrorPage(w, http.StatusForbidden, "host not allowed")
 			return
 		}
 		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions {
@@ -100,22 +100,22 @@ func sameOriginOnly(allowed hostAllowlist, next http.Handler) http.Handler {
 		switch r.Header.Get("Sec-Fetch-Site") {
 		case "", "same-origin", "none":
 		default:
-			http.Error(w, "cross-site request refused", http.StatusForbidden)
+			writeErrorPage(w, http.StatusForbidden, "cross-site request refused")
 			return
 		}
 		if origin := r.Header.Get("Origin"); origin != "" {
 			if origin == "null" {
-				http.Error(w, "cross-origin request refused", http.StatusForbidden)
+				writeErrorPage(w, http.StatusForbidden, "cross-origin request refused")
 				return
 			}
 			u, err := url.Parse(origin)
 			if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-				http.Error(w, "cross-origin request refused", http.StatusForbidden)
+				writeErrorPage(w, http.StatusForbidden, "cross-origin request refused")
 				return
 			}
 			oh, op, ok := splitHost(u.Host)
 			if !ok || oh != host || op != port || !allowed.allows(oh, op) {
-				http.Error(w, "cross-origin request refused", http.StatusForbidden)
+				writeErrorPage(w, http.StatusForbidden, "cross-origin request refused")
 				return
 			}
 		}
