@@ -8,6 +8,40 @@ Bike home trainer controller for browser. Plan route, ride it on smart trainer t
 
 Built for Van Rysel D100, but speaks standard Bluetooth Fitness Machine Service, so any FTMS trainer work.
 
+## Screenshots
+
+[![Niemandsland cockpit in the dark and light themes, blended diagonally](docs/screenshots/hero.png)](docs/screenshots/hero.png)
+
+Dark left to light right: the desktop ride view in both themes.
+
+<table>
+  <tr>
+    <th></th>
+    <th>Dark</th>
+    <th>Light</th>
+  </tr>
+  <tr>
+    <th>Desktop planning</th>
+    <td><a href="docs/screenshots/desktop-planning-dark.png"><img src="docs/screenshots/desktop-planning-dark.png" width="410" alt="Desktop planning view in the dark theme"></a></td>
+    <td><a href="docs/screenshots/desktop-planning-light.png"><img src="docs/screenshots/desktop-planning-light.png" width="410" alt="Desktop planning view in the light theme"></a></td>
+  </tr>
+  <tr>
+    <th>Desktop riding</th>
+    <td><a href="docs/screenshots/desktop-riding-dark.png"><img src="docs/screenshots/desktop-riding-dark.png" width="410" alt="Desktop ride cockpit in the dark theme"></a></td>
+    <td><a href="docs/screenshots/desktop-riding-light.png"><img src="docs/screenshots/desktop-riding-light.png" width="410" alt="Desktop ride cockpit in the light theme"></a></td>
+  </tr>
+  <tr>
+    <th>Phone planning</th>
+    <td><a href="docs/screenshots/mobile-planning-dark.png"><img src="docs/screenshots/mobile-planning-dark.png" width="180" alt="Phone planning view in the dark theme"></a></td>
+    <td><a href="docs/screenshots/mobile-planning-light.png"><img src="docs/screenshots/mobile-planning-light.png" width="180" alt="Phone planning view in the light theme"></a></td>
+  </tr>
+  <tr>
+    <th>Phone riding</th>
+    <td><a href="docs/screenshots/mobile-riding-dark.png"><img src="docs/screenshots/mobile-riding-dark.png" width="180" alt="Phone ride view in the dark theme"></a></td>
+    <td><a href="docs/screenshots/mobile-riding-light.png"><img src="docs/screenshots/mobile-riding-light.png" width="180" alt="Phone ride view in the light theme"></a></td>
+  </tr>
+</table>
+
 ## What it does
 
 - **Routes**: address search (Photon), bike routing with elevation (BRouter). Both free, no API key. Profile resampled to equal 20 m steps and smoothed, so resistance change gradual. The card shades detected climbs and lists them in a *climbs* disclosure (start, length, average and maximum grade); the list hides while riding. Route GPX download is on the card and on every saved route.
@@ -67,7 +101,7 @@ A flag wins over an environment variable, which wins over the default. An empty 
 
 App has no login. Anyone who can reach its address can read, delete and change everything: rides, routes, settings, and the BRouter address the server fetches from. Keep it on localhost or a network you trust. Every request must carry an allowed Host header, and state-changing requests must be same-origin, which blocks DNS rebinding from another web page. Reach from phone on same network: start with `--addr 0.0.0.0:8443`, open `https://<ip>:8443`, and add that name or IP with `--allowed-hosts`; generated certificate cover the addresses of the machine running the app, phone warn about it. Use certificate browser already trust? Pass own with `--cert` and `--key`, or put reverse proxy in front and let it end TLS.
 
-`task` list everything else: `build`, `test`, `test:js`, `lint`, `vuln`, `check`, `e2e`, `trust`, `untrust`, `hooks`, `clean`. Run tasks take `ADDR` and `DATA` variables, e.g. `task run ADDR=0.0.0.0:8443`. Without go-task installed, use `go` commands shown here.
+`task` list everything else: `build`, `test`, `test:js`, `lint`, `vuln`, `check`, `e2e`, `screenshots`, `trust`, `untrust`, `hooks`, `clean`. Run tasks take `ADDR` and `DATA` variables, e.g. `task run ADDR=0.0.0.0:8443`. Without go-task installed, use `go` commands shown here.
 
 After cloning, enable the checked-in git hooks once:
 
@@ -226,6 +260,8 @@ task e2e
 ```
 
 `task e2e` start app on port 8444 with own data directory, run `e2e/e2e.js`, stop app again. Screenshots go to `e2e/screenshots`.
+
+`task screenshots` captures the README images into `docs/screenshots`: dark and light themes, planning and riding, desktop and phone, plus the diagonal dark/light hero. It uses a clean data directory seeded from `e2e/fixtures/readme-route.json`, never `data/`, and needs network for map tiles.
 
 ## Status and limits
 
