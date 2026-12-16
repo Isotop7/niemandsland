@@ -1,0 +1,52 @@
+# Using Niemandsland
+
+Back to [README](../README.md).
+
+## Use
+
+1. **Connect** trainer, and heart rate strap if have one. Trainer not show up? Use *Scan all* next to it.
+2. **Plan a route**: type start and destination, pick suggestions, choose bike profile, *Plan route*. Star next to a field opens favourite places: pick one to fill the field, or give it a name and *Save* to keep what is in the field. Saved places stay on the server, usable in From, Via and To. Or load saved route. Only want a loop? Set the From field, choose length and intensity, press *Suggest loops*. The crosshair button next to From fills it with your current position.
+3. Pick mode, press **Start**. Trainer follow route. **Pause** and **Resume** hold ride; **Finish** ends it and opens a summary with **Save** and **Discard**.
+4. Press **Download FIT file**, upload in Strava under *My Activities, Upload*.
+
+Map under elevation profile follow rider and light/dark theme. **−** and **+** change zoom step (100 m, 200 m, 500 m, 1 km, 2 km, 5 km, 10 km, 20 km, 50 km, or whole route); **Route** go straight back to whole route from any step. Dragging map look around; **Recentre** on map follow rider again. Point at map put circle on route line and move circle on height profile; point at profile move circle on map too. Profile colour climbs, flat stretches, descents.
+
+*Bluetooth data* panel show last trainer packet as hex with its flags and parsed fields, plus log of every command sent to trainer. Press **Logging off** to record everything the app sees over Bluetooth — every notification, control point write and reply with timings, connection reads, reconnects and swallowed errors — then **Copy** or **Download** it as a text file. Recording stays on across reloads; during a ride it opens as a panel under the elevation profile, from the **Logging** button in the Control panel head. First place look if device behave differently.
+
+While a ride runs on a wide screen the page becomes a cockpit that fits the screen without scrolling: eight live numbers in one strip, the elevation profile beside the map, and the controls in a column that keeps Pause and Finish in reach. The planning view fits the same way: the planner sits under the profile and map, and **Saved routes**, **Rides** and **Bluetooth data** wait in a tray at the bottom; click one to open its list over the workspace, Escape to close. On a phone or tablet the numbers stick to the top and Pause and Finish stay pinned to the bottom.
+
+## Suggested loops
+
+The planner has two tabs: *Plan a route* and *Suggest a route*. From is shared; each tab has its own fields. Start point comes from the From field (typed, picked, a favourite, or *current position*). Length presets: 10, 20, 40, 60 km. Intensity: easy, moderate, hard.
+
+- App asks BRouter for up to six loops, one at a time, evenly spread around the compass. BRouter's round-trip engine takes a radius, not a length; radius is target length divided by 6.1, measured in flat terrain.
+- Each loop turns into a normal profile. Loops shorter than 3 km or outside half to twice the target length are dropped.
+- Intensity comes from the profile, not the request: hard if climbing above 25 m/km or more than 15 % of the route steeper than 6 %; easy if below 10 m/km and under 5 % steep; moderate otherwise.
+- Candidates are ranked by how close their level is to the request, then by distance from that level's climbing band, then by length. Loops sharing more than 60 % of their roads with one already kept are dropped.
+- Three cards below the map, each with its real level, length, ascent, steepest grade, a time estimate and a small height profile. Card accent and sparkline colour match the loop's line on the map (blue, orange, cyan); the intensity badge keeps its own green, amber or red. Hover a card to bring its loop forward on the map; the map shows all candidates together. Pick one to load it as the active route; *Dismiss*, or switching back to *Plan a route*, returns the map to the active route.
+- Suggestions are not saved. The picked one is saved exactly like a planned route. Candidate sets live in server memory for 30 minutes, at most 20 sets.
+
+Loop length is a target, not a promise: BRouter places via points on a circle and the roads decide the rest. Cards show the true length. Flat ground cannot produce a hard loop and hills cannot produce an easy one; the label stays honest and the request only sets the order.
+
+## Favourite places
+
+Each of the three place fields has a star button. It opens a list under that field: click an entry to fill the field with its address and coordinates, or use the row at the bottom to save what the field holds right now. A picked suggestion is saved with its coordinates; typed text is looked up with Photon first.
+
+- The name is optional. Without one the place name is used, the part of the address before the first comma.
+- The star is filled while the field holds a saved place. Typing in the field clears the coordinates and the star, so a route is never planned from a place that is no longer meant.
+- The same place is stored once; saving it again under another name keeps the first name. The list holds 50 places, sorted by name, and is kept in `data/favourites.json`.
+- A place saved from one field can be picked in any of the three. Trash icon next to an entry deletes it.
+
+## How the gradient is applied
+
+- Profile resampled to 20 m steps. Elevation averaged over 60 m either side, extended by point reflection at ends so steady slope stay unbiased. Grade from central differences.
+- Once per second grade at current distance clamped to maximum in settings and to trainer's own inclination range, eased towards (60 % of difference per step), sent with *Set Indoor Bike Simulation Parameters*: wind 0, grade, rolling resistance, wind resistance coefficient of 0.0044 kg/m per kilogram of rider and bike.
+- Trainer refuse that command → app switch to *Set Target Resistance Level* with grade mapped linearly to range.
+- Distance follow speed trainer report. Report none? Speed calculated from power.
+- Reach end of route save ride.
+
+Settings in *Settings* dialog: rider and bike weight, maximum simulated grade, rolling resistance, power for time estimates, optional FTP, BRouter address. BRouter address can point at a public instance; a private or localhost instance (e.g. `http://localhost:17777/brouter`) needs `--allow-private-brouter` or `NL_ALLOW_PRIVATE_BROUTER=true`, and the dialer refuses private addresses resolved from a public hostname. Saved settings that become unreadable show a warning and must be reset explicitly from Settings; a normal save never overwrites them.
+
+Map use the standard [OpenStreetMap](https://www.openstreetmap.org/copyright) tiles. Need no key and work from any address, local computer or reverse proxy. There is one style; the dark theme inverts the tiles in CSS. App fetch tiles itself and cache them in `data/tiles/osm`, so a tile seen once is served from cache, also without network. The old Stadia cache in `data/tiles/light` and `data/tiles/dark` is no longer used and can be deleted.
+
+Cache what you look at fine with public tile services; bulk download area not (see [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/)).
