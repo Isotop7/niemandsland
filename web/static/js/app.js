@@ -101,9 +101,14 @@
   // --- devices -------------------------------------------------------------
 
   function deviceLabel(e) {
+    let label;
     switch (e.state) {
       case 'on':
-        return e.name || 'connected';
+        label = e.name || 'connected';
+        if (e.info && typeof e.info.battery === 'number') label += ' · ' + e.info.battery + '%';
+        return label;
+      case 'sleeping':
+        return e.detail || 'asleep — press a button to wake';
       case 'connecting':
         return e.detail || 'connecting…';
       case 'error':
@@ -117,13 +122,17 @@
     const el = $('#dev-' + e.kind);
     if (!el) return;
     el.dataset.state = e.state;
-    $('.device-state', el).textContent = deviceLabel(e);
+    const label = deviceLabel(e);
+    const state = $('.device-state', el);
+    state.textContent = label;
+    state.title = label;
+    const connected = e.state === 'on' || e.state === 'sleeping';
     const button = $('button[data-action="connect"]', el);
-    button.textContent = e.state === 'on' ? 'Disconnect' : e.state === 'connecting' ? 'Connecting…' : 'Connect';
+    button.textContent = connected ? 'Disconnect' : e.state === 'connecting' ? 'Connecting…' : 'Connect';
     button.disabled = e.state === 'connecting' || !BLE.supported();
-    button.setAttribute('aria-label', (e.state === 'on' ? 'Disconnect ' : 'Connect ') + el.dataset.label);
+    button.setAttribute('aria-label', (connected ? 'Disconnect ' : 'Connect ') + el.dataset.label);
     const scan = $('button[data-action="scan-trainer"]', el);
-    if (scan) scan.hidden = e.state === 'on' || e.state === 'connecting';
+    if (scan) scan.hidden = connected || e.state === 'connecting';
   }
 
   BLE.on('device', function (e) {
@@ -132,15 +141,22 @@
     render();
   });
 
+  const deviceConnect = {
+    trainer: function () { return BLE.connectTrainer(false); },
+    hr: function () { return BLE.connectHR(); },
+    csc: function () { return BLE.connectCSC(); },
+    click: function () { return BLE.connectClick(); },
+  };
+
   $$('.device').forEach(function (el) {
     const kind = el.dataset.kind;
     $('button[data-action="connect"]', el).addEventListener('click', function () {
-      if (el.dataset.state === 'on') {
+      if (el.dataset.state === 'on' || el.dataset.state === 'sleeping' || el.dataset.state === 'connecting') {
         BLE.disconnect(kind);
         return;
       }
-      const connect = kind === 'trainer' ? BLE.connectTrainer : kind === 'hr' ? BLE.connectHR : BLE.connectCSC;
-      connect(false);
+      const connect = deviceConnect[kind];
+      if (connect) connect();
     });
     const scan = $('button[data-action="scan-trainer"]', el);
     if (scan) {
@@ -624,11 +640,20 @@
   const trimLine = $('#trim-line');
   const trimHint = $('#trim-hint');
 
+  function nudgePower(deltaW) {
+    if (Ride.adjustPower(deltaW)) render();
+  }
+
   powerButtons.forEach(function (button) {
     button.addEventListener('click', function () {
-      Ride.adjustPower(button.dataset.action === 'power-plus' ? 10 : -10);
-      render();
+      nudgePower(button.dataset.action === 'power-plus' ? 10 : -10);
     });
+  });
+
+  BLE.on('click', function (e) {
+    if (!e) return;
+    if (e.button === 'plus') nudgePower(10);
+    else if (e.button === 'minus') nudgePower(-10);
   });
   powerReset.addEventListener('click', function () {
     Ride.resetPower();

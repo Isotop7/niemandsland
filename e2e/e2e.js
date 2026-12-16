@@ -156,7 +156,15 @@ async function suggestLoops(page, attempts) {
 
 // Injected before any page script: a fake Web Bluetooth stack.
 function mockBluetooth() {
-  const SVC = { FTMS: 0x1826, HRS: 0x180d, DIS: 0x180a };
+  const SVC = {
+    FTMS: 0x1826, HRS: 0x180d, DIS: 0x180a,
+    CLICK_PRIMARY: '0000fc82-0000-1000-8000-00805f9b34fb',
+  };
+  const CLICK = {
+    ASYNC: '00000002-19ca-4651-86e5-fa29dcdd09d1',
+    SYNC_RX: '00000003-19ca-4651-86e5-fa29dcdd09d1',
+    SYNC_TX: '00000004-19ca-4651-86e5-fa29dcdd09d1',
+  };
   const CH = {
     FEATURE: 0x2acc, BIKE: 0x2ad2, TRAINING: 0x2ad3, INCL: 0x2ad5, POWER_RANGE: 0x2ad8,
     CP: 0x2ad9, STATUS: 0x2ada, HRM: 0x2a37, MANUF: 0x2a29, MODEL: 0x2a24, FW: 0x2a26,
@@ -265,6 +273,55 @@ function mockBluetooth() {
     }, null);
   }
 
+  function clickDevice() {
+    const chars = {};
+    let map = 0xffffffff;
+    function varint(n) {
+      const out = [];
+      do {
+        let b = n & 0x7f;
+        n >>>= 7;
+        if (n) b |= 0x80;
+        out.push(b);
+      } while (n);
+      return out;
+    }
+    function send() {
+      chars[CLICK.ASYNC]._emit(dv([0x23, 0x08].concat(varint(map))));
+    }
+    chars[CLICK.SYNC_RX] = makeChar(CLICK.SYNC_RX, { write: function (bytes) {
+      const b = Array.from(bytes);
+      if (b.length === 6 && b[0] === 0x52 && b[1] === 0x69) {
+        setTimeout(function () {
+          chars[CLICK.SYNC_TX]._emit(dv([0x52, 0x69, 0x64, 0x65, 0x4f, 0x6e, 0x02, 0x03]));
+        }, 5);
+      }
+    } });
+    chars[CLICK.SYNC_TX] = makeChar(CLICK.SYNC_TX, {});
+    chars[CLICK.ASYNC] = makeChar(CLICK.ASYNC, {});
+    state.click = {
+      press: function (button) {
+        map &= ~(button === 'plus' ? 0x1000 : 0x100);
+        send();
+      },
+      release: function (button) {
+        map |= (button === 'plus' ? 0x1000 : 0x100);
+        send();
+      },
+      reset: function () {
+        map = 0xffffffff;
+        send();
+      },
+      battery: function (percent) {
+        chars[CLICK.ASYNC]._emit(dv([0x19, 0x10, percent]));
+      },
+    };
+    return makeDevice('Zwift Click', function (uuid) {
+      if (uuid === SVC.CLICK_PRIMARY) return chars;
+      throw new Error('service ' + uuid + ' not found');
+    }, null);
+  }
+
   function makeDevice(name, services, model) {
     const handlers = {};
     const server = {
@@ -298,6 +355,7 @@ function mockBluetooth() {
         const service = options.filters && options.filters[0] && options.filters[0].services[0];
         if (service === SVC.FTMS) return trainerDevice();
         if (service === SVC.HRS) return hrDevice();
+        if (service === SVC.CLICK_PRIMARY) return clickDevice();
         throw new DOMException('No device found', 'NotFoundError');
       },
     },
@@ -576,6 +634,11 @@ async function run() {
   check(true, 'heart rate value arrives');
   await page.waitForFunction(function () { return document.querySelector('[data-metric="power"]').textContent !== '–'; }, null, { timeout: 10000 });
   check(await page.locator('[data-metric="power"]').textContent() === '0', 'power reads 0 while the trainer is stopped');
+  await page.click('#dev-click button[data-action="connect"]');
+  await page.waitForFunction(function () { return document.querySelector('#dev-click').dataset.state === 'on'; }, null, { timeout: 10000 });
+  await page.evaluate(function () { window.__mock.click.battery(87); });
+  await page.waitForFunction(function () { return document.querySelector('#dev-click .device-state').textContent.indexOf('87%') >= 0; });
+  check(await page.locator('#dev-click .device-state').textContent() === 'Zwift Click · 87%', 'Click connects and shows its battery');
   check(await page.locator('#raw-packet').textContent().then(function (t) { return t.indexOf('flags 0x0974') >= 0; }), 'raw view shows the packet flags');
   check(await page.locator('#btn-start').isEnabled(), 'Start is enabled with a trainer');
 
@@ -1195,8 +1258,16 @@ async function run() {
   check(await page.locator('#pane-erg').isVisible() && await page.locator('#pane-route').isHidden(), 'ERG pane shows');
   await page.click('[data-action="power-plus"]');
   check(await page.locator('[data-metric="ergTarget"]').textContent() === '160', 'ERG target steps by 10 W');
+  await page.evaluate(function () { window.__mock.click.press('plus'); window.__mock.click.press('plus'); });
+  check(await page.locator('[data-metric="ergTarget"]').textContent() === '170', 'Click plus steps ERG by 10 W once while held');
+  await page.evaluate(function () { window.__mock.click.release('plus'); window.__mock.click.press('minus'); });
+  check(await page.locator('[data-metric="ergTarget"]').textContent() === '160', 'Click minus steps ERG down');
+  await page.evaluate(function () { window.__mock.click.release('minus'); });
   await page.click('#tab-free');
   check(await page.locator('#pane-free').isVisible(), 'Free pane shows');
+  await page.evaluate(function () { window.__mock.click.press('plus'); });
+  check(await page.evaluate(function () { return window.Ride.getState().powerTrim; }) === 0, 'Click is ignored in manual resistance');
+  await page.evaluate(function () { window.__mock.click.release('plus'); });
 
   console.log('== free profile');
   await page.click('[data-profile="intervals"]');

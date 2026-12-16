@@ -8,6 +8,7 @@
   'use strict';
 
   const FTMS = root.FTMS;
+  const Click = root.Click || null;
   const Log = root.BLELog || null;
   const RECONNECT_DELAYS = [2000, 4000, 8000, 16000, 30000];
   const RESPONSE_TIMEOUT = 4000;
@@ -75,7 +76,15 @@
     trainer: blank('trainer', 'Trainer'),
     hr: blank('hr', 'Heart rate'),
     csc: blank('csc', 'Cadence'),
+    click: blank('click', 'Click'),
   };
+
+  // Kept across an automatic reconnect so a button still held while the
+  // Click slept does not count as a second press. A manual connect resets it.
+  devices.click.clickTracker = null;
+  devices.click.clickReady = false;
+  devices.click.clickVersion = '';
+  devices.click.clickReply = null;
 
   let hasControl = false;
   let lastCSC = null;
@@ -119,12 +128,16 @@
     }
   }
 
+  function deviceEvent(d) {
+    return { kind: d.kind, state: d.state, name: d.device ? d.device.name : '', detail: d.detail, error: d.error, info: d.info };
+  }
+
   function setState(d, state, detail) {
     d.state = state;
     d.detail = detail || '';
     if (state !== 'error') d.error = '';
     trace('state', '', null, d.kind + ' ' + state, { detail: d.detail, error: d.error, attempts: d.attempts });
-    emit('device', { kind: d.kind, state: d.state, name: d.device ? d.device.name : '', detail: d.detail, error: d.error, info: d.info });
+    emit('device', deviceEvent(d));
   }
 
   function setControl(value, reason) {
@@ -268,6 +281,81 @@
     const cadence = FTMS.crankCadence(lastCSC, data);
     lastCSC = data;
     emit('csc', { data: data, cadence: cadence, at: Date.now() });
+  }
+
+  // --- Zwift Click ---------------------------------------------------------
+
+  function clickBytes(value) {
+    if (!value) return null;
+    return new Uint8Array(value.buffer, value.byteOffset || 0, value.byteLength || 0);
+  }
+
+  function cancelClickReply(d, gen) {
+    const waiter = d.clickReply;
+    if (!waiter || (gen !== undefined && waiter.gen !== gen)) return;
+    d.clickReply = null;
+    clearTimeout(waiter.timer);
+    waiter.resolve(null);
+  }
+
+  function waitForClickReply(d, gen) {
+    return new Promise(function (resolve) {
+      const timer = setTimeout(function () {
+        if (!d.clickReply || d.clickReply.gen !== gen) return;
+        d.clickReply = null;
+        trace('click', '', null, 'handshake reply timed out after ' + RESPONSE_TIMEOUT + ' ms');
+        resolve(null);
+      }, RESPONSE_TIMEOUT);
+      d.clickReply = { gen: gen, timer: timer, resolve: resolve };
+    });
+  }
+
+  function onClickState(event, d, gen) {
+    if (stale(d, gen) || !Click) return;
+    const value = event.target.value;
+    const bytes = clickBytes(value);
+    trace('click', 'rx', value, 'click notification');
+    const battery = Click.parseBattery(bytes);
+    if (battery !== null) {
+      if (d.info.battery !== battery) {
+        d.info.battery = battery;
+        emit('device', deviceEvent(d));
+      }
+      return;
+    }
+    if (!d.clickReady || !d.clickTracker) return;
+    const presses = d.clickTracker.update(bytes);
+    for (let i = 0; i < presses.length; i++) {
+      trace('click', '', null, 'button pressed', { button: presses[i] });
+      emit('click', { button: presses[i], at: Date.now() });
+    }
+  }
+
+  function onClickSync(event, d, gen) {
+    if (stale(d, gen) || !Click) return;
+    const value = event.target.value;
+    trace('click', 'rx', value, 'click sync reply');
+    const version = Click.parseHandshakeReply(clickBytes(value));
+    if (!version) return;
+    const waiter = d.clickReply;
+    if (!waiter || waiter.gen !== gen) {
+      trace('click', '', null, 'click handshake reply had no waiter', { version: version });
+      return;
+    }
+    clearTimeout(waiter.timer);
+    d.clickReply = null;
+    waiter.resolve(version);
+  }
+
+  async function writeClickCommand(ch, bytes, label, gen) {
+    const d = devices.click;
+    ensureCurrent(d, gen);
+    const data = Uint8Array.from(bytes);
+    trace('click', 'tx', data, label);
+    if (ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(data);
+    else if (ch.writeValueWithResponse) await ch.writeValueWithResponse(data);
+    else await ch.writeValue(data);
+    ensureCurrent(d, gen);
   }
 
   // --- control point -------------------------------------------------------
@@ -633,10 +721,85 @@
     }
   }
 
+  // --- Zwift Click connection ----------------------------------------------
+
+  async function openClick(d, gen) {
+    if (!Click) throw new Error('The Click protocol is not available.');
+    const quiet = d.state === 'sleeping';
+    if (!quiet) setState(d, 'connecting', 'Connecting…');
+    let server = null;
+    try {
+      server = await d.device.gatt.connect();
+      ensureCurrent(d, gen);
+      trace('connect', '', null, 'gatt connected', { device: d.device.name || '' });
+      d.server = server;
+
+      let service = null;
+      try {
+        service = await server.getPrimaryService(Click.SERVICE.PRIMARY);
+      } catch (err) {
+        trace('connect', '', null, 'click primary service unavailable', { error: errText(err) });
+        ensureCurrent(d, gen);
+      }
+      if (!service) {
+        service = await server.getPrimaryService(Click.SERVICE.FALLBACK);
+        ensureCurrent(d, gen);
+      }
+
+      const asyncCh = await subscribe(service, Click.CHAR.ASYNC, withGen(d, gen, function (event) {
+        onClickState(event, d, gen);
+      }), true, 'click state');
+      ensureCurrent(d, gen);
+      const syncTx = await subscribe(service, Click.CHAR.SYNC_TX, withGen(d, gen, function (event) {
+        onClickSync(event, d, gen);
+      }), true, 'click sync');
+      ensureCurrent(d, gen);
+      const syncRx = await service.getCharacteristic(Click.CHAR.SYNC_RX);
+      ensureCurrent(d, gen);
+
+      const reply = waitForClickReply(d, gen);
+      await writeClickCommand(syncRx, Click.RIDE_ON, 'handshake RideOn', gen);
+      const version = await reply;
+      if (!version) {
+        throw new Error('No answer from the Zwift Click. Press a button and try again.');
+      }
+      ensureCurrent(d, gen);
+      trace('click', '', null, 'handshake complete', { version: version });
+      if (version === 'v2') {
+        await writeClickCommand(syncRx, Click.V2_FINALIZE, 'handshake v2 finalize', gen);
+      }
+
+      const info = d.info || {};
+      const battery = await readOptional(server, FTMS.SERVICE.BATTERY, FTMS.CHAR.BATTERY_LEVEL, 'battery level');
+      ensureCurrent(d, gen);
+      if (battery && battery.byteLength >= 1) info.battery = battery.getUint8(0);
+
+      if (!d.clickTracker) d.clickTracker = Click.createTracker();
+      d.chars = { async: asyncCh, syncTx: syncTx, syncRx: syncRx };
+      d.info = info;
+      d.clickVersion = version;
+      d.clickReady = true;
+      d.attempts = 0;
+      clearTimeout(d.timer);
+      d.timer = null;
+      setState(d, 'on', d.device.name || 'Connected');
+    } catch (err) {
+      d.clickReady = false;
+      cancelClickReply(d, gen);
+      if (d.server === server) {
+        d.chars = {};
+        d.server = null;
+      }
+      if (server && server.connected) server.disconnect();
+      throw err;
+    }
+  }
+
   async function openDevice(d, gen) {
     if (d.kind === 'trainer') await openTrainer(d, gen);
     else if (d.kind === 'hr') await openHR(d, gen);
-    else await openCSC(d, gen);
+    else if (d.kind === 'csc') await openCSC(d, gen);
+    else await openClick(d, gen);
   }
 
   // --- manual connection ---------------------------------------------------
@@ -647,6 +810,12 @@
     if (d.state === 'on' && d.server && d.server.connected) return;
     clearTimeout(d.timer);
     d.timer = null;
+    if (d.kind === 'click') {
+      cancelClickReply(d, d.gen);
+      d.clickReady = false;
+      d.clickTracker = Click ? Click.createTracker() : null;
+      d.info = {};
+    }
     d.gen += 1;
     const gen = d.gen;
     detachDisconnect(d);
@@ -709,6 +878,17 @@
     }, 'requestDevice cadence');
   }
 
+  function connectClick() {
+    if (!Click) return Promise.resolve();
+    return manualConnect(devices.click, {
+      filters: [
+        { services: [Click.SERVICE.PRIMARY] },
+        { services: [Click.SERVICE.FALLBACK] },
+      ],
+      optionalServices: [Click.SERVICE.PRIMARY, Click.SERVICE.FALLBACK, FTMS.SERVICE.BATTERY],
+    }, 'requestDevice Zwift Click');
+  }
+
   // --- disconnection and reconnection --------------------------------------
 
   function onDisconnected(d, gen) {
@@ -722,11 +902,20 @@
       cancelExchange('disconnected');
       setControl(false, 'disconnected');
     }
+    if (d.kind === 'click') {
+      cancelClickReply(d, gen);
+      d.clickReady = false;
+    }
     d.chars = {};
     d.server = null;
     d.closing = false;
     if (!d.wantReconnect || !d.device) {
       setState(d, 'off', '');
+      return;
+    }
+    if (d.kind === 'click') {
+      setState(d, 'sleeping', 'Asleep — press a button to wake');
+      scheduleReconnect(d);
       return;
     }
     setState(d, 'error', 'Connection lost, reconnecting…');
@@ -745,7 +934,7 @@
     d.attempts += 1;
     if (d.attempts === RECONNECT_DELAYS.length + 1) {
       trace('state', '', null, 'reconnect continuing at the last delay', { kind: d.kind, attempts: d.attempts });
-      setState(d, 'error', 'Connection lost, retrying every ' + delay / 1000 + ' s.');
+      if (d.kind !== 'click') setState(d, 'error', 'Connection lost, retrying every ' + delay / 1000 + ' s.');
     }
     trace('state', '', null, 'reconnect scheduled', { kind: d.kind, attempt: d.attempts, delay: delay });
     clearTimeout(d.timer);
@@ -767,8 +956,10 @@
           return;
         }
         // openTrainer left the state at connecting; the attempt failed, so
-        // say so before scheduling the next one.
-        setState(d, 'error', 'Connection lost, retrying…');
+        // say so before scheduling the next one. A sleeping Click stays in
+        // that quiet state instead of turning the chip into an error.
+        if (d.kind === 'click') setState(d, 'sleeping', 'Asleep — press a button to wake');
+        else setState(d, 'error', 'Connection lost, retrying…');
         scheduleReconnect(d);
       }
     }, delay);
@@ -784,6 +975,10 @@
     detachDisconnect(d);
     d.wantReconnect = false;
     d.attempts = 0;
+    if (d.kind === 'click') {
+      cancelClickReply(d, d.gen);
+      d.clickReady = false;
+    }
     if (d.kind === 'trainer' && d.state === 'on' && d.chars.control) {
       // Hand the trainer back in a neutral state before letting go. The link
       // must stay usable until the reset is answered, so the generation stays
@@ -822,6 +1017,7 @@
     connectTrainer: connectTrainer,
     connectHR: connectHR,
     connectCSC: connectCSC,
+    connectClick: connectClick,
     disconnect: disconnect,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

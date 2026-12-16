@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const FTMS = require('./ftms.js');
+const Click = require('./click.js');
 const BLE_FILE = require.resolve('./ble.js');
 
 function settle() {
@@ -125,17 +126,19 @@ function fakeTrainer() {
 
 // Load ble.js against a fake navigator. The control code reads FTMS,
 // navigator.bluetooth and the timers from globalThis at call time.
-function loadBLE(trainer) {
+function loadBLE(fake) {
   delete require.cache[BLE_FILE];
   delete globalThis.BLE;
   globalThis.FTMS = FTMS;
+  globalThis.Click = Click;
+  const device = fake && fake.device ? fake.device : fake;
   // Node exposes navigator as a getter, so it is replaced rather than
   // assigned.
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
     value: {
       bluetooth: {
-        requestDevice() { return Promise.resolve(trainer.device); },
+        requestDevice() { return Promise.resolve(device); },
       },
     },
   });
@@ -146,6 +149,7 @@ function loadBLE(trainer) {
 function cleanupBLE() {
   delete globalThis.BLE;
   delete globalThis.FTMS;
+  delete globalThis.Click;
   delete globalThis.navigator;
   delete require.cache[BLE_FILE];
 }
@@ -461,3 +465,259 @@ test('simultaneous control requests share one write and a refusal is not repeate
     cleanupBLE();
   }
 });
+
+// One Click with the control service plus an optional standard battery
+// service. The caller answers the RideOn handshake on SYNC_TX.
+function fakeClick(options) {
+  const opts = options || {};
+  const chars = {};
+  chars[Click.CHAR.ASYNC] = fakeChar(Click.CHAR.ASYNC);
+  chars[Click.CHAR.SYNC_TX] = fakeChar(Click.CHAR.SYNC_TX);
+  chars[Click.CHAR.SYNC_RX] = fakeChar(Click.CHAR.SYNC_RX);
+  const battery = opts.battery;
+  const batteryChar = fakeChar(FTMS.CHAR.BATTERY_LEVEL);
+  batteryChar.readValue = function () {
+    if (battery == null) return Promise.reject(new Error('not supported'));
+    return Promise.resolve(new DataView(Uint8Array.from([battery]).buffer));
+  };
+
+  const service = {
+    getCharacteristic(uuid) {
+      const ch = chars[uuid];
+      return ch ? Promise.resolve(ch) : Promise.reject(new Error('characteristic not found: ' + uuid));
+    },
+  };
+  const server = {
+    connected: true,
+    failConnect: false,
+    getPrimaryService(uuid) {
+      if (!opts.fallback && uuid === (opts.service || Click.SERVICE.PRIMARY)) return Promise.resolve(service);
+      if (opts.fallback && uuid === Click.SERVICE.FALLBACK) return Promise.resolve(service);
+      if (uuid === FTMS.SERVICE.BATTERY && battery != null) {
+        return Promise.resolve({
+          getCharacteristic() { return Promise.resolve(batteryChar); },
+        });
+      }
+      const err = new Error('service not found');
+      err.name = 'NotFoundError';
+      return Promise.reject(err);
+    },
+    disconnect() { this.connected = false; },
+  };
+  const gatt = {
+    connectCalls: 0,
+    connect() {
+      this.connectCalls += 1;
+      if (server.failConnect) return Promise.reject(new Error('Connection failed'));
+      server.connected = true;
+      return Promise.resolve(server);
+    },
+  };
+  const listeners = {};
+  const device = {
+    name: 'Zwift Click',
+    gatt: gatt,
+    addEventListener(evt, fn) {
+      (listeners[evt] = listeners[evt] || []).push(fn);
+    },
+    removeEventListener(evt, fn) {
+      const list = listeners[evt] || [];
+      const i = list.indexOf(fn);
+      if (i >= 0) list.splice(i, 1);
+    },
+    dispatch(evt) {
+      (listeners[evt] || []).forEach(function (fn) { fn({ target: device }); });
+    },
+  };
+  return {
+    device: device,
+    server: server,
+    chars: chars,
+    state: chars[Click.CHAR.ASYNC],
+    syncTx: chars[Click.CHAR.SYNC_TX],
+    syncRx: chars[Click.CHAR.SYNC_RX],
+  };
+}
+
+const CLICK_REPLY_V1 = [0x52, 0x69, 0x64, 0x65, 0x4f, 0x6e, 0x01, 0x03];
+const CLICK_REPLY_V2 = [0x52, 0x69, 0x64, 0x65, 0x4f, 0x6e, 0x02, 0x03];
+const CLICK_V2_IDLE = [0x23, 0x08, 0xff, 0xff, 0xff, 0xff, 0x0f];
+const CLICK_V2_PLUS = [0x23, 0x08, 0xff, 0xdf, 0xff, 0xff, 0x0f];
+const CLICK_V2_MINUS = [0x23, 0x08, 0xff, 0xfd, 0xff, 0xff, 0x0f];
+
+async function handshakeClick(click, version) {
+  const connecting = globalThis.BLE.connectClick();
+  await settleAll();
+  assert.deepEqual(click.syncRx.writes[0], Click.RIDE_ON, 'RideOn goes out first');
+  click.syncTx.emit(version === 'v2' ? CLICK_REPLY_V2 : CLICK_REPLY_V1);
+  await settleAll();
+  if (version === 'v2') {
+    assert.deepEqual(click.syncRx.writes[1], Click.V2_FINALIZE, 'v2 finalizes after the reply');
+  } else {
+    assert.equal(click.syncRx.writes.length, 1, 'v1 has no finalize write');
+  }
+  await connecting;
+  assert.equal(globalThis.BLE.devices.click.state, 'on');
+}
+
+test('Click connects, handshakes, reports battery and dedupes presses', async () => {
+  const click = fakeClick({ battery: 87 });
+  const BLE = loadBLE(click);
+  const presses = [];
+  try {
+    BLE.on('click', function (e) { presses.push(e.button); });
+    await handshakeClick(click, 'v2');
+    assert.equal(BLE.devices.click.info.battery, 87);
+    assert.equal(BLE.devices.click.clickVersion, 'v2');
+
+    click.state.emit(CLICK_V2_IDLE);
+    click.state.emit(CLICK_V2_PLUS);
+    click.state.emit(CLICK_V2_PLUS);
+    click.state.emit(CLICK_V2_PLUS);
+    click.state.emit(CLICK_V2_IDLE);
+    click.state.emit(CLICK_V2_MINUS);
+    assert.deepEqual(presses, ['plus', 'minus']);
+
+    click.state.emit([0x19, 0x10, 0x2a]);
+    assert.equal(BLE.devices.click.info.battery, 42);
+  } finally {
+    cleanupBLE();
+  }
+});
+
+test('Click v1 works through the fallback service and skips v2 finalize', async () => {
+  const click = fakeClick({ fallback: true });
+  const BLE = loadBLE(click);
+  const presses = [];
+  try {
+    BLE.on('click', function (e) { presses.push(e.button); });
+    await handshakeClick(click, 'v1');
+    click.state.emit([0x37, 0x08, 0x00, 0x10, 0x01]);
+    click.state.emit([0x37, 0x08, 0x00, 0x10, 0x01]);
+    click.state.emit([0x37, 0x08, 0x01, 0x10, 0x00]);
+    assert.deepEqual(presses, ['plus', 'minus']);
+    assert.equal(BLE.devices.click.info.battery, undefined);
+  } finally {
+    cleanupBLE();
+  }
+});
+
+test('a sleeping Click reconnects quietly and keeps a held press from repeating', async () => {
+  const click = fakeClick();
+  const BLE = loadBLE(click);
+  const presses = [];
+  try {
+    BLE.on('click', function (e) { presses.push(e.button); });
+    await handshakeClick(click, 'v2');
+    click.state.emit(CLICK_V2_PLUS);
+    assert.deepEqual(presses, ['plus']);
+
+    const timers = [];
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = function (fn, ms) {
+      timers.push({ fn: fn, ms: ms });
+      return timers.length;
+    };
+    try {
+      click.server.connected = false;
+      click.device.dispatch('gattserverdisconnected');
+      assert.equal(BLE.devices.click.state, 'sleeping');
+      assert.match(BLE.devices.click.detail, /press a button/i);
+      assert.equal(BLE.devices.click.error, '');
+
+      const reconnect = timers.find(function (t) { return t.ms === 2000; });
+      assert.ok(reconnect, 'reconnect was scheduled');
+      reconnect.fn();
+      await settleAll();
+      assert.equal(BLE.devices.click.state, 'sleeping', 'retry does not flash connecting or error');
+      assert.deepEqual(click.syncRx.writes[click.syncRx.writes.length - 1], Click.RIDE_ON);
+
+      click.syncTx.emit(CLICK_REPLY_V2);
+      await settleAll();
+      assert.equal(BLE.devices.click.state, 'on');
+
+      // The same held button arrives on the new link: no second press.
+      click.state.emit(CLICK_V2_PLUS);
+      assert.deepEqual(presses, ['plus']);
+      click.state.emit(CLICK_V2_IDLE);
+      click.state.emit(CLICK_V2_PLUS);
+      assert.deepEqual(presses, ['plus', 'plus']);
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  } finally {
+    cleanupBLE();
+  }
+});
+
+test('a failed Click reconnect stays asleep instead of entering error', async () => {
+  const click = fakeClick();
+  const BLE = loadBLE(click);
+  try {
+    await handshakeClick(click, 'v2');
+    const timers = [];
+    const realSetTimeout = globalThis.setTimeout;
+    globalThis.setTimeout = function (fn, ms) {
+      timers.push({ fn: fn, ms: ms });
+      return timers.length;
+    };
+    try {
+      click.server.connected = false;
+      click.server.failConnect = true;
+      click.device.dispatch('gattserverdisconnected');
+      const reconnect = timers.find(function (t) { return t.ms === 2000; });
+      reconnect.fn();
+      await settleAll();
+      assert.equal(BLE.devices.click.state, 'sleeping');
+      assert.equal(BLE.devices.click.error, '');
+      assert.ok(timers.some(function (t) { return t.ms === 4000; }), 'next quiet retry scheduled');
+    } finally {
+      globalThis.setTimeout = realSetTimeout;
+    }
+  } finally {
+    cleanupBLE();
+  }
+});
+
+test('disconnecting during the Click handshake ignores the late reply', async () => {
+  const click = fakeClick();
+  const BLE = loadBLE(click);
+  try {
+    const connecting = BLE.connectClick();
+    await settleAll();
+    BLE.disconnect('click');
+    click.syncTx.emit(CLICK_REPLY_V2);
+    await settleAll();
+    await connecting;
+    assert.equal(BLE.devices.click.state, 'off');
+    assert.equal(click.syncRx.writes.length, 1, 'no v2 finalize after disconnect');
+  } finally {
+    cleanupBLE();
+  }
+});
+
+test('a Click that never answers RideOn times out with a retryable error', async () => {
+  const click = fakeClick();
+  const BLE = loadBLE(click);
+  const timers = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = function (fn, ms) {
+    timers.push({ fn: fn, ms: ms });
+    return timers.length;
+  };
+  try {
+    const connecting = BLE.connectClick();
+    await settleAll();
+    const timeout = timers.find(function (t) { return t.ms === 4000; });
+    assert.ok(timeout, 'handshake timeout was scheduled');
+    timeout.fn();
+    await connecting;
+    assert.equal(BLE.devices.click.state, 'error');
+    assert.match(BLE.devices.click.error, /No answer from the Zwift Click/);
+    assert.equal(click.server.connected, false);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    cleanupBLE();
+  }
+});
+

@@ -753,6 +753,18 @@ body {
   color: var(--nl-text-muted);
 }
 
+.device[data-state="sleeping"] {
+  border-color: color-mix(in srgb, var(--nl-warn) 35%, var(--nl-border));
+}
+
+.device[data-state="sleeping"] > .icon {
+  color: var(--nl-warn);
+}
+
+.device[data-state="sleeping"] .button {
+  color: var(--nl-text-muted);
+}
+
 .device[data-state="error"] {
   border-color: color-mix(in srgb, var(--nl-red) 55%, var(--nl-border));
 }
