@@ -291,9 +291,24 @@ func runCI(args []string) error {
 	return nil
 }
 
+func runVersion() error {
+	src, err := os.ReadFile(versionFile)
+	if err != nil {
+		return err
+	}
+	v, err := parseSource(string(src))
+	if err != nil {
+		return fmt.Errorf("%s: %w", versionFile, err)
+	}
+	fmt.Println(v.String())
+	return nil
+}
+
+const usage = "usage: versioncheck hook <message-file> | ci [base-revision] | version"
+
 func run(args []string) error {
 	if len(args) == 0 {
-		return errors.New("usage: versioncheck hook <message-file> | ci [base-revision]")
+		return errors.New(usage)
 	}
 	switch args[0] {
 	case "hook":
@@ -303,8 +318,13 @@ func run(args []string) error {
 		return runHook(args[1])
 	case "ci":
 		return runCI(args[1:])
+	case "version":
+		if len(args) != 1 {
+			return errors.New("usage: versioncheck version")
+		}
+		return runVersion()
 	default:
-		return fmt.Errorf("unknown command %q (usage: versioncheck hook <message-file> | ci [base-revision])", args[0])
+		return fmt.Errorf("unknown command %q (%s)", args[0], usage)
 	}
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -62,6 +63,13 @@ func TestParseSource(t *testing.T) {
 				t.Fatalf("parseSource() = %s, want %s", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestRunVersion(t *testing.T) {
+	t.Chdir(filepath.Join("..", ".."))
+	if err := runVersion(); err != nil {
+		t.Fatalf("runVersion() error = %v", err)
 	}
 }
 
