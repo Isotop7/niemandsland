@@ -12,6 +12,7 @@ import (
 
 	"niemandsland/internal/fit"
 	"niemandsland/internal/fittest"
+	"niemandsland/internal/fsutil"
 )
 
 func fptr(v float64) *float64 { return &v }
@@ -200,6 +201,10 @@ func TestValidate(t *testing.T) {
 		{"timer longer than span", func(r *Ride) { r.TimerMS = 20_000 }, "moving time"},
 		{"zero timer", func(r *Ride) { r.TimerMS = 0 }, "no moving time"},
 		{"negative timer", func(r *Ride) { r.TimerMS = -1 }, "moving time"},
+		{"name too long", func(r *Ride) { r.Name = strings.Repeat("x", fsutil.MaxNameRunes+1) }, "limited to"},
+		{"route name too long", func(r *Ride) { r.RouteName = strings.Repeat("x", fsutil.MaxNameRunes+1) }, "limited to"},
+		{"name with control character", func(r *Ride) { r.Name = "bad\nname" }, "single-line"},
+		{"route name with control character", func(r *Ride) { r.RouteName = "bad\x00name" }, "single-line"},
 		{"unknown event", func(r *Ride) { r.Events[0].Type = "pause" }, "unknown type"},
 		{"event before ride", func(r *Ride) { r.Events[0].TS = baseMS - 1 }, "outside the ride"},
 		{"event after ride", func(r *Ride) { r.Events[3].TS = baseMS + 10_000 }, "outside the ride"},
