@@ -2,9 +2,9 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
-    branches: [main]
+    branches: ['**']
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -110,8 +110,30 @@ jobs:
           go build -o niemandsland ./cmd/niemandsland
           NL_START=./niemandsland NL_BASE=https://127.0.0.1:8444 NL_DATA=.e2e-data node e2e/e2e.js
 
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      docker: ${{ steps.docker.outputs.enabled }}
+    steps:
+      - id: docker
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          ref="$REF_NAME"
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            ref="$BASE_REF"
+          fi
+          if [ "$ref" = "main" ] || printf '%s' "$ref" | grep -Eq '(^|[/_.-])v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
   docker:
-    needs: [go, js, e2e]
+    needs: [gate, go, js, e2e]
+    if: needs.gate.outputs.docker == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
