@@ -10,6 +10,7 @@
   const SIM = window.SIM;
   const Chart = window.Chart;
   const LiveChart = window.LiveChart;
+  const LoopLength = window.LoopLength;
   const ACTIVE_ROUTE_KEY = 'niemandsland.activeRoute';
   const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
   const REFRESH_MS = 250;
@@ -1242,10 +1243,24 @@
 
   const suggestButton = $('#suggest-button');
   const suggestLengthInput = $('#suggest-length');
+  const suggestLengthValue = $('#suggest-length-value');
+  const suggestLengthButtons = $$('[data-suggest-step]');
   const suggestLevelInput = $('#suggest-intensity');
-  const suggestLengthButtons = $$('[data-suggest-length]');
   const suggestLevelButtons = $$('[data-suggest-level]');
   let suggestPending = false;
+  let suggestLengthBusy = false;
+
+  // Repaint the length stepper from the hidden input: snap the value into
+  // the range, show it, and disable a button at its bound or while busy.
+  function paintSuggestLength() {
+    const value = LoopLength.clamp(suggestLengthInput.value);
+    suggestLengthInput.value = String(value);
+    if (suggestLengthValue) suggestLengthValue.textContent = LoopLength.label(value);
+    suggestLengthButtons.forEach(function (button) {
+      const dir = Number(button.dataset.suggestStep);
+      button.disabled = suggestLengthBusy || LoopLength.step(value, dir) === value;
+    });
+  }
 
   function rideBusy(s) {
     return s.status === 'running' || s.status === 'paused'
@@ -1258,7 +1273,8 @@
   function updateSuggestAvailability(s) {
     const busy = rideBusy(s) || suggestPending;
     if (suggestButton) suggestButton.disabled = busy;
-    suggestLengthButtons.forEach(function (button) { button.disabled = busy; });
+    suggestLengthBusy = busy;
+    paintSuggestLength();
     suggestLevelButtons.forEach(function (button) { button.disabled = busy; });
     $$('#suggestions .suggestion-pick').forEach(function (button) { button.disabled = busy; });
     $$('#route-form button[type="submit"]').forEach(function (button) { button.disabled = busy; });
@@ -1274,10 +1290,12 @@
 
   suggestLengthButtons.forEach(function (button) {
     button.addEventListener('click', function () {
-      suggestLengthInput.value = button.dataset.suggestLength;
-      syncSegPicker(suggestLengthButtons, 'suggestLength', suggestLengthInput.value);
+      const dir = Number(button.dataset.suggestStep);
+      suggestLengthInput.value = String(LoopLength.step(suggestLengthInput.value, dir));
+      paintSuggestLength();
     });
   });
+  if (suggestLengthInput) paintSuggestLength();
   suggestLevelButtons.forEach(function (button) {
     button.addEventListener('click', function () {
       suggestLevelInput.value = button.dataset.suggestLevel;

@@ -17,7 +17,7 @@ While a ride runs on a wide screen the page becomes a cockpit that fits the scre
 
 ## Suggested loops
 
-The planner has two tabs: *Plan a route* and *Suggest a route*. From is shared; each tab has its own fields. Start point comes from the From field (typed, picked, a favourite, or *current position*). Length presets: 10, 20, 40, 60 km. Intensity: easy, moderate, hard.
+The planner has two tabs: *Plan a route* and *Suggest a route*. From is shared; each tab has its own fields. Start point comes from the From field (typed, picked, a favourite, or *current position*). Length: a stepper from 5 to 100 km in 5 km steps, starting at 20 km. Intensity: easy, moderate, hard.
 
 - App asks BRouter for up to six loops, one at a time, evenly spread around the compass. BRouter's round-trip engine takes a radius, not a length; radius is target length divided by 6.1, measured in flat terrain.
 - Each loop turns into a normal profile. Loops shorter than 3 km or outside half to twice the target length are dropped.

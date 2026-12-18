@@ -200,11 +200,10 @@
             <p class="hint">Loops start and finish at the From point. Via and To are ignored.</p>
             <div class="field">
               <span class="label" id="suggest-length-label">Length</span>
-              <div class="seg-picker is-4" role="group" aria-labelledby="suggest-length-label">
-                <button type="button" class="seg-option" data-suggest-length="10000" aria-pressed="false">10 km</button>
-                <button type="button" class="seg-option" data-suggest-length="20000" aria-pressed="true">20 km</button>
-                <button type="button" class="seg-option" data-suggest-length="40000" aria-pressed="false">40 km</button>
-                <button type="button" class="seg-option" data-suggest-length="60000" aria-pressed="false">60 km</button>
+              <div class="length-stepper" role="group" aria-labelledby="suggest-length-label">
+                <button type="button" class="length-step" data-suggest-step="-1" aria-label="Decrease loop length">−</button>
+                <output class="length-value" id="suggest-length-value" for="suggest-length" aria-live="polite">20 km</output>
+                <button type="button" class="length-step" data-suggest-step="1" aria-label="Increase loop length">+</button>
               </div>
             </div>
             <div class="field">
