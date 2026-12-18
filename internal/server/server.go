@@ -136,7 +136,7 @@ func New(cfg Config) (*Server, error) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleIndex)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.Handle("GET /static/", cacheStatic(http.StripPrefix("/static/", http.FileServerFS(static))))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
@@ -1488,13 +1488,20 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/static/vendor/"):
-			h.Set("Cache-Control", "public, max-age=86400")
-		case strings.HasPrefix(r.URL.Path, "/static/"):
-			h.Set("Cache-Control", "no-cache")
-		default:
-			h.Set("Cache-Control", "no-store")
+		h.Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// cacheStatic marks the static assets. It runs inside the mux, so the host
+// and origin guard has already passed: a 403 from the guard must not carry
+// a public cache header a shared cache could pin for the real asset.
+func cacheStatic(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/static/vendor/") && r.Method == http.MethodGet {
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+		} else if r.Method == http.MethodGet {
+			w.Header().Set("Cache-Control", "no-cache")
 		}
 		next.ServeHTTP(w, r)
 	})

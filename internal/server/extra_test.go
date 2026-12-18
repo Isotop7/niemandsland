@@ -251,6 +251,28 @@ func TestHostAllowlistAndBRouterDestination(t *testing.T) {
 	if strings.Contains(body, "<script") || strings.Contains(body, "<link") {
 		t.Errorf("rebinding Host page loads external assets:\n%s", body)
 	}
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("refused request Cache-Control = %q, want no-store", got)
+	}
+
+	// A refused vendor asset must not carry the public cache header.
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/static/vendor/htmx.min.js", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "evil.example"
+	resp, err = srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(t, resp)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("rebinding vendor Host status = %d, want 403", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+		t.Errorf("refused vendor asset Cache-Control = %q, want no-store", got)
+	}
 
 	// Origin null and cross-origin mutations are refused.
 	req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/settings", strings.NewReader(settingsForm("https://brouter.de/brouter").Encode()))
