@@ -1229,6 +1229,32 @@ body[data-source="reference"] .source-chip::before {
   text-align: center;
 }
 
+/* The Click test readout shares the power label's line so it costs no
+   height, and shows the last puck press even where the ride cannot take
+   the adjustment. */
+.power-trim .power-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.power-trim .power-head .label {
+  margin-bottom: 0;
+}
+
+.power-trim .click-readout {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--nl-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 480px) {
   .power-trim .stepper .button {
     min-width: 52px;

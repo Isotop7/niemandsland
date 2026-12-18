@@ -76,15 +76,24 @@
     trainer: blank('trainer', 'Trainer'),
     hr: blank('hr', 'Heart rate'),
     csc: blank('csc', 'Cadence'),
+    // Two Click slots: each puck is its own GATT link. The kind doubles as
+    // the chip id (dev-click, dev-click-2) and travels in the click event.
     click: blank('click', 'Click'),
+    'click-2': blank('click-2', 'Click 2'),
   };
 
   // Kept across an automatic reconnect so a button still held while the
   // Click slept does not count as a second press. A manual connect resets it.
-  devices.click.clickTracker = null;
-  devices.click.clickReady = false;
-  devices.click.clickVersion = '';
-  devices.click.clickReply = null;
+  function isClick(d) {
+    return d.kind === 'click' || d.kind === 'click-2';
+  }
+
+  ['click', 'click-2'].forEach(function (slot) {
+    devices[slot].clickTracker = null;
+    devices[slot].clickReady = false;
+    devices[slot].clickVersion = '';
+    devices[slot].clickReply = null;
+  });
 
   let hasControl = false;
   let lastCSC = null;
@@ -326,8 +335,8 @@
     if (!d.clickReady || !d.clickTracker) return;
     const presses = d.clickTracker.update(bytes);
     for (let i = 0; i < presses.length; i++) {
-      trace('click', '', null, 'button pressed', { button: presses[i] });
-      emit('click', { button: presses[i], at: Date.now() });
+      trace('click', '', null, 'button pressed', { button: presses[i], slot: d.kind });
+      emit('click', { button: presses[i], slot: d.kind, at: Date.now() });
     }
   }
 
@@ -347,8 +356,7 @@
     waiter.resolve(version);
   }
 
-  async function writeClickCommand(ch, bytes, label, gen) {
-    const d = devices.click;
+  async function writeClickCommand(d, ch, bytes, label, gen) {
     ensureCurrent(d, gen);
     const data = Uint8Array.from(bytes);
     trace('click', 'tx', data, label);
@@ -758,7 +766,7 @@
       ensureCurrent(d, gen);
 
       const reply = waitForClickReply(d, gen);
-      await writeClickCommand(syncRx, Click.RIDE_ON, 'handshake RideOn', gen);
+      await writeClickCommand(d, syncRx, Click.RIDE_ON, 'handshake RideOn', gen);
       const version = await reply;
       if (!version) {
         throw new Error('No answer from the Zwift Click. Press a button and try again.');
@@ -766,7 +774,7 @@
       ensureCurrent(d, gen);
       trace('click', '', null, 'handshake complete', { version: version });
       if (version === 'v2') {
-        await writeClickCommand(syncRx, Click.V2_FINALIZE, 'handshake v2 finalize', gen);
+        await writeClickCommand(d, syncRx, Click.V2_FINALIZE, 'handshake v2 finalize', gen);
       }
 
       const info = d.info || {};
@@ -810,7 +818,7 @@
     if (d.state === 'on' && d.server && d.server.connected) return;
     clearTimeout(d.timer);
     d.timer = null;
-    if (d.kind === 'click') {
+    if (isClick(d)) {
       cancelClickReply(d, d.gen);
       d.clickReady = false;
       d.clickTracker = Click ? Click.createTracker() : null;
@@ -878,15 +886,22 @@
     }, 'requestDevice cadence');
   }
 
-  function connectClick() {
-    if (!Click) return Promise.resolve();
-    return manualConnect(devices.click, {
+  function clickOptions() {
+    return {
       filters: [
         { services: [Click.SERVICE.PRIMARY] },
         { services: [Click.SERVICE.FALLBACK] },
       ],
       optionalServices: [Click.SERVICE.PRIMARY, Click.SERVICE.FALLBACK, FTMS.SERVICE.BATTERY],
-    }, 'requestDevice Zwift Click');
+    };
+  }
+
+  function connectClick(slot) {
+    if (!Click) return Promise.resolve();
+    const key = slot || 'click';
+    const d = devices[key];
+    if (!d || !isClick(d)) return Promise.resolve();
+    return manualConnect(d, clickOptions(), 'requestDevice Zwift Click' + (key === 'click-2' ? ' 2' : ''));
   }
 
   // --- disconnection and reconnection --------------------------------------
@@ -902,7 +917,7 @@
       cancelExchange('disconnected');
       setControl(false, 'disconnected');
     }
-    if (d.kind === 'click') {
+    if (isClick(d)) {
       cancelClickReply(d, gen);
       d.clickReady = false;
     }
@@ -913,7 +928,7 @@
       setState(d, 'off', '');
       return;
     }
-    if (d.kind === 'click') {
+    if (isClick(d)) {
       setState(d, 'sleeping', 'Asleep — press a button to wake');
       scheduleReconnect(d);
       return;
@@ -934,7 +949,7 @@
     d.attempts += 1;
     if (d.attempts === RECONNECT_DELAYS.length + 1) {
       trace('state', '', null, 'reconnect continuing at the last delay', { kind: d.kind, attempts: d.attempts });
-      if (d.kind !== 'click') setState(d, 'error', 'Connection lost, retrying every ' + delay / 1000 + ' s.');
+      if (!isClick(d)) setState(d, 'error', 'Connection lost, retrying every ' + delay / 1000 + ' s.');
     }
     trace('state', '', null, 'reconnect scheduled', { kind: d.kind, attempt: d.attempts, delay: delay });
     clearTimeout(d.timer);
@@ -958,7 +973,7 @@
         // openTrainer left the state at connecting; the attempt failed, so
         // say so before scheduling the next one. A sleeping Click stays in
         // that quiet state instead of turning the chip into an error.
-        if (d.kind === 'click') setState(d, 'sleeping', 'Asleep — press a button to wake');
+        if (isClick(d)) setState(d, 'sleeping', 'Asleep — press a button to wake');
         else setState(d, 'error', 'Connection lost, retrying…');
         scheduleReconnect(d);
       }
@@ -975,7 +990,7 @@
     detachDisconnect(d);
     d.wantReconnect = false;
     d.attempts = 0;
-    if (d.kind === 'click') {
+    if (isClick(d)) {
       cancelClickReply(d, d.gen);
       d.clickReady = false;
     }

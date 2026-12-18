@@ -145,7 +145,8 @@
     trainer: function () { return BLE.connectTrainer(false); },
     hr: function () { return BLE.connectHR(); },
     csc: function () { return BLE.connectCSC(); },
-    click: function () { return BLE.connectClick(); },
+    click: function () { return BLE.connectClick('click'); },
+    'click-2': function () { return BLE.connectClick('click-2'); },
   };
 
   $$('.device').forEach(function (el) {
@@ -650,8 +651,20 @@
     });
   });
 
+  // The test readout shows the last press on either puck even where the ride
+  // cannot take the adjustment (idle desk, manual resistance, ended ride).
+  const clickReadout = $('#click-readout');
+  let clickCount = 0;
+  function showClickPress(e) {
+    clickCount += 1;
+    if (!clickReadout) return;
+    const button = e.button === 'plus' ? '+10' : e.button === 'minus' ? '−10' : e.button;
+    const slot = e.slot === 'click-2' ? 'Click 2' : 'Click';
+    clickReadout.textContent = button + ' · ' + slot + ' · press ' + clickCount;
+  }
   BLE.on('click', function (e) {
     if (!e) return;
+    showClickPress(e);
     if (e.button === 'plus') nudgePower(10);
     else if (e.button === 'minus') nudgePower(-10);
   });

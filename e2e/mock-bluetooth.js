@@ -119,9 +119,10 @@ function mockBluetooth() {
     }, null);
   }
 
-  function clickDevice() {
+  function clickDevice(second) {
     const chars = {};
     let map = 0xffffffff;
+    const label = second ? 'click2' : 'click';
     function varint(n) {
       const out = [];
       do {
@@ -145,7 +146,7 @@ function mockBluetooth() {
     } });
     chars[CLICK.SYNC_TX] = makeChar(CLICK.SYNC_TX, {});
     chars[CLICK.ASYNC] = makeChar(CLICK.ASYNC, {});
-    state.click = {
+    const handle = {
       press: function (button) {
         map &= ~(button === 'plus' ? 0x1000 : 0x100);
         send();
@@ -161,11 +162,19 @@ function mockBluetooth() {
       battery: function (percent) {
         chars[CLICK.ASYNC]._emit(dv([0x19, 0x10, percent]));
       },
+      // Per-puck grip of the button map: a press on the other puck starts
+      // from whatever it had before, so both can be held independently.
+      device: null,
     };
-    return makeDevice('Zwift Click', function (uuid) {
+    handle.device = makeDevice(second ? 'Zwift Click 2' : 'Zwift Click', function (uuid) {
       if (uuid === SVC.CLICK_PRIMARY) return chars;
       throw new Error('service ' + uuid + ' not found');
     }, null);
+    state[label] = handle;
+    state.clickDevices = state.clickDevices || {};
+    state.clickDevices[second ? 'click-2' : 'click'] = handle;
+    if (!second) state.click = handle;
+    return handle.device;
   }
 
   function makeDevice(name, services, model) {
@@ -201,7 +210,10 @@ function mockBluetooth() {
         const service = options.filters && options.filters[0] && options.filters[0].services[0];
         if (service === SVC.FTMS) return trainerDevice();
         if (service === SVC.HRS) return hrDevice();
-        if (service === SVC.CLICK_PRIMARY) return clickDevice();
+        if (service === SVC.CLICK_PRIMARY) {
+          const second = !!(state.devices || []).some(function (d) { return d.name === 'Zwift Click'; });
+          return clickDevice(second);
+        }
         throw new DOMException('No device found', 'NotFoundError');
       },
     },
