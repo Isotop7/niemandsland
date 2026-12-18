@@ -1,0 +1,30 @@
+name: Feature request
+description: Suggest a new capability or an improvement.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: job
+    attributes:
+      label: What are you trying to do?
+      description: The rider job behind the request, not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: gap
+    attributes:
+      label: What does the app lack today?
+      description: What do you do instead, and what is annoying about it?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Suggested solution
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives or other apps that do it well
+    validations:
+      required: false
