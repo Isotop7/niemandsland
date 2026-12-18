@@ -243,6 +243,25 @@
     return h > 0 ? h + ':' + two(m) + ':' + two(s) : m + ':' + two(s);
   }
 
+  // The primary data-metric of each tile in the strip, in DOM order.
+  const METRIC_TILES = ['power', 'heartRate', 'cadence', 'speed', 'grade', 'distance', 'remaining', 'time'];
+
+  /*
+   * Which tile in the strip has a value to show. A tile hides while its
+   * primary metric is null or empty; Distance and Time carry a formatted
+   * zero in every state, so they stay, and a tile returns as soon as the
+   * state feeds it a value.
+   */
+  function tileVisibility(metrics) {
+    const visible = {};
+    for (let i = 0; i < METRIC_TILES.length; i++) {
+      const name = METRIC_TILES[i];
+      const value = metrics ? metrics[name] : null;
+      visible[name] = value != null && value !== '';
+    }
+    return visible;
+  }
+
   return {
     virtualSpeed: virtualSpeed,
     referenceSpeed: referenceSpeed,
@@ -259,6 +278,7 @@
     climb: climb,
     powerZone: powerZone,
     formatDuration: formatDuration,
+    tileVisibility: tileVisibility,
     clamp: clamp,
     lerp: lerp,
   };

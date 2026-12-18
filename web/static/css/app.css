@@ -225,7 +225,7 @@
   --nl-radius: 8px;
   --nl-radius-lg: 12px;
   --nl-font: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  /* Numerals: a condensed cut of the same family keeps eight metrics on one
+  /* Numerals: a condensed cut of the same family keeps the metrics on one
      row. Falls back to Fira Sans until the files are vendored. */
   --nl-font-num: "Fira Sans Condensed", "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --nl-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -922,16 +922,6 @@ body {
 /* Short labels take over only in the compact ride cluster on phones. */
 .tile-name-short {
   display: none;
-}
-
-/* The four route cells carry a route ride; at rest the desk shows the four
-   sensor cells alone. */
-.tile.is-route {
-  display: none;
-}
-
-body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles .tile.is-route {
-  display: block;
 }
 
 /* While riding, the chosen source is fixed, so the picker gives way to the
@@ -2360,8 +2350,8 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 /* --- breakpoints ---------------------------------------------------------- */
 
 @media (min-width: 600px) {
-  /* The strip holds four sensor cells at rest and eight during a ride;
-     auto-fit lets the visible ones fill the row either way. */
+  /* The strip holds only the tiles that have a value; auto-fit lets the
+     visible ones fill the row. */
   .tiles {
     grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 12px;

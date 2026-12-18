@@ -306,9 +306,9 @@ async function rideFit(page, label, want) {
   check(result.dotRound === null || Math.abs(parseFloat(result.dotRound) - parseFloat(result.dotRound.split('x')[1])) <= 1, label + ': the cursor dot stays round ' + result.dotRound);
 }
 
-// A landscape phone keeps the eight metrics in one row, with the profile
-// and map beside each other and the Control panel reachable above the
-// fixed ride bar.
+// A landscape phone keeps the metrics with a value in one row, filling the
+// strip, with the profile and map beside each other and the Control panel
+// reachable above the fixed ride bar.
 async function landscapeRide(page, label) {
   const result = await page.evaluate(function () {
     const shown = function (el) {
@@ -317,6 +317,18 @@ async function landscapeRide(page, label) {
     const tiles = Array.from(document.querySelectorAll('.tiles .tile')).filter(shown);
     const tops = tiles.map(function (el) { return Math.round(el.getBoundingClientRect().top); });
     const metrics = Array.from(document.querySelectorAll('.tiles [data-metric]')).filter(shown);
+    // Every shown tile carries a primary value, not a placeholder dash.
+    const blanks = tiles.filter(function (tile) {
+      const num = tile.querySelector('.tile-value .num');
+      const text = num ? num.textContent.trim() : '';
+      return !text || text === '–';
+    }).map(function (tile) {
+      const num = tile.querySelector('.tile-value .num');
+      return num ? num.dataset.metric : 'tile';
+    });
+    // The shown tiles fill the strip flush to its right edge.
+    const strip = document.querySelector('.tiles').getBoundingClientRect();
+    const rightGap = tiles.length ? strip.right - tiles[tiles.length - 1].getBoundingClientRect().right : null;
     const out = [];
     for (const el of metrics) {
       const r = el.getBoundingClientRect();
@@ -334,6 +346,8 @@ async function landscapeRide(page, label) {
     const bar = document.querySelector('.ride-actions').getBoundingClientRect();
     return {
       tiles: tiles.length,
+      blanks: blanks,
+      rightGap: rightGap,
       oneRow: tops.length > 0 && Math.max.apply(null, tops) - Math.min.apply(null, tops) <= 1,
       metricsOut: out,
       sideBySide: !!chart && !!map && chart.right <= map.left + 1 && chart.width > 0 && map.height > 0,
@@ -341,7 +355,8 @@ async function landscapeRide(page, label) {
       controlUnderBar: control.bottom - bar.top,
     };
   });
-  if (result.tiles !== 8) check(false, label + ': all eight metrics are shown ' + JSON.stringify(result));
+  check(result.tiles > 0 && result.blanks.length === 0, label + ': every shown tile carries a value ' + JSON.stringify(result));
+  check(result.rightGap != null && Math.abs(result.rightGap) <= 1, label + ': the shown tiles fill the strip ' + JSON.stringify(result));
   check(result.oneRow, label + ': the metrics share one row ' + JSON.stringify(result));
   check(result.metricsOut.length === 0, label + ': every metric is in view ' + JSON.stringify(result));
   check(result.sideBySide && result.mapHeight >= 100, label + ': the chart and map share one row ' + JSON.stringify(result));
@@ -1659,6 +1674,35 @@ async function run() {
   check(await page.locator('#live-chart').isVisible(), 'a free ride without a route shows the live chart');
   check(await page.locator('#route-result').isHidden(), 'the empty route placeholder gives way to the live chart');
   check(await page.locator('#live-chart .live-lane').count() >= 2, 'the no-route live chart has the available lanes');
+  // No route and no heart rate strap: the tiles with no value drop out and
+  // the shown ones widen to fill the strip.
+  const stripFit = await page.evaluate(function () {
+    const visible = function (el) {
+      return !!(el && !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none');
+    };
+    const strip = document.querySelector('.tiles').getBoundingClientRect();
+    const tiles = Array.from(document.querySelectorAll('.tiles .tile')).filter(visible);
+    const blanks = [];
+    for (const tile of tiles) {
+      const num = tile.querySelector('.tile-value .num');
+      const text = num ? num.textContent.trim() : '';
+      if (!text || text === '–') blanks.push(num ? num.dataset.metric : 'tile');
+    }
+    const hidden = Array.from(document.querySelectorAll('.tiles .tile'))
+      .filter(function (tile) { return !visible(tile); })
+      .map(function (tile) { const num = tile.querySelector('.tile-value .num'); return num ? num.dataset.metric : 'tile'; });
+    return {
+      tiles: tiles.length,
+      blanks: blanks,
+      hidden: hidden,
+      rightGap: tiles.length ? Math.round(strip.right - tiles[tiles.length - 1].getBoundingClientRect().right) : null,
+    };
+  });
+  check(stripFit.tiles > 0 && stripFit.blanks.length === 0, 'no shown tile is empty: ' + JSON.stringify(stripFit));
+  check(stripFit.hidden.indexOf('heartRate') >= 0 && stripFit.hidden.indexOf('grade') >= 0 && stripFit.hidden.indexOf('remaining') >= 0,
+    'tiles without a value are hidden: ' + JSON.stringify(stripFit));
+  check(stripFit.rightGap !== null && Math.abs(stripFit.rightGap) <= 1,
+    'the shown tiles fill the strip flush right: ' + JSON.stringify(stripFit));
   const soloFit = await page.evaluate(function () {
     const live = document.querySelector('#live-chart').getBoundingClientRect();
     const panel = document.querySelector('#route-panel').getBoundingClientRect();
