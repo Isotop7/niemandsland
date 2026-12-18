@@ -444,6 +444,60 @@ func TestSuggestLoops(t *testing.T) {
 	}
 }
 
+func TestParseSuggestLength(t *testing.T) {
+	cases := []struct {
+		in   string
+		want float64
+	}{
+		{"15000", 15000},   // in range, on a step
+		{"12000", 10000},   // in range, snapped down
+		{"12500", 15000},   // in range, snapped to the nearest step
+		{"5000", 5000},     // lower bound
+		{"100000", 100000}, // upper bound
+	}
+	for _, c := range cases {
+		if got := parseSuggestLength(c.in); got != c.want {
+			t.Errorf("parseSuggestLength(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+	for _, in := range []string{"", "2500", "0", "-5000", "110000", "200000", "abc", "NaN", "Inf"} {
+		if got := parseSuggestLength(in); got != 20000 {
+			t.Errorf("parseSuggestLength(%q) = %v, want the 20 km fallback", in, got)
+		}
+	}
+}
+
+func TestSuggestLengthBounds(t *testing.T) {
+	t.Run("in-range value drives the loop radius", func(t *testing.T) {
+		srv, up := newTestApp(t)
+		up.brouterBody = loopJSON(15000, 100)
+		form := suggestForm()
+		form.Set("length", "15000")
+		body := read(t, do(t, srv, http.MethodPost, "/suggestions", form))
+		if !strings.Contains(body, `class="suggestions"`) {
+			t.Fatalf("body:\n%s", body)
+		}
+		// 15 km / 6.1 = 2459 m of radius.
+		if !strings.Contains(up.brouterQuery, "roundTripDistance=2459") {
+			t.Errorf("BRouter query radius = %q", up.brouterQuery)
+		}
+	})
+
+	t.Run("out-of-range value falls back to 20 km", func(t *testing.T) {
+		srv, up := newTestApp(t)
+		up.brouterBody = loopJSON(20000, 100)
+		form := suggestForm()
+		form.Set("length", "200000")
+		body := read(t, do(t, srv, http.MethodPost, "/suggestions", form))
+		if !strings.Contains(body, `class="suggestions"`) {
+			t.Fatalf("body:\n%s", body)
+		}
+		if !strings.Contains(up.brouterQuery, "roundTripDistance=3279") {
+			t.Errorf("BRouter query radius = %q", up.brouterQuery)
+		}
+	})
+}
+
 func TestSuggestErrors(t *testing.T) {
 	t.Run("missing start", func(t *testing.T) {
 		srv, _ := newTestApp(t)

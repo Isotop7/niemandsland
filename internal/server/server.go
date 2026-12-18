@@ -13,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"math/rand"
 	"net/http"
 	"os"
@@ -688,21 +689,24 @@ func (s *Server) handleRouteCreate(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, s.routesList(true)))
 }
 
-// suggestLengths are the loop lengths the interface offers, in metres.
-var suggestLengths = []float64{10000, 20000, 40000, 60000}
+// The range of loop lengths the interface offers, in metres. The client
+// clamps to the same bounds; this is the server-side validation.
+const (
+	suggestLengthMin     = 5000.0
+	suggestLengthMax     = 100000.0
+	suggestLengthStep    = 5000.0
+	suggestLengthDefault = 20000.0
+)
 
-// parseSuggestLength accepts one of the offered lengths; anything else
-// falls back to 20 km.
+// parseSuggestLength accepts any length inside the allowed range, snapped to
+// 5 km; anything missing, unparsable or outside the range falls back to
+// 20 km.
 func parseSuggestLength(s string) float64 {
 	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-	if err == nil {
-		for _, l := range suggestLengths {
-			if v == l {
-				return l
-			}
-		}
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < suggestLengthMin || v > suggestLengthMax {
+		return suggestLengthDefault
 	}
-	return 20000
+	return math.Round(v/suggestLengthStep) * suggestLengthStep
 }
 
 func (s *Server) suggestError(w http.ResponseWriter, message string) {
