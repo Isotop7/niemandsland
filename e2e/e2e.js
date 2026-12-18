@@ -363,6 +363,46 @@ async function landscapeRide(page, label) {
   check(result.controlUnderBar <= 1, label + ': the ride bar does not cover the Control panel ' + JSON.stringify(result));
 }
 
+// A portrait phone or tablet wraps the eight metrics four per row, with each
+// row filling the strip.
+async function portraitRide(page, label) {
+  const result = await page.evaluate(function () {
+    const shown = function (el) {
+      return !!(el && !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none');
+    };
+    const strip = document.querySelector('.tiles').getBoundingClientRect();
+    const tiles = Array.from(document.querySelectorAll('.tiles .tile')).filter(shown);
+    const rows = {};
+    tiles.forEach(function (tile) {
+      const r = tile.getBoundingClientRect();
+      const key = Math.round(r.top);
+      (rows[key] = rows[key] || []).push(r);
+    });
+    const list = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; })
+      .map(function (key) { return rows[key]; });
+    return {
+      tiles: tiles.length,
+      rows: list.map(function (row) {
+        const widths = row.map(function (r) { return r.width; });
+        return {
+          count: row.length,
+          left: Math.round(row[0].left - strip.left),
+          right: Math.round(strip.right - row[row.length - 1].right),
+          spread: Math.round(Math.max.apply(null, widths) - Math.min.apply(null, widths)),
+        };
+      }),
+    };
+  });
+  check(result.tiles === 8, label + ': all eight metrics are shown ' + JSON.stringify(result));
+  check(result.rows.length === 2 && result.rows.every(function (row) { return row.count === 4; }),
+    label + ': the metrics wrap four per row ' + JSON.stringify(result));
+  check(result.rows.every(function (row) {
+    return Math.abs(row.left - 1) <= 1 && Math.abs(row.right - 1) <= 1;
+  }), label + ': each row fills the strip ' + JSON.stringify(result));
+  check(result.rows.every(function (row) { return row.spread <= 1; }),
+    label + ': tiles in a row share one width ' + JSON.stringify(result));
+}
+
 // The summary dialog's actions must be reachable on a short viewport,
 // either inside the viewport or through an internal scroller.
 async function summaryReachable(page, label) {
@@ -1605,6 +1645,7 @@ async function run() {
     await page.screenshot({ path: path.join(SHOTS, '05-' + vp.name + '-viewport.png') });
     await layoutAudit(page, vp.name);
     if (vp.name === 'nexus4-landscape') await landscapeRide(page, vp.name + ' riding');
+    else if (vp.width < 1024 && vp.height > 480) await portraitRide(page, vp.name + ' riding');
     // Only the two-column layout promises to fit the screen.
     await page.evaluate(function () { document.getElementById('ble-log-toggle').click(); });
     if (vp.width >= 1024) {

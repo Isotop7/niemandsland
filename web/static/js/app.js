@@ -50,6 +50,7 @@
       tileEls.push({ el: tile, metric: num.dataset.metric, route: tile.classList.contains('is-route') });
     }
   });
+  const tileNames = tileEls.map(function (tile) { return tile.metric; });
 
   function setMetric(name, value) {
     const list = metricEls[name];
@@ -1059,7 +1060,7 @@
     // without a primary value gives its space to the others; it comes back as
     // soon as the state has something to show.
     const idle = s.status === 'idle';
-    const visible = SIM.tileVisibility(metrics);
+    const visible = SIM.tileVisibility(metrics, tileNames);
     for (let i = 0; i < tileEls.length; i++) {
       const tile = tileEls[i];
       if (!idle && !Object.prototype.hasOwnProperty.call(visible, tile.metric)) continue;

@@ -349,13 +349,14 @@ test('tile visibility follows the primary metric', () => {
   assert.equal(free.remaining, false);
   assert.equal(free.time, true);
   // A value that comes in brings its tile back; an empty string hides it.
+  const tileNames = Object.keys(free);
   const riding = SIM.tileVisibility({
     heartRate: '142',
     grade: '+3.2',
     distance: '0.02',
     remaining: '12.0',
     time: '0:01',
-  });
+  }, tileNames);
   assert.equal(riding.heartRate, true);
   assert.equal(riding.grade, true);
   assert.equal(riding.remaining, true);
@@ -364,5 +365,6 @@ test('tile visibility follows the primary metric', () => {
   assert.equal(riding.cadence, false);
   assert.equal(riding.speed, false);
   assert.equal(SIM.tileVisibility({ time: '' }).time, false);
-  assert.equal(SIM.tileVisibility(null).distance, false);
+  assert.equal(SIM.tileVisibility(null).distance, undefined);
+  assert.equal(SIM.tileVisibility(null, ['distance']).distance, false);
 });

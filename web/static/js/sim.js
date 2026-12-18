@@ -243,19 +243,17 @@
     return h > 0 ? h + ':' + two(m) + ':' + two(s) : m + ':' + two(s);
   }
 
-  // The primary data-metric of each tile in the strip, in DOM order.
-  const METRIC_TILES = ['power', 'heartRate', 'cadence', 'speed', 'grade', 'distance', 'remaining', 'time'];
-
   /*
-   * Which tile in the strip has a value to show. A tile hides while its
-   * primary metric is null or empty; Distance and Time carry a formatted
-   * zero in every state, so they stay, and a tile returns as soon as the
-   * state feeds it a value.
+   * Which tiles have a value to show. A tile hides while its primary metric
+   * is null or empty; Distance and Time carry a formatted zero in every
+   * state, so they stay, and a tile returns as soon as the state feeds it a
+   * value. Without an explicit list the metrics' own keys are checked.
    */
-  function tileVisibility(metrics) {
+  function tileVisibility(metrics, names) {
     const visible = {};
-    for (let i = 0; i < METRIC_TILES.length; i++) {
-      const name = METRIC_TILES[i];
+    const list = names || Object.keys(metrics || {});
+    for (let i = 0; i < list.length; i++) {
+      const name = list[i];
       const value = metrics ? metrics[name] : null;
       visible[name] = value != null && value !== '';
     }
