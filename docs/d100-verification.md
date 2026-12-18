@@ -1,6 +1,11 @@
 # Van Rysel D100 verification script
 
-The protocol code has run against the simulated trainer in the test suite. This script verifies it against a physical Van Rysel D100. It needs a browser with Web Bluetooth (Chrome or Edge) on `https://127.0.0.1:8443`, the trainer powered on, and ideally a heart rate strap.
+**Status: not yet run on a physical Van Rysel D100.** The protocol code has
+only run against the simulated trainer in the test suite. Results go in the
+[Result](#result) section at the bottom once someone runs this script on a
+real trainer; until then, treat every section as unverified on hardware.
+
+This script verifies it against a physical Van Rysel D100. It needs a browser with Web Bluetooth (Chrome or Edge) on `https://127.0.0.1:8443`, the trainer powered on, and ideally a heart rate strap.
 
 Keep the exported Bluetooth log local. It contains device names and full GATT traffic; do not upload it anywhere.
 
@@ -95,3 +100,21 @@ Attach the exported Bluetooth log and a short note per section. For each claimed
 - the ride save request and response, and the restored ride's ID (same as the original on retry).
 
 A section passes only when the log shows the write and the matching indication/status, not merely when the trainer moved.
+
+## Result
+
+Fill this in after running the script, or say explicitly that it is still open.
+
+| Field | Value |
+|---|---|
+| Date | |
+| Trainer and firmware | |
+| Browser and OS | |
+| Sections passed | |
+| Sections failed or blocked | |
+| Notes | |
+
+Keep the exported Bluetooth log and the FIT file local unless you have removed device names and addresses. Add a short note per failed section referencing the log line.
+
+When this table is filled, update [docs/status.md](status.md) to say the protocol has been verified on a physical D100 (with the date) instead of stating that it has only run against the simulator.
+
