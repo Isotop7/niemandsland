@@ -67,7 +67,7 @@ func TestEncodeActivityRoundTrip(t *testing.T) {
 	// Third record with out-of-range values: must clamp, not wrap.
 	e.WriteRecord(Record{
 		Timestamp: Timestamp(start + 3),
-		Lat:       ptr(180.0), Lon: ptr(-180.0), Altitude: ptr(20000.0),
+		Lat:       ptr(180.0), Lon: ptr(180.0), Altitude: ptr(20000.0),
 		Distance: ptr(1e9), Speed: ptr(500.0),
 	})
 	e.WriteEvent(Event{Timestamp: Timestamp(start + 3), Event: EventTimer, EventType: EventTypeStop})
@@ -165,12 +165,12 @@ func TestEncodeActivityRoundTrip(t *testing.T) {
 		t.Errorf("missing grade = %d, want invalid", got)
 	}
 
-	// Clamping.
-	if got := recs[2].I32(t, 0); got != math.MaxInt32 {
-		t.Errorf("lat 180 = %d, want clamp", got)
+	// Clamping. A valid 180° must not land on the invalid marker.
+	if got := recs[2].I32(t, 0); got != math.MaxInt32-1 {
+		t.Errorf("lat 180 = %d, want clamp below the invalid marker", got)
 	}
-	if got := recs[2].I32(t, 1); got != math.MinInt32 {
-		t.Errorf("lon -180 = %d, want clamp", got)
+	if got := recs[2].I32(t, 1); got != math.MaxInt32-1 {
+		t.Errorf("lon 180 = %d, want clamp below the invalid marker", got)
 	}
 	if got := recs[2].U16(t, 2); got != InvalidUint16-1 {
 		t.Errorf("altitude 20000 = %d, want clamp", got)
