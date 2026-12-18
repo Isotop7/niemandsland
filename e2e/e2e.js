@@ -800,7 +800,15 @@ async function run() {
   await page.click('#tab-suggest');
   check(await page.locator('#pane-suggest').isVisible() && await page.locator('#pane-plan').isHidden(), 'the Suggest tab shows its own controls');
   check(await page.locator('#tab-suggest').getAttribute('aria-selected') === 'true', 'the Suggest tab is selected');
-  await page.click('[data-suggest-length="10000"]');
+  await page.click('[data-suggest-step="-1"]');
+  await page.click('[data-suggest-step="-1"]');
+  check(await page.locator('#suggest-length-value').textContent() === '10 km', 'the minus button steps the loop length to 10 km');
+  check(await page.inputValue('#suggest-length') === '10000', 'the stepper writes the length in metres');
+  await page.click('[data-suggest-step="-1"]');
+  check(await page.locator('[data-suggest-step="-1"]').isDisabled(), 'the minus button disables at the lower bound');
+  check(await page.locator('#suggest-length-value').textContent() === '5 km', 'the readout stops at 5 km');
+  await page.click('[data-suggest-step="1"]');
+  check(await page.inputValue('#suggest-length') === '10000' && !(await page.locator('[data-suggest-step="-1"]').isDisabled()), 'the plus button steps back up to 10 km');
   await page.click('[data-suggest-level="moderate"]');
   await suggestLoops(page);
   await deskFit(page, 'desktop suggestions', { chart: true, map: true });
