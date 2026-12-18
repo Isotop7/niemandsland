@@ -9,6 +9,30 @@
   const $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
   const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
 
+  function toast(message, kind) {
+    const box = $('#toasts');
+    if (!box) return;
+    const el = document.createElement('div');
+    el.className = 'toast is-' + (kind || 'info');
+    el.setAttribute('role', kind === 'danger' ? 'alert' : 'status');
+    const text = document.createElement('span');
+    text.textContent = message;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'toast-close';
+    close.setAttribute('aria-label', 'Dismiss');
+    close.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>';
+    close.addEventListener('click', function () {
+      el.remove();
+    });
+    el.append(text, close);
+    box.append(el);
+    while (box.children.length > 3) box.firstElementChild.remove();
+    setTimeout(function () {
+      el.remove();
+    }, kind === 'danger' ? 8000 : 5000);
+  }
+
   // --- theme ---------------------------------------------------------------
 
   const themeButton = $('[data-action="toggle-theme"]');
@@ -44,9 +68,13 @@
     // cursor inside the dialog.
     pageShell.forEach(function (el) { el.inert = true; });
     if (settingsBody) {
+      const close = $('[data-action="close-settings"]', modal);
+      if (close) close.focus();
       window.htmx.ajax('GET', '/settings', { target: '#settings-body', swap: 'innerHTML' }).then(function () {
         const first = $('#settings-body input');
         if (first) first.focus();
+      }, function () {
+        if (close && close.isConnected) close.focus();
       });
     }
   }
@@ -174,6 +202,7 @@
     if (strava) {
       const win = window.open(STRAVA_UPLOAD_URL, '_blank');
       if (win) win.opener = null;
+      else toast('Strava upload page was blocked. The FIT file is downloading; open strava.com/upload/select.', 'danger');
       return;
     }
     const rename = event.target.closest('[data-action="rename-row"]');
@@ -212,5 +241,16 @@
       renameInput.focus();
       if (renameInput.select) renameInput.select();
     }
+  });
+
+  // A successful reset answers with the restored settings form and the OOB
+  // #boot; clear the stale warning banner the same way the main page does.
+  document.body.addEventListener('htmx:afterRequest', function (event) {
+    const source = event.detail.requestConfig && event.detail.requestConfig.elt;
+    if (!event.detail.successful || !source || source.id !== 'settings-reset') return;
+    const body = $('#settings-body');
+    if (!body || !body.querySelector('.notice.is-success')) return;
+    const warning = $('#settings-warning');
+    if (warning) warning.remove();
   });
 })();

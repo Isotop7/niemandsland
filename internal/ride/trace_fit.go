@@ -81,7 +81,10 @@ func TraceFromFIT(data []byte) (*Trace, error) {
 		return nil, fmt.Errorf("FIT file is truncated")
 	}
 	end := int(end64)
-	if got, want := binary.LittleEndian.Uint16(data[len(data)-2:]), fit.CRC(data[:len(data)-2]); got != want {
+	if end+2 != len(data) {
+		return nil, fmt.Errorf("FIT file has trailing data")
+	}
+	if got, want := binary.LittleEndian.Uint16(data[end:end+2]), fit.CRC(data[:end]); got != want {
 		return nil, fmt.Errorf("FIT file has a bad CRC")
 	}
 	if headerSize == 14 {

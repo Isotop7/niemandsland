@@ -1152,7 +1152,7 @@ func (s *Server) handleRideCreate(w http.ResponseWriter, r *http.Request) {
 		// succeeded. Answer with the stored ride, so a lost response costs
 		// nothing. An ID reused by a different ride is not the same ride:
 		// that one is stored under a fresh ID.
-		existing, getErr := s.rides.Get(payload.ID)
+		existing, getErr := s.rides.GetSummary(payload.ID)
 		if getErr == nil && existing.StartedAt.Equal(time.UnixMilli(payload.Samples[0].TS)) {
 			writeRideSaved(w, http.StatusOK, existing)
 			return
@@ -1255,7 +1255,7 @@ func (s *Server) handleRideCard(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
 	}
-	sum, err := s.rides.Get(r.PathValue("id"))
+	sum, err := s.rides.GetSummary(r.PathValue("id"))
 	if err != nil {
 		if !errors.Is(err, ride.ErrNotFound) {
 			s.log.Printf("get ride: %v", err)
@@ -1332,7 +1332,7 @@ func (s *Server) handleRideRename(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	raw := r.FormValue("name")
-	sum, err := s.rides.Get(id)
+	sum, err := s.rides.GetSummary(id)
 	if err != nil {
 		if !errors.Is(err, ride.ErrNotFound) {
 			s.log.Printf("rename ride: %v", err)

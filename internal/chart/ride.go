@@ -256,24 +256,30 @@ func rideNiceTimeMax(total float64) float64 {
 	if total <= 0 {
 		return 10
 	}
-	step := niceStep(math.Max(total/2, 5))
+	step := rideTimeStep(total)
 	return math.Ceil(total/step) * step
 }
 
-func rideTimeTicks(xMax, x0, x1 float64) []RideTick {
-	raw := math.Max(xMax, 1) / 3
-	step := rideTimeSteps[len(rideTimeSteps)-1]
+func rideTimeStep(span float64) float64 {
+	raw := math.Max(span, 1) / 3
 	for _, candidate := range rideTimeSteps {
 		if candidate >= raw {
-			step = candidate
-			break
+			return candidate
 		}
 	}
+	return rideTimeSteps[len(rideTimeSteps)-1]
+}
+
+func rideTimeTicks(xMax, x0, x1 float64) []RideTick {
+	step := rideTimeStep(xMax)
 	out := make([]RideTick, 0, 8)
 	for t := 0.0; t <= xMax+1e-9; t += step {
 		out = append(out, RideTick{X: rideXAt(t, xMax, x0, x1), Label: rideTimeLabel(t)})
 	}
-	if len(out) < 2 {
+	if len(out) == 0 {
+		out = append(out, RideTick{X: x0, Label: rideTimeLabel(0)})
+	}
+	if out[len(out)-1].X < x1-1e-9 {
 		out = append(out, RideTick{X: x1, Label: rideTimeLabel(xMax)})
 	}
 	out[0].First = true

@@ -57,6 +57,22 @@ func TestRideChartBuildsLanesAndBreaksMissingReadings(t *testing.T) {
 	if len(c.Ticks) < 2 {
 		t.Errorf("ticks = %+v", c.Ticks)
 	}
+	if last := c.Ticks[len(c.Ticks)-1]; math.Abs(last.X-c.PlotX1) > 1e-9 {
+		t.Errorf("last tick X = %v, want the axis end %v: %+v", last.X, c.PlotX1, c.Ticks)
+	}
+}
+
+func TestRideChartTimeAxisEndsAtLastTick(t *testing.T) {
+	for _, total := range []float64{1, 2, 5, 45 * 60, 3600, 7 * 24 * 3600} {
+		xMax := rideNiceTimeMax(total)
+		ticks := rideTimeTicks(xMax, 48, 944)
+		if len(ticks) < 2 {
+			t.Fatalf("total %v: ticks = %+v", total, ticks)
+		}
+		if math.Abs(ticks[len(ticks)-1].X-944) > 1e-9 {
+			t.Errorf("total %v: last tick X = %v, want 944 (xMax %v): %+v", total, ticks[len(ticks)-1].X, xMax, ticks)
+		}
+	}
 }
 
 func TestRideChartOmitsAbsentMetrics(t *testing.T) {

@@ -78,6 +78,16 @@ func TestRideDetailPage(t *testing.T) {
 	if !strings.Contains(fallback, `class="live-line is-power"`) {
 		t.Errorf("detail page did not fall back to the FIT trace")
 	}
+	// A corrupt sidecar must not hide a ride whose FIT file still decodes.
+	if err := os.WriteFile(filepath.Join(dir, "rides", saved.ID+".trace.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	corruptResp := do(t, srv, http.MethodGet, "/rides/"+saved.ID, nil)
+	if corruptResp.StatusCode != http.StatusOK {
+		t.Errorf("corrupt trace sidecar page: HTTP %d", corruptResp.StatusCode)
+	} else if body := read(t, corruptResp); !strings.Contains(body, `class="live-line is-power"`) {
+		t.Errorf("corrupt trace sidecar did not fall back to the FIT trace")
+	}
 
 	missing := do(t, srv, http.MethodGet, "/rides/20251212-160000-zzzz", nil)
 	if missing.StatusCode != http.StatusNotFound {

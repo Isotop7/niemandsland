@@ -1822,6 +1822,8 @@
     if (!notice) return;
     const boot = $('#boot');
     if (!boot) return;
+    const warning = $('#settings-warning');
+    if (warning) warning.remove();
     applyBoot(boot);
     updateEstimate();
     render();
@@ -1834,8 +1836,13 @@
   document.body.addEventListener('htmx:afterRequest', function (event) {
     const source = event.detail.requestConfig && event.detail.requestConfig.elt;
     if (!event.detail.successful || !source || source.id !== 'settings-reset') return;
+    const body = $('#settings-body');
+    const notice = body && body.querySelector('.notice.is-success');
+    if (!notice) return;
     const boot = $('#boot');
     if (!boot || !boot.dataset.boot) return;
+    const warning = $('#settings-warning');
+    if (warning) warning.remove();
     applyBoot(boot);
     updateEstimate();
     render();

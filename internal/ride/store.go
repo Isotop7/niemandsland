@@ -173,11 +173,16 @@ func (s *Store) ListDetailed() (Listing, error) {
 			skipped = append(skipped, Skipped{ID: id, Reason: "ID mismatch"})
 			continue
 		}
-		// A summary without a start time (older or hand-edited file) would
-		// otherwise anchor the history at year 1 and make the week loop
-		// build a hundred thousand empty weeks.
+		// A summary without a start time, or with a time far outside the
+		// valid ride range (older or hand-edited file), would anchor the
+		// history at year 1 or year 9999 and make the week loop build
+		// hundreds of thousands of empty weeks.
 		if sum.StartedAt.IsZero() || sum.StartedAt.UnixMilli() < minStartMS {
 			skipped = append(skipped, Skipped{ID: id, Reason: "missing start time"})
+			continue
+		}
+		if sum.StartedAt.UnixMilli() > maxStartMS {
+			skipped = append(skipped, Skipped{ID: id, Reason: "start time out of range"})
 			continue
 		}
 		sum.Trace = nil
@@ -200,9 +205,9 @@ func (s *Store) List() ([]Summary, error) {
 	return listing.Rides, err
 }
 
-// Get returns the summary of one ride, including its trace. Rides saved
-// before the trace sidecar existed fall back to decoding their FIT file.
-func (s *Store) Get(id string) (Summary, error) {
+// GetSummary returns the stored summary of one ride without loading its
+// trace, so cards, renames and save retries do not read sample arrays.
+func (s *Store) GetSummary(id string) (Summary, error) {
 	if !ValidID(id) {
 		return Summary{}, ErrNotFound
 	}
@@ -217,6 +222,17 @@ func (s *Store) Get(id string) (Summary, error) {
 	if err := json.Unmarshal(data, &sum); err != nil {
 		return Summary{}, fmt.Errorf("ride %s is corrupt: %w", id, err)
 	}
+	return sum, nil
+}
+
+// Get returns the summary of one ride, including its trace. Rides saved
+// before the trace sidecar existed, or with an unreadable sidecar, fall back
+// to decoding their FIT file.
+func (s *Store) Get(id string) (Summary, error) {
+	sum, err := s.GetSummary(id)
+	if err != nil {
+		return Summary{}, err
+	}
 	if tr, err := s.Trace(id); err == nil {
 		sum.Trace = tr
 	} else if !errors.Is(err, ErrNotFound) {
@@ -226,34 +242,42 @@ func (s *Store) Get(id string) (Summary, error) {
 }
 
 // Trace returns the compact sample series of one ride. It prefers the trace
-// sidecar and decodes the FIT file for rides saved before the sidecar.
+// sidecar and decodes the FIT file for rides saved before the sidecar, or
+// when the sidecar is corrupt.
 func (s *Store) Trace(id string) (*Trace, error) {
 	if !ValidID(id) {
 		return nil, ErrNotFound
 	}
+	var sidecarErr error
 	data, err := os.ReadFile(s.tracePath(id))
 	if err == nil {
 		var tr Trace
-		if err := json.Unmarshal(data, &tr); err != nil {
-			return nil, fmt.Errorf("ride %s trace is corrupt: %w", id, err)
+		if unmarshalErr := json.Unmarshal(data, &tr); unmarshalErr == nil {
+			return &tr, nil
+		} else {
+			sidecarErr = fmt.Errorf("ride %s trace is corrupt: %w", id, unmarshalErr)
 		}
-		return &tr, nil
-	}
-	if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("read ride trace: %w", err)
+	} else if !os.IsNotExist(err) {
+		sidecarErr = fmt.Errorf("read ride trace: %w", err)
 	}
 	data, err = os.ReadFile(s.fitPath(id))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, ErrNotFound
+	if err == nil {
+		tr, decodeErr := TraceFromFIT(data)
+		if decodeErr == nil {
+			return tr, nil
 		}
-		return nil, fmt.Errorf("read FIT file: %w", err)
+		if sidecarErr != nil {
+			return nil, sidecarErr
+		}
+		return nil, fmt.Errorf("decode FIT file: %w", decodeErr)
 	}
-	tr, err := TraceFromFIT(data)
-	if err != nil {
-		return nil, fmt.Errorf("decode FIT file: %w", err)
+	if sidecarErr != nil {
+		return nil, sidecarErr
 	}
-	return tr, nil
+	if os.IsNotExist(err) {
+		return nil, ErrNotFound
+	}
+	return nil, fmt.Errorf("read FIT file: %w", err)
 }
 
 // MetaPath returns the path of a ride's summary file.

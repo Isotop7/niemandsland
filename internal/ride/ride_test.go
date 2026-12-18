@@ -210,6 +210,9 @@ func TestTraceFromFITRejectsCorruptFiles(t *testing.T) {
 	if _, err := TraceFromFIT(data[:len(data)-1]); err == nil {
 		t.Error("truncated FIT accepted")
 	}
+	if _, err := TraceFromFIT(append(append([]byte(nil), data...), 0)); err == nil {
+		t.Error("FIT with trailing data accepted")
+	}
 }
 
 func TestSummarizeClampsTinyMovingTime(t *testing.T) {

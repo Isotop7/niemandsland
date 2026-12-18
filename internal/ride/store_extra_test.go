@@ -134,6 +134,10 @@ func TestListDetailedReportsSkippedFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "20251212-160200-0000.json"), []byte(`{"id":"20251212-160200-0000","name":"No start"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A far-future start time must not stretch the history to year 9999.
+	if err := os.WriteFile(filepath.Join(dir, "20251212-160300-1111.json"), []byte(`{"id":"20251212-160300-1111","name":"Future","startedAt":"9999-01-01T00:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	listing, err := st.ListDetailed()
 	if err != nil {
 		t.Fatal(err)
@@ -141,8 +145,8 @@ func TestListDetailedReportsSkippedFiles(t *testing.T) {
 	if len(listing.Rides) != 1 {
 		t.Fatalf("rides = %d, want 1", len(listing.Rides))
 	}
-	if len(listing.Skipped) != 3 {
-		t.Fatalf("skipped = %+v, want 3", listing.Skipped)
+	if len(listing.Skipped) != 4 {
+		t.Fatalf("skipped = %+v, want 4", listing.Skipped)
 	}
 	reasons := map[string]string{}
 	for _, sk := range listing.Skipped {
@@ -156,6 +160,9 @@ func TestListDetailedReportsSkippedFiles(t *testing.T) {
 	}
 	if reasons["20251212-160200-0000"] != "missing start time" {
 		t.Errorf("zero start time reason = %q", reasons["20251212-160200-0000"])
+	}
+	if reasons["20251212-160300-1111"] != "start time out of range" {
+		t.Errorf("future start time reason = %q", reasons["20251212-160300-1111"])
 	}
 }
 
@@ -225,6 +232,35 @@ func TestStoreGetDecodesOldFITWithoutTraceSidecar(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got.Trace == nil || len(got.Trace.TS) != 10 || len(got.Trace.Power) != 10 || got.Trace.Power[0] != 200 {
+		t.Fatalf("FIT fallback trace = %+v", got.Trace)
+	}
+}
+
+func TestStoreGetSummaryIgnoresBadTraceAndGetFallsBackToFIT(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := st.Save(sampleRide())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, sum.ID+".trace.json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := st.GetSummary(sum.ID)
+	if err != nil {
+		t.Fatalf("summary-only read failed on a bad trace sidecar: %v", err)
+	}
+	if meta.ID != sum.ID || meta.Trace != nil {
+		t.Errorf("summary = %+v, want the metadata without a trace", meta)
+	}
+	got, err := st.Get(sum.ID)
+	if err != nil {
+		t.Fatalf("Get with bad trace sidecar: %v", err)
+	}
+	if got.Trace == nil || len(got.Trace.TS) != 10 || got.Trace.Power[0] != 200 {
 		t.Fatalf("FIT fallback trace = %+v", got.Trace)
 	}
 }
