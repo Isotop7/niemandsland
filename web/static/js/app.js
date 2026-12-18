@@ -1745,8 +1745,10 @@
       };
       ftpW = Number(b.ftpW) > 0 ? Number(b.ftpW) : 0;
       // The profile grade sliders cannot go steeper than the rider's limit.
+      // A saved 0 % cap is a valid setting, so only a missing or unusable
+      // value falls back to the default.
       maxGrade = Number(b.maxGrade);
-      if (!(maxGrade > 0)) maxGrade = 10;
+      if (!Number.isFinite(maxGrade)) maxGrade = 10;
       gradeInputs.forEach(function (el) { el.max = String(maxGrade); });
       syncFree();
       pushProfile();
