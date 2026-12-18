@@ -225,7 +225,7 @@
   --nl-radius: 8px;
   --nl-radius-lg: 12px;
   --nl-font: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  /* Numerals: a condensed cut of the same family keeps eight metrics on one
+  /* Numerals: a condensed cut of the same family keeps the metrics on one
      row. Falls back to Fira Sans until the files are vendored. */
   --nl-font-num: "Fira Sans Condensed", "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --nl-mono: "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -924,16 +924,6 @@ body {
   display: none;
 }
 
-/* The four route cells carry a route ride; at rest the desk shows the four
-   sensor cells alone. */
-.tile.is-route {
-  display: none;
-}
-
-body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles .tile.is-route {
-  display: block;
-}
-
 /* While riding, the chosen source is fixed, so the picker gives way to the
    plain fact of what drives the ride. On the desk the picker itself
    already says it, so the chip stays out of the way. */
@@ -1033,6 +1023,27 @@ body[data-source="reference"] .source-chip::before {
 
 #ride-tools {
   display: none;
+}
+
+/* Keyboard shortcuts belong to the cockpit; the idle desk keeps pointer
+   controls only. The line sits under the Control head and names each key. */
+.key-hints {
+  display: none;
+}
+
+.key-hints kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 1px 5px;
+  border: 1px solid var(--nl-border);
+  border-radius: 4px;
+  background: var(--nl-surface-2);
+  color: var(--nl-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
 }
 
 .panel-subtitle {
@@ -1229,6 +1240,32 @@ body[data-source="reference"] .source-chip::before {
   text-align: center;
 }
 
+/* The Click test readout shares the power label's line so it costs no
+   height, and shows the last puck press even where the ride cannot take
+   the adjustment. */
+.power-trim .power-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.power-trim .power-head .label {
+  margin-bottom: 0;
+}
+
+.power-trim .click-readout {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--nl-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 480px) {
   .power-trim .stepper .button {
     min-width: 52px;
@@ -1354,6 +1391,55 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 /* The route pane's Trainer / Reference power picker has two options. */
 .seg-picker.is-two {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* The Suggest pane's loop-length stepper: button, value, button in the
+   same frame as the segment pickers, so the readout keeps its width as the
+   digits change. */
+.length-stepper {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: var(--nl-bg);
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius);
+}
+
+.length-step {
+  appearance: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--nl-text-muted);
+  font: inherit;
+  font-size: 18px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.length-step:hover:not(:disabled) {
+  color: var(--nl-text);
+}
+
+.length-step:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.length-value {
+  text-align: center;
+  color: var(--nl-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .profile-knobs {
@@ -2360,8 +2446,8 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 /* --- breakpoints ---------------------------------------------------------- */
 
 @media (min-width: 600px) {
-  /* The strip holds four sensor cells at rest and eight during a ride;
-     auto-fit lets the visible ones fill the row either way. */
+  /* The strip holds only the tiles that have a value; auto-fit lets the
+     visible ones fill the row. */
   .tiles {
     grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
     gap: 12px;
@@ -2373,6 +2459,11 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 }
 
 @media (min-width: 1024px) {
+  /* Every desktop page uses the slim header, not only the idle desk. */
+  .topbar-inner {
+    padding: 4px 12px;
+  }
+
   .page {
     padding: 24px;
     gap: 20px;
@@ -2899,10 +2990,6 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 
 .mode-tabs.is-two {
   grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-.seg-picker.is-4 {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .suggestions {

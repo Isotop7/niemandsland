@@ -200,11 +200,10 @@
             <p class="hint">Loops start and finish at the From point. Via and To are ignored.</p>
             <div class="field">
               <span class="label" id="suggest-length-label">Length</span>
-              <div class="seg-picker is-4" role="group" aria-labelledby="suggest-length-label">
-                <button type="button" class="seg-option" data-suggest-length="10000" aria-pressed="false">10 km</button>
-                <button type="button" class="seg-option" data-suggest-length="20000" aria-pressed="true">20 km</button>
-                <button type="button" class="seg-option" data-suggest-length="40000" aria-pressed="false">40 km</button>
-                <button type="button" class="seg-option" data-suggest-length="60000" aria-pressed="false">60 km</button>
+              <div class="length-stepper" role="group" aria-labelledby="suggest-length-label">
+                <button type="button" class="length-step" data-suggest-step="-1" aria-label="Decrease loop length">−</button>
+                <output class="length-value" id="suggest-length-value" for="suggest-length" aria-live="polite">20 km</output>
+                <button type="button" class="length-step" data-suggest-step="1" aria-label="Increase loop length">+</button>
               </div>
             </div>
             <div class="field">
@@ -244,6 +243,13 @@
           </div>
         </div>
 
+        <p class="hint key-hints" id="key-hints">
+          <span><kbd>Space</kbd> pause</span>
+          <span><kbd>↑</kbd> <kbd>↓</kbd> power ±10 W</span>
+          <span><kbd>F</kbd> fullscreen</span>
+          <span><kbd>E</kbd> finish</span>
+        </p>
+
         <div class="mode-tabs" role="tablist" aria-label="Ride mode">
           <button type="button" role="tab" id="tab-route" data-mode="route" aria-controls="pane-route" aria-selected="true"><svg class="icon" aria-hidden="true"><use href="#i-route"/></svg><span>Route</span></button>
           <button type="button" role="tab" id="tab-erg" data-mode="erg" aria-controls="pane-erg" aria-selected="false" tabindex="-1"><svg class="icon" aria-hidden="true"><use href="#i-gauge"/></svg><span>ERG</span></button>
@@ -251,7 +257,10 @@
         </div>
 
         <div class="power-trim" id="power-trim" role="group" aria-label="Power adjustment">
-          <p class="label" id="power-label">Power</p>
+          <div class="power-head">
+            <p class="label" id="power-label">Power</p>
+            <p class="click-readout" id="click-readout" aria-live="polite">no press yet</p>
+          </div>
           <div class="stepper">
             <button type="button" class="button" data-action="power-minus" aria-label="Decrease power by 10 watts">−10</button>
             <output class="stepper-value" id="power-value" aria-labelledby="power-label">

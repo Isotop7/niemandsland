@@ -10,6 +10,7 @@
   const SIM = window.SIM;
   const Chart = window.Chart;
   const LiveChart = window.LiveChart;
+  const LoopLength = window.LoopLength;
   const ACTIVE_ROUTE_KEY = 'niemandsland.activeRoute';
   const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
   const REFRESH_MS = 250;
@@ -40,6 +41,17 @@
     const name = el.dataset.metric;
     (metricEls[name] = metricEls[name] || []).push(el);
   });
+
+  // Each tile is keyed by the primary metric of its value cell; the strip
+  // hides a tile whose primary value is absent.
+  const tileEls = [];
+  $$('.tiles .tile').forEach(function (tile) {
+    const num = $('.tile-value .num', tile);
+    if (num && num.dataset.metric) {
+      tileEls.push({ el: tile, metric: num.dataset.metric, route: tile.classList.contains('is-route') });
+    }
+  });
+  const tileNames = tileEls.map(function (tile) { return tile.metric; });
 
   function setMetric(name, value) {
     const list = metricEls[name];
@@ -145,7 +157,8 @@
     trainer: function () { return BLE.connectTrainer(false); },
     hr: function () { return BLE.connectHR(); },
     csc: function () { return BLE.connectCSC(); },
-    click: function () { return BLE.connectClick(); },
+    click: function () { return BLE.connectClick('click'); },
+    'click-2': function () { return BLE.connectClick('click-2'); },
   };
 
   $$('.device').forEach(function (el) {
@@ -641,7 +654,9 @@
   const trimHint = $('#trim-hint');
 
   function nudgePower(deltaW) {
-    if (Ride.adjustPower(deltaW)) render();
+    if (!Ride.adjustPower(deltaW)) return false;
+    render();
+    return true;
   }
 
   powerButtons.forEach(function (button) {
@@ -650,10 +665,24 @@
     });
   });
 
+  // The test readout shows the last press on either puck even where the ride
+  // cannot take the adjustment (idle desk, manual resistance, ended ride);
+  // it says so when the press was refused.
+  const clickReadout = $('#click-readout');
+  let clickCount = 0;
+  function showClickPress(e, applied) {
+    clickCount += 1;
+    if (!clickReadout) return;
+    const button = e.button === 'plus' ? '+10' : e.button === 'minus' ? '−10' : e.button;
+    const slot = e.slot === 'click-2' ? 'Click 2' : 'Click';
+    clickReadout.textContent = button + ' · ' + slot + ' · press ' + clickCount + (applied ? '' : ' · not applied');
+  }
   BLE.on('click', function (e) {
     if (!e) return;
-    if (e.button === 'plus') nudgePower(10);
-    else if (e.button === 'minus') nudgePower(-10);
+    let applied = false;
+    if (e.button === 'plus') applied = nudgePower(10);
+    else if (e.button === 'minus') applied = nudgePower(-10);
+    showClickPress(e, applied);
   });
   powerReset.addEventListener('click', function () {
     Ride.resetPower();
@@ -1018,30 +1047,44 @@
     const s = Ride.getState();
     const previousStatus = document.body.dataset.ride;
     if (previousStatus === 'idle' && s.status !== 'idle') chartView = null;
-    setMetric('power', int(s.live.power));
-    setMetric('avgPower', int(s.avgPower));
-    setMetric('maxPower', int(s.maxPower));
+    const metrics = {
+      power: int(s.live.power),
+      avgPower: int(s.avgPower),
+      maxPower: int(s.maxPower),
+      heartRate: int(s.live.hr),
+      avgHr: int(s.avgHr),
+      maxHr: int(s.maxHr),
+      cadence: int(s.live.cadence),
+      avgCadence: int(s.avgCadence),
+      maxCadence: int(s.maxCadence),
+      speed: one(s.live.speed),
+      avgSpeed: one(s.avgSpeed == null ? null : s.avgSpeed * 3.6),
+      distance: two(s.dist / 1000),
+      routeLength: s.length ? one(s.length / 1000) : null,
+      progress: s.length ? Math.round(SIM.clamp(s.dist / s.length, 0, 1) * 100) + ' %' : null,
+      time: SIM.formatDuration(s.timerMs),
+      eta: s.remaining > 0 && s.avgSpeed > 0.5 ? SIM.formatDuration(s.remaining / s.avgSpeed * 1000) : null,
+      grade: signed(s.targetGrade),
+      ele: int(s.ele),
+      // A free or ERG ride has no distance left to its route.
+      remaining: s.mode === 'route' && s.route ? one(s.remaining / 1000) : null,
+      climbLeft: int(s.climbLeft),
+      ergTarget: s.ergTarget,
+      resTarget: one(s.resistance),
+    };
+    Object.keys(metrics).forEach(function (name) { setMetric(name, metrics[name]); });
     renderPowerZone(s);
-    setMetric('heartRate', int(s.live.hr));
-    setMetric('avgHr', int(s.avgHr));
-    setMetric('maxHr', int(s.maxHr));
-    setMetric('cadence', int(s.live.cadence));
-    setMetric('avgCadence', int(s.avgCadence));
-    setMetric('maxCadence', int(s.maxCadence));
-    setMetric('speed', one(s.live.speed));
-    setMetric('avgSpeed', one(s.avgSpeed == null ? null : s.avgSpeed * 3.6));
-    setMetric('distance', two(s.dist / 1000));
-    setMetric('routeLength', s.length ? one(s.length / 1000) : null);
-    setMetric('progress', s.length ? Math.round(SIM.clamp(s.dist / s.length, 0, 1) * 100) + ' %' : null);
-    setMetric('time', SIM.formatDuration(s.timerMs));
-    setMetric('eta', s.remaining > 0 && s.avgSpeed > 0.5 ? SIM.formatDuration(s.remaining / s.avgSpeed * 1000) : null);
-    setMetric('grade', signed(s.targetGrade));
-    setMetric('ele', int(s.ele));
-    // A free or ERG ride has no distance left to its route.
-    setMetric('remaining', s.mode === 'route' && s.route ? one(s.remaining / 1000) : null);
-    setMetric('climbLeft', int(s.climbLeft));
-    setMetric('ergTarget', s.ergTarget);
-    setMetric('resTarget', one(s.resistance));
+    // At rest the desk shows the four sensor cells alone. While riding a tile
+    // without a primary value gives its space to the others; it comes back as
+    // soon as the state has something to show.
+    const idle = s.status === 'idle';
+    const visible = SIM.tileVisibility(metrics, tileNames);
+    for (let i = 0; i < tileEls.length; i++) {
+      const tile = tileEls[i];
+      if (!idle && !Object.prototype.hasOwnProperty.call(visible, tile.metric)) continue;
+      const hide = idle ? tile.route : !visible[tile.metric];
+      if (tile.el.hidden !== hide) tile.el.hidden = hide;
+    }
 
     if (Number(ergRange.value) !== s.ergTarget) {
       ergRange.value = s.ergTarget;
@@ -1242,10 +1285,24 @@
 
   const suggestButton = $('#suggest-button');
   const suggestLengthInput = $('#suggest-length');
+  const suggestLengthValue = $('#suggest-length-value');
+  const suggestLengthButtons = $$('[data-suggest-step]');
   const suggestLevelInput = $('#suggest-intensity');
-  const suggestLengthButtons = $$('[data-suggest-length]');
   const suggestLevelButtons = $$('[data-suggest-level]');
   let suggestPending = false;
+  let suggestLengthBusy = false;
+
+  // Repaint the length stepper from the hidden input: snap the value into
+  // the range, show it, and disable a button at its bound or while busy.
+  function paintSuggestLength() {
+    const value = LoopLength.clamp(suggestLengthInput.value);
+    suggestLengthInput.value = String(value);
+    if (suggestLengthValue) suggestLengthValue.textContent = LoopLength.label(value);
+    suggestLengthButtons.forEach(function (button) {
+      const dir = Number(button.dataset.suggestStep);
+      button.disabled = suggestLengthBusy || LoopLength.step(value, dir) === value;
+    });
+  }
 
   function rideBusy(s) {
     return s.status === 'running' || s.status === 'paused'
@@ -1258,7 +1315,8 @@
   function updateSuggestAvailability(s) {
     const busy = rideBusy(s) || suggestPending;
     if (suggestButton) suggestButton.disabled = busy;
-    suggestLengthButtons.forEach(function (button) { button.disabled = busy; });
+    suggestLengthBusy = busy;
+    paintSuggestLength();
     suggestLevelButtons.forEach(function (button) { button.disabled = busy; });
     $$('#suggestions .suggestion-pick').forEach(function (button) { button.disabled = busy; });
     $$('#route-form button[type="submit"]').forEach(function (button) { button.disabled = busy; });
@@ -1274,10 +1332,12 @@
 
   suggestLengthButtons.forEach(function (button) {
     button.addEventListener('click', function () {
-      suggestLengthInput.value = button.dataset.suggestLength;
-      syncSegPicker(suggestLengthButtons, 'suggestLength', suggestLengthInput.value);
+      const dir = Number(button.dataset.suggestStep);
+      suggestLengthInput.value = String(LoopLength.step(suggestLengthInput.value, dir));
+      paintSuggestLength();
     });
   });
+  if (suggestLengthInput) paintSuggestLength();
   suggestLevelButtons.forEach(function (button) {
     button.addEventListener('click', function () {
       suggestLevelInput.value = button.dataset.suggestLevel;
@@ -2236,6 +2296,102 @@
   });
   Ride.on('discarded', function () {
     toast('Ride discarded.');
+  });
+
+  // --- keyboard shortcuts and fullscreen -----------------------------------
+
+  // Keys drive the cockpit from across the room. They never fire while the
+  // rider is typing, while a dialog or the tools drawer covers the ride, or
+  // outside a live ride; Escape keeps its own layer-closing handler.
+  function shortcutsLiveRide() {
+    const s = Ride.getState();
+    return s.status === 'running' || s.status === 'paused';
+  }
+
+  function modalLayerOpen() {
+    if (!modal.hidden) return true;
+    return !!(summaryModal && !summaryModal.hidden);
+  }
+
+  function typingTarget(el) {
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return !!el.isContentEditable;
+  }
+
+  function togglePauseByKey() {
+    try {
+      if (Ride.getState().status === 'paused') Ride.resume();
+      else Ride.pause();
+    } catch (err) {
+      toast(err.message || String(err), 'danger');
+    }
+    render();
+  }
+
+  function interactiveTarget(el) {
+    if (!el || typeof el.closest !== 'function') return false;
+    return !!el.closest('button, a[href], summary, [role="tab"]');
+  }
+
+  function toggleFullscreen() {
+    const active = document.fullscreenElement || document.webkitFullscreenElement;
+    const root = document.documentElement;
+    const request = root.requestFullscreen || root.webkitRequestFullscreen;
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
+    try {
+      if (active) {
+        if (typeof exit === 'function') {
+          const p = exit.call(document);
+          if (p && typeof p.catch === 'function') p.catch(function () {});
+        }
+      } else if (typeof request === 'function') {
+        const p = request.call(root);
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      }
+    } catch (err) {
+      // Fullscreen can be refused by the browser; the ride goes on.
+    }
+  }
+
+  document.addEventListener('keydown', function (event) {
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.repeat || event.isComposing) return;
+    const key = event.key;
+    const isSpace = key === ' ' || key === 'Spacebar';
+    const isUp = key === 'ArrowUp';
+    const isDown = key === 'ArrowDown';
+    const isF = key === 'f' || key === 'F';
+    const isE = key === 'e' || key === 'E';
+    if (!isSpace && !isUp && !isDown && !isF && !isE) return;
+    if (!shortcutsLiveRide()) return;
+    if (modalLayerOpen() || rideToolsOpen()) return;
+    if (typingTarget(event.target) || typingTarget(document.activeElement)) return;
+    if (isSpace) {
+      // Space belongs to a focused control (Finish, Pause, a tab or a link);
+      // let its native activation run instead of hijacking it as pause.
+      if (interactiveTarget(event.target) || interactiveTarget(document.activeElement)) return;
+      event.preventDefault();
+      togglePauseByKey();
+      return;
+    }
+    if (isUp || isDown) {
+      event.preventDefault();
+      nudgePower(isUp ? 10 : -10);
+      return;
+    }
+    if (isF) {
+      event.preventDefault();
+      toggleFullscreen();
+      return;
+    }
+    if (isE) {
+      event.preventDefault();
+      // The summary dialog asks whether to save; nothing is saved here.
+      Ride.finish('manual');
+      render();
+    }
   });
 
   // --- unfinished ride -----------------------------------------------------

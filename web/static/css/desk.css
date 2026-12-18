@@ -23,14 +23,20 @@
     min-height: 0;
   }
 
-  body[data-ride="idle"] .topbar-inner {
-    padding: 4px 12px;
-  }
-
   /* The desk is a planning screen, not a status board: the chips keep their
-     names but drop the long connection state. */
+     names but drop the long connection state. The two Click chips have to
+     share one row with the rest, so the chips are a little tighter here. */
   body[data-ride="idle"] .device-state {
     display: none;
+  }
+
+  body[data-ride="idle"] .devices {
+    gap: 6px;
+  }
+
+  body[data-ride="idle"] .device {
+    gap: 6px;
+    padding-left: 10px;
   }
 
   body[data-ride="idle"] .page {
@@ -60,7 +66,9 @@
 
   body[data-ride="idle"] .tiles {
     flex: none;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-template-columns: none;
     gap: 1px;
     background: var(--nl-border);
     border: 1px solid var(--nl-border);

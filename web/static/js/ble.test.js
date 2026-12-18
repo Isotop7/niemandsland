@@ -125,20 +125,25 @@ function fakeTrainer() {
 }
 
 // Load ble.js against a fake navigator. The control code reads FTMS,
-// navigator.bluetooth and the timers from globalThis at call time.
+// navigator.bluetooth and the timers from globalThis at call time. A list
+// of fakes hands out one device per chooser open, in order.
 function loadBLE(fake) {
   delete require.cache[BLE_FILE];
   delete globalThis.BLE;
   globalThis.FTMS = FTMS;
   globalThis.Click = Click;
-  const device = fake && fake.device ? fake.device : fake;
+  const queue = Array.isArray(fake) ? fake.slice() : [fake];
+  const next = function () {
+    const f = queue.length > 1 ? queue.shift() : queue[0];
+    return f && f.device ? f.device : f;
+  };
   // Node exposes navigator as a getter, so it is replaced rather than
   // assigned.
   Object.defineProperty(globalThis, 'navigator', {
     configurable: true,
     value: {
       bluetooth: {
-        requestDevice() { return Promise.resolve(device); },
+        requestDevice() { return Promise.resolve(next()); },
       },
     },
   });
@@ -568,8 +573,9 @@ const CLICK_V2_IDLE = [0x23, 0x08, 0xff, 0xff, 0xff, 0xff, 0x0f];
 const CLICK_V2_PLUS = [0x23, 0x08, 0xff, 0xdf, 0xff, 0xff, 0x0f];
 const CLICK_V2_MINUS = [0x23, 0x08, 0xff, 0xfd, 0xff, 0xff, 0x0f];
 
-async function handshakeClick(click, version) {
-  const connecting = globalThis.BLE.connectClick();
+async function handshakeClick(click, version, slot) {
+  const key = slot || 'click';
+  const connecting = globalThis.BLE.connectClick(key);
   await settleAll();
   assert.deepEqual(click.syncRx.writes[0], Click.RIDE_ON, 'RideOn goes out first');
   click.syncTx.emit(version === 'v2' ? CLICK_REPLY_V2 : CLICK_REPLY_V1);
@@ -580,7 +586,7 @@ async function handshakeClick(click, version) {
     assert.equal(click.syncRx.writes.length, 1, 'v1 has no finalize write');
   }
   await connecting;
-  assert.equal(globalThis.BLE.devices.click.state, 'on');
+  assert.equal(globalThis.BLE.devices[key].state, 'on');
 }
 
 test('Click connects, handshakes, reports battery and dedupes presses', async () => {
@@ -714,6 +720,65 @@ test('disconnecting during the Click handshake ignores the late reply', async ()
     await connecting;
     assert.equal(BLE.devices.click.state, 'off');
     assert.equal(click.syncRx.writes.length, 1, 'no v2 finalize after disconnect');
+  } finally {
+    cleanupBLE();
+  }
+});
+
+test('two Click pucks connect as separate slots and report their own presses', async () => {
+  const first = fakeClick({ battery: 80 });
+  const second = fakeClick({ battery: 60 });
+  second.device.name = 'Zwift Click 2';
+  const BLE = loadBLE([first, second]);
+  const presses = [];
+  try {
+    BLE.on('click', function (e) { presses.push(e.button + '@' + e.slot); });
+    await handshakeClick(first, 'v2', 'click');
+    await handshakeClick(second, 'v2', 'click-2');
+    assert.equal(BLE.devices.click.state, 'on');
+    assert.equal(BLE.devices['click-2'].state, 'on');
+    assert.equal(BLE.devices.click.info.battery, 80);
+    assert.equal(BLE.devices['click-2'].info.battery, 60);
+    assert.notEqual(BLE.devices.click.server, BLE.devices['click-2'].server);
+
+    first.state.emit(CLICK_V2_PLUS);
+    second.state.emit(CLICK_V2_MINUS);
+    first.state.emit(CLICK_V2_IDLE);
+    first.state.emit(CLICK_V2_MINUS);
+    second.state.emit(CLICK_V2_IDLE);
+    second.state.emit(CLICK_V2_PLUS);
+    assert.deepEqual(presses, ['plus@click', 'minus@click-2', 'minus@click', 'plus@click-2']);
+
+    // Disconnecting one puck leaves the other link up.
+    BLE.disconnect('click-2');
+    assert.equal(BLE.devices['click-2'].state, 'off');
+    assert.equal(BLE.devices.click.state, 'on');
+    first.state.emit(CLICK_V2_IDLE);
+    first.state.emit(CLICK_V2_PLUS);
+    assert.equal(presses[presses.length - 1], 'plus@click');
+  } finally {
+    cleanupBLE();
+  }
+});
+
+test('the same Click puck cannot fill both slots', async () => {
+  const click = fakeClick({ battery: 80 });
+  const BLE = loadBLE(click);
+  const presses = [];
+  try {
+    BLE.on('click', function (e) { presses.push(e.slot); });
+    await handshakeClick(click, 'v2', 'click');
+    await BLE.connectClick('click-2');
+    await settleAll();
+    assert.equal(BLE.devices['click-2'].state, 'error');
+    assert.match(BLE.devices['click-2'].error, /already connected as Click/);
+    assert.equal(BLE.devices['click-2'].device, null);
+    assert.equal(BLE.devices.click.state, 'on');
+    assert.equal(click.server.connected, true);
+
+    click.state.emit(CLICK_V2_IDLE);
+    click.state.emit(CLICK_V2_PLUS);
+    assert.deepEqual(presses, ['click']);
   } finally {
     cleanupBLE();
   }

@@ -306,9 +306,34 @@ async function rideFit(page, label, want) {
   check(result.dotRound === null || Math.abs(parseFloat(result.dotRound) - parseFloat(result.dotRound.split('x')[1])) <= 1, label + ': the cursor dot stays round ' + result.dotRound);
 }
 
-// A landscape phone keeps the eight metrics in one row, with the profile
-// and map beside each other and the Control panel reachable above the
-// fixed ride bar.
+// A ride that is not a route ride hides the map for the whole cockpit and
+// lets the visible chart (live or profile) span the route panel, even while
+// a route card is still loaded.
+async function noMapCockpit(page, label) {
+  check(await page.locator('#map-panel').isHidden(), label + ': the map is hidden');
+  const span = await page.evaluate(function () {
+    const map = document.querySelector('#map-panel');
+    const live = document.querySelector('#live-chart');
+    const profile = document.querySelector('#route-result .chart');
+    const visible = function (el) {
+      return !!(el && !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none');
+    };
+    const chartEl = visible(live) ? live : (visible(profile) ? profile : null);
+    const panelEl = document.querySelector('#route-panel');
+    const panelRect = panelEl.getBoundingClientRect();
+    const ps = getComputedStyle(panelEl);
+    const panel = panelRect.width - parseFloat(ps.paddingLeft) - parseFloat(ps.paddingRight)
+      - parseFloat(ps.borderLeftWidth) - parseFloat(ps.borderRightWidth);
+    const chart = chartEl ? chartEl.getBoundingClientRect() : null;
+    return { mapShown: visible(map), chart: !!chart, gap: chart ? panel - chart.width : null };
+  });
+  check(!span.mapShown, label + ': the map leaves the grid');
+  check(span.chart && Math.abs(span.gap) <= 1, label + ': the chart spans the route panel ' + JSON.stringify(span));
+}
+
+// A landscape phone keeps the metrics with a value in one row, filling the
+// strip, with the profile and map beside each other and the Control panel
+// reachable above the fixed ride bar.
 async function landscapeRide(page, label) {
   const result = await page.evaluate(function () {
     const shown = function (el) {
@@ -317,6 +342,18 @@ async function landscapeRide(page, label) {
     const tiles = Array.from(document.querySelectorAll('.tiles .tile')).filter(shown);
     const tops = tiles.map(function (el) { return Math.round(el.getBoundingClientRect().top); });
     const metrics = Array.from(document.querySelectorAll('.tiles [data-metric]')).filter(shown);
+    // Every shown tile carries a primary value, not a placeholder dash.
+    const blanks = tiles.filter(function (tile) {
+      const num = tile.querySelector('.tile-value .num');
+      const text = num ? num.textContent.trim() : '';
+      return !text || text === '–';
+    }).map(function (tile) {
+      const num = tile.querySelector('.tile-value .num');
+      return num ? num.dataset.metric : 'tile';
+    });
+    // The shown tiles fill the strip flush to its right edge.
+    const strip = document.querySelector('.tiles').getBoundingClientRect();
+    const rightGap = tiles.length ? strip.right - tiles[tiles.length - 1].getBoundingClientRect().right : null;
     const out = [];
     for (const el of metrics) {
       const r = el.getBoundingClientRect();
@@ -334,6 +371,8 @@ async function landscapeRide(page, label) {
     const bar = document.querySelector('.ride-actions').getBoundingClientRect();
     return {
       tiles: tiles.length,
+      blanks: blanks,
+      rightGap: rightGap,
       oneRow: tops.length > 0 && Math.max.apply(null, tops) - Math.min.apply(null, tops) <= 1,
       metricsOut: out,
       sideBySide: !!chart && !!map && chart.right <= map.left + 1 && chart.width > 0 && map.height > 0,
@@ -341,11 +380,52 @@ async function landscapeRide(page, label) {
       controlUnderBar: control.bottom - bar.top,
     };
   });
-  if (result.tiles !== 8) check(false, label + ': all eight metrics are shown ' + JSON.stringify(result));
+  check(result.tiles === 8 && result.blanks.length === 0, label + ': all eight metrics are shown with values ' + JSON.stringify(result));
+  check(result.rightGap != null && Math.abs(result.rightGap) <= 1, label + ': the shown tiles fill the strip ' + JSON.stringify(result));
   check(result.oneRow, label + ': the metrics share one row ' + JSON.stringify(result));
   check(result.metricsOut.length === 0, label + ': every metric is in view ' + JSON.stringify(result));
   check(result.sideBySide && result.mapHeight >= 100, label + ': the chart and map share one row ' + JSON.stringify(result));
   check(result.controlUnderBar <= 1, label + ': the ride bar does not cover the Control panel ' + JSON.stringify(result));
+}
+
+// A portrait phone or tablet wraps the eight metrics four per row, with each
+// row filling the strip.
+async function portraitRide(page, label) {
+  const result = await page.evaluate(function () {
+    const shown = function (el) {
+      return !!(el && !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none');
+    };
+    const strip = document.querySelector('.tiles').getBoundingClientRect();
+    const tiles = Array.from(document.querySelectorAll('.tiles .tile')).filter(shown);
+    const rows = {};
+    tiles.forEach(function (tile) {
+      const r = tile.getBoundingClientRect();
+      const key = Math.round(r.top);
+      (rows[key] = rows[key] || []).push(r);
+    });
+    const list = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; })
+      .map(function (key) { return rows[key]; });
+    return {
+      tiles: tiles.length,
+      rows: list.map(function (row) {
+        const widths = row.map(function (r) { return r.width; });
+        return {
+          count: row.length,
+          left: Math.round(row[0].left - strip.left),
+          right: Math.round(strip.right - row[row.length - 1].right),
+          spread: Math.round(Math.max.apply(null, widths) - Math.min.apply(null, widths)),
+        };
+      }),
+    };
+  });
+  check(result.tiles === 8, label + ': all eight metrics are shown ' + JSON.stringify(result));
+  check(result.rows.length === 2 && result.rows.every(function (row) { return row.count === 4; }),
+    label + ': the metrics wrap four per row ' + JSON.stringify(result));
+  check(result.rows.every(function (row) {
+    return Math.abs(row.left - 1) <= 1 && Math.abs(row.right - 1) <= 1;
+  }), label + ': each row fills the strip ' + JSON.stringify(result));
+  check(result.rows.every(function (row) { return row.spread <= 1; }),
+    label + ': tiles in a row share one width ' + JSON.stringify(result));
 }
 
 // The summary dialog's actions must be reachable on a short viewport,
@@ -414,6 +494,14 @@ async function deskFit(page, label, want) {
       const svg = chartEl.querySelector('svg');
       chartFill = svg ? Math.round(inner - svg.getBoundingClientRect().height) : null;
     }
+    const tiles = Array.from(document.querySelectorAll('.tiles .tile'))
+      .filter(function (el) {
+        return !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none';
+      })
+      .map(function (el) {
+        const num = el.querySelector('.tile-value .num');
+        return num ? num.dataset.metric : 'tile';
+      });
     const map = box('#route-map');
     const heads = Array.from(document.querySelectorAll('[data-sheet] > summary'))
       .filter(function (el) { return el.getClientRects().length; })
@@ -427,6 +515,7 @@ async function deskFit(page, label, want) {
       control: inside('#control'),
       tray: inside('.desk-tray'),
       heads: heads,
+      tiles: tiles,
       metricsOut: metricsOut,
       chartFill: chartFill,
       mapHeight: map ? Math.round(map.height) : null,
@@ -436,6 +525,7 @@ async function deskFit(page, label, want) {
   check(result.scroll <= 1 && result.scrollY === 0, label + ': the desk does not scroll ' + JSON.stringify(result));
   check([result.route, result.planner, result.control, result.tray].every(function (v) { return v === null || v <= 1; }), label + ': the workspace is inside the viewport ' + JSON.stringify(result));
   check(result.heads.every(function (h) { return h >= 43.5; }), label + ': every tray header is a touch target');
+  check(result.tiles.join(',') === 'power,heartRate,cadence,speed', label + ': the idle desk shows the sensor cells alone ' + JSON.stringify(result.tiles));
   check(result.metricsOut.length === 0, label + ': every live readout is in view ' + JSON.stringify(result.metricsOut));
   check(result.cut.length === 0, label + ': nothing is cut off ' + JSON.stringify(result.cut));
   if (want.chart) check(result.chartFill !== null && Math.abs(result.chartFill) <= 1, label + ': the profile fills its cell ' + JSON.stringify(result.chartFill));
@@ -482,6 +572,7 @@ async function run() {
   check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'false', 'debug logging starts off');
   check(await page.locator('#ble-log-ride').isHidden(), 'no ride log button while idle');
   check(await page.locator('#ride-tools').isHidden(), 'no ride tools drawer while idle');
+  check(await page.locator('#key-hints').isHidden(), 'no keyboard shortcut line while idle');
   check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug') === null; }), 'no stored logging choice on first load');
   check(await page.locator('#ble-debug-log').textContent() === 'Logging is off.', 'the debug log says it is off');
   await page.screenshot({ path: path.join(SHOTS, '01-desktop-empty.png'), fullPage: true });
@@ -526,6 +617,16 @@ async function run() {
   await page.evaluate(function () { window.__mock.click.battery(87); });
   await page.waitForFunction(function () { return document.querySelector('#dev-click .device-state').textContent.indexOf('87%') >= 0; });
   check(await page.locator('#dev-click .device-state').textContent() === 'Zwift Click · 87%', 'Click connects and shows its battery');
+  await page.click('#dev-click-2 button[data-action="connect"]');
+  await page.waitForFunction(function () { return document.querySelector('#dev-click-2').dataset.state === 'on'; }, null, { timeout: 10000 });
+  await page.evaluate(function () { window.__mock.clickDevices['click-2'].battery(64); });
+  await page.waitForFunction(function () { return document.querySelector('#dev-click-2 .device-state').textContent.indexOf('64%') >= 0; });
+  check(await page.locator('#dev-click-2 .device-state').textContent() === 'Zwift Click 2 · 64%', 'the second Click puck connects as its own slot');
+  await page.evaluate(function () { window.__mock.click.press('plus'); window.__mock.clickDevices['click-2'].press('minus'); });
+  await page.waitForFunction(function () { return document.querySelector('#click-readout').textContent.indexOf('press 2') >= 0; });
+  const clickTest = await page.locator('#click-readout').textContent();
+  check(clickTest === '−10 · Click 2 · press 2 · not applied', 'the Click test readout shows the press regardless of ride state: ' + clickTest);
+  await page.evaluate(function () { window.__mock.click.release('plus'); window.__mock.clickDevices['click-2'].release('minus'); });
   check(await page.locator('#raw-packet').textContent().then(function (t) { return t.indexOf('flags 0x0974') >= 0; }), 'raw view shows the packet flags');
   check(await page.locator('#btn-start').isEnabled(), 'Start is enabled with a trainer');
 
@@ -800,7 +901,15 @@ async function run() {
   await page.click('#tab-suggest');
   check(await page.locator('#pane-suggest').isVisible() && await page.locator('#pane-plan').isHidden(), 'the Suggest tab shows its own controls');
   check(await page.locator('#tab-suggest').getAttribute('aria-selected') === 'true', 'the Suggest tab is selected');
-  await page.click('[data-suggest-length="10000"]');
+  await page.click('[data-suggest-step="-1"]');
+  await page.click('[data-suggest-step="-1"]');
+  check(await page.locator('#suggest-length-value').textContent() === '10 km', 'the minus button steps the loop length to 10 km');
+  check(await page.inputValue('#suggest-length') === '10000', 'the stepper writes the length in metres');
+  await page.click('[data-suggest-step="-1"]');
+  check(await page.locator('[data-suggest-step="-1"]').isDisabled(), 'the minus button disables at the lower bound');
+  check(await page.locator('#suggest-length-value').textContent() === '5 km', 'the readout stops at 5 km');
+  await page.click('[data-suggest-step="1"]');
+  check(await page.inputValue('#suggest-length') === '10000' && !(await page.locator('[data-suggest-step="-1"]').isDisabled()), 'the plus button steps back up to 10 km');
   await page.click('[data-suggest-level="moderate"]');
   await suggestLoops(page);
   await deskFit(page, 'desktop suggestions', { chart: true, map: true });
@@ -908,6 +1017,7 @@ async function run() {
   check(await page.locator('#raw').isHidden(), 'the log drawer starts closed during a ride');
   check(await page.locator('#ble-log-ride').isVisible(), 'the Control panel offers the log while recording');
   check((await page.locator('#ble-log-ride').textContent()).indexOf('Logging') >= 0, 'the ride button says capture is on');
+  check(await page.locator('#key-hints').isVisible(), 'the cockpit shows the keyboard shortcut line');
   await page.click('#ble-log-ride');
   check(await page.locator('#raw').isVisible(), 'the Control panel opens the log drawer');
   await layoutAudit(page, 'desktop riding, log open');
@@ -1050,6 +1160,49 @@ async function run() {
   await page.click('#btn-pause');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
   check(await page.locator('#btn-start').textContent() === 'Resume', 'paused: Start becomes Resume');
+  // Keyboard shortcuts: Space toggles pause/resume, the arrows step the
+  // power adjustment, E opens the finish dialog and F asks for fullscreen.
+  // Shortcuts need no focused control; a focused button keeps its own keys.
+  await page.evaluate(function () {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  });
+  await page.keyboard.press('Space');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  check(await page.locator('#btn-start').isDisabled(), 'Space resumes a paused ride');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
+  check(await page.locator('#btn-pause').isDisabled(), 'Space pauses a running ride');
+  const trimBeforeKeys = await page.locator('[data-metric="powerTrim"]').textContent();
+  await page.keyboard.press('ArrowUp');
+  const trimPlus = await page.locator('[data-metric="powerTrim"]').textContent();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const trimMinus = await page.locator('[data-metric="powerTrim"]').textContent();
+  check(Number(trimPlus) === Number(trimBeforeKeys) + 10 && Number(trimMinus) === Number(trimBeforeKeys) - 10,
+    'ArrowUp and ArrowDown step the power adjustment by 10 W: ' + trimBeforeKeys + ' -> ' + trimPlus + ' -> ' + trimMinus);
+  await page.click('[data-action="power-reset"]');
+  check(await page.locator('[data-metric="powerTrim"]').textContent() === '0', 'Reset clears the keyboard adjustment');
+  await page.locator('[data-action="power-plus"]').focus();
+  await page.keyboard.press('Space');
+  check(await page.locator('[data-metric="powerTrim"]').textContent() === '+10',
+    'Space on a focused power button activates the button, not pause');
+  await page.click('[data-action="power-reset"]');
+  await page.evaluate(function () {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  });
+  await page.evaluate(function () {
+    window.__fsCalls = 0;
+    document.documentElement.requestFullscreen = function () { window.__fsCalls++; return Promise.resolve(); };
+  });
+  await page.keyboard.press('f');
+  check(await page.evaluate(function () { return window.__fsCalls; }) === 1, 'F asks the browser for fullscreen');
+  await page.evaluate(function () { delete document.documentElement.requestFullscreen; });
+  await page.keyboard.press('e');
+  await openSummary(page, 'Ride finished');
+  check(await page.evaluate(function () { return document.body.dataset.ride; }) === 'finished', 'E ends the ride like Finish');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
+  check(await page.locator('#ride-summary-modal').isHidden(), 'Escape still returns to the paused ride');
   await page.click('[data-chart-mode="live"]');
   await page.waitForSelector('#live-chart:not([hidden]) .live-lane');
   const pausedBefore = await page.evaluate(function () {
@@ -1174,7 +1327,8 @@ async function run() {
   await page.waitForTimeout(4000);
   check(await page.locator('#live-chart').isVisible() && await page.locator('#route-result .chart').isHidden(), 'a free ride opens the live chart');
   check(await page.locator('#live-chart .live-lane').count() >= 1, 'the free ride live chart has lanes');
-  await rideFit(page, 'free profile riding');
+  await noMapCockpit(page, 'free profile riding');
+  await rideFit(page, 'free profile riding', { map: false });
   const sentGrade = await page.evaluate(function () {
     const w = window.__mock.writes.filter(function (x) { return x.op === 0x11; });
     if (!w.length) return null;
@@ -1580,6 +1734,7 @@ async function run() {
     await page.screenshot({ path: path.join(SHOTS, '05-' + vp.name + '-viewport.png') });
     await layoutAudit(page, vp.name);
     if (vp.name === 'nexus4-landscape') await landscapeRide(page, vp.name + ' riding');
+    else if (vp.width < 1024 && vp.height > 480) await portraitRide(page, vp.name + ' riding');
     // Only the two-column layout promises to fit the screen.
     await page.evaluate(function () { document.getElementById('ble-log-toggle').click(); });
     if (vp.width >= 1024) {
@@ -1616,7 +1771,8 @@ async function run() {
   await page.waitForTimeout(2500);
   await page.screenshot({ path: path.join(SHOTS, '04-laptop-free-short.png'), fullPage: true });
   await layoutAudit(page, 'laptop free short');
-  await rideFit(page, 'laptop free short');
+  await noMapCockpit(page, 'laptop free short');
+  await rideFit(page, 'laptop free short', { map: false });
   await page.click('#btn-finish');
   await openSummary(page);
   await page.click('#ride-summary-discard');
@@ -1646,19 +1802,132 @@ async function run() {
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
 
-  console.log('== free ride without a route');
-  await page.click('[data-action="clear-route"]');
-  await page.waitForFunction(function () { return !document.querySelector('#route-result .route-card'); });
-  check(await page.locator('#map-panel').isHidden(), 'clearing the route hides the map');
+  console.log('== free ride with a route loaded');
+  check(await page.locator('#map-panel').isVisible(), 'the desk shows the map of the loaded route');
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
   await page.click('#tab-free');
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   await page.waitForTimeout(2500);
+  check(await page.locator('#route-result .route-card').isVisible(), 'a free ride keeps the route card loaded');
+  check(await page.locator('#live-chart').isVisible(), 'a free ride with a loaded route shows the live chart');
+  await noMapCockpit(page, 'desktop free with route');
+  await layoutAudit(page, 'desktop free with route');
+  await rideFit(page, 'desktop free with route', { map: false });
+  // The Profile view keeps its switch and also fills the panel without the map.
+  await page.click('[data-chart-mode="profile"]');
+  await page.waitForSelector('#route-result .chart:not([hidden]) svg');
+  await noMapCockpit(page, 'desktop free with route, profile');
+  await page.click('[data-chart-mode="live"]');
+  await page.waitForSelector('#live-chart:not([hidden]) .live-lane');
+  await page.click('#btn-finish');
+  await openSummary(page);
+  await page.click('#ride-summary-discard');
+  await page.waitForTimeout(500);
+  await page.click('#ride-summary-discard');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
+  await page.waitForTimeout(200);
+  check(await page.locator('#map-panel').isVisible(), 'the loaded route keeps its map on the desk after a free ride');
+
+  console.log('== ERG ride with a route loaded');
+  await page.click('#tab-erg');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(2500);
+  check(await page.locator('#live-chart').isVisible() && await page.locator('#route-result .chart').isHidden(), 'an ERG ride with a loaded route shows the live chart');
+  await noMapCockpit(page, 'desktop ERG with route');
+  await layoutAudit(page, 'desktop ERG with route');
+  await rideFit(page, 'desktop ERG with route', { map: false });
+  await page.click('#btn-finish');
+  await openSummary(page);
+  await page.click('#ride-summary-discard');
+  await page.waitForTimeout(500);
+  await page.click('#ride-summary-discard');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
+  await page.waitForTimeout(200);
+  check(await page.locator('#map-panel').isVisible(), 'the loaded route keeps its map on the desk after an ERG ride');
+
+  console.log('== landscape phone free ride with a route loaded');
+  await page.setViewportSize({ width: 812, height: 375 });
+  await page.waitForTimeout(150);
+  await page.click('#tab-free');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(1500);
+  await noMapCockpit(page, 'landscape free with route');
+  await page.click('#btn-finish');
+  await openSummary(page);
+  await page.click('#ride-summary-discard');
+  await page.waitForTimeout(500);
+  await page.click('#ride-summary-discard');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
+  await page.waitForTimeout(200);
+  check(await page.locator('#map-panel').isVisible(), 'the loaded route keeps its map on the stacked desk after a free ride');
+
+  console.log('== portrait phone free ride with a route loaded');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.waitForTimeout(150);
+  await page.click('#tab-free');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(1500);
+  await noMapCockpit(page, 'portrait free with route');
+  await page.click('#btn-finish');
+  await openSummary(page);
+  await page.click('#ride-summary-discard');
+  await page.waitForTimeout(500);
+  await page.click('#ride-summary-discard');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
+  await page.waitForTimeout(200);
+  check(await page.locator('#map-panel').isVisible(), 'the loaded route keeps its map on the portrait desk after a free ride');
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(150);
+  await page.click('#tab-route');
+
+  console.log('== free ride without a route');
+  await page.click('[data-action="clear-route"]');
+  await page.waitForFunction(function () { return !document.querySelector('#route-result .route-card'); });
+  check(await page.locator('#map-panel').isHidden(), 'clearing the route hides the map');
+  check(await page.evaluate(function () { return document.querySelector('#dev-trainer').dataset.state; }) === 'on', 'the trainer stays connected across the discarded rides');
+  await page.click('#tab-free');
+  await page.click('#pane-free [data-profile="manual"]');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(2500);
   check(await page.locator('#live-chart').isVisible(), 'a free ride without a route shows the live chart');
   check(await page.locator('#route-result').isHidden(), 'the empty route placeholder gives way to the live chart');
   check(await page.locator('#live-chart .live-lane').count() >= 2, 'the no-route live chart has the available lanes');
+  // No route and no heart rate strap: the tiles with no value drop out and
+  // the shown ones widen to fill the strip.
+  const stripFit = await page.evaluate(function () {
+    const visible = function (el) {
+      return !!(el && !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none');
+    };
+    const strip = document.querySelector('.tiles').getBoundingClientRect();
+    const tiles = Array.from(document.querySelectorAll('.tiles .tile')).filter(visible);
+    const blanks = [];
+    for (const tile of tiles) {
+      const num = tile.querySelector('.tile-value .num');
+      const text = num ? num.textContent.trim() : '';
+      if (!text || text === '–') blanks.push(num ? num.dataset.metric : 'tile');
+    }
+    const hidden = Array.from(document.querySelectorAll('.tiles .tile'))
+      .filter(function (tile) { return !visible(tile); })
+      .map(function (tile) { const num = tile.querySelector('.tile-value .num'); return num ? num.dataset.metric : 'tile'; });
+    return {
+      tiles: tiles.length,
+      blanks: blanks,
+      hidden: hidden,
+      rightGap: tiles.length ? Math.round(strip.right - tiles[tiles.length - 1].getBoundingClientRect().right) : null,
+    };
+  });
+  check(stripFit.tiles > 0 && stripFit.blanks.length === 0, 'no shown tile is empty: ' + JSON.stringify(stripFit));
+  check(stripFit.hidden.indexOf('heartRate') >= 0 && stripFit.hidden.indexOf('grade') >= 0 && stripFit.hidden.indexOf('remaining') >= 0,
+    'tiles without a value are hidden: ' + JSON.stringify(stripFit));
+  check(stripFit.rightGap !== null && Math.abs(stripFit.rightGap) <= 1,
+    'the shown tiles fill the strip flush right: ' + JSON.stringify(stripFit));
   const soloFit = await page.evaluate(function () {
     const live = document.querySelector('#live-chart').getBoundingClientRect();
     const panel = document.querySelector('#route-panel').getBoundingClientRect();
