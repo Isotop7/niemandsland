@@ -486,8 +486,10 @@ func semicircles(deg *float64) value {
 		return i32(math.MaxInt32)
 	}
 	v := math.Round(*deg * (1 << 31) / 180)
-	if v > math.MaxInt32 {
-		v = math.MaxInt32
+	// MaxInt32 is the FIT invalid marker, so a valid 180° must stop one short
+	// of it; MinInt32 (=-180°) is a real value and stays as is.
+	if v > math.MaxInt32-1 {
+		v = math.MaxInt32 - 1
 	} else if v < math.MinInt32 {
 		v = math.MinInt32
 	}
