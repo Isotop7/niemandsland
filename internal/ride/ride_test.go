@@ -183,6 +183,7 @@ func TestValidate(t *testing.T) {
 	}{
 		{"no samples", func(r *Ride) { r.Samples = nil }, "no samples"},
 		{"clock before 2020", func(r *Ride) { r.Samples[0].TS = 1000 }, "before 2020"},
+		{"clock after 2100", func(r *Ride) { r.Samples[9].TS = maxStartMS + 1 }, "after 2100"},
 		{"timestamps backwards", func(r *Ride) { r.Samples[3].TS = r.Samples[2].TS - 1 }, "backwards"},
 		{"distance backwards", func(r *Ride) { r.Samples[3].Dist = 0 }, "backwards"},
 		{"negative distance", func(r *Ride) { r.Samples[0].Dist = -1 }, "out of range"},
