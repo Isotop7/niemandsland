@@ -1812,7 +1812,11 @@
   document.body.addEventListener('htmx:afterRequest', function (event) {
     // After a swap, detail.elt is the target; requestConfig.elt made the request.
     const source = event.detail.requestConfig && event.detail.requestConfig.elt;
-    if (!event.detail.successful || !source || source.id !== 'settings-form') return;
+    if (!event.detail.successful || !source) return;
+    if (source.id !== 'settings-form' && source.id !== 'settings-reset') return;
+    const body = $('#settings-body');
+    const notice = body && body.querySelector('.notice.is-success');
+    if (!notice) return;
     const boot = $('#boot');
     if (!boot) return;
     applyBoot(boot);
