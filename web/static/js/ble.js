@@ -995,6 +995,7 @@
         d.server = null;
         d.closing = false;
         if (server && server.connected) server.disconnect();
+        setControl(false, 'disconnected');
         setState(d, 'off', '');
       });
       return;
@@ -1005,6 +1006,9 @@
     d.server = null;
     d.closing = false;
     if (server && server.connected) server.disconnect();
+    // The link is gone: control is no longer held, so the next connect must
+    // report it again instead of assuming the old value still holds.
+    if (d.kind === 'trainer') setControl(false, 'disconnected');
     setState(d, 'off', '');
   }
 
