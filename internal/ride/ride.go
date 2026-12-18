@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"niemandsland/internal/fsutil"
 )
@@ -89,6 +91,11 @@ func Validate(r *Ride) error {
 	if r.ID != "" && !fsutil.ValidID(r.ID) {
 		return fmt.Errorf("ride has an invalid id")
 	}
+	for _, name := range []string{r.Name, r.RouteName} {
+		if err := checkName(name); err != nil {
+			return err
+		}
+	}
 	if n > MaxSamples {
 		return fmt.Errorf("ride has %d samples, the limit is %d", n, MaxSamples)
 	}
@@ -165,6 +172,21 @@ func Validate(r *Ride) error {
 		if ev.TS < first.TS || ev.TS > last.TS {
 			return fmt.Errorf("event %d: timestamp outside the ride", i)
 		}
+	}
+	return nil
+}
+
+// checkName applies the same limits a rename uses: plain single-line text
+// of at most fsutil.MaxNameRunes runes. An empty name is allowed here because
+// Summarize fills in a default.
+func checkName(name string) error {
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("a name must be plain single-line text")
+		}
+	}
+	if utf8.RuneCountInString(name) > fsutil.MaxNameRunes {
+		return fmt.Errorf("a name is limited to %d characters", fsutil.MaxNameRunes)
 	}
 	return nil
 }
