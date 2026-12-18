@@ -217,6 +217,13 @@ func (st *Store) Load() (Settings, error) {
 	if stored.BRouterURL != nil && *stored.BRouterURL != "" {
 		s.BRouterURL = *stored.BRouterURL
 	}
+	// A hand-edited or legacy file is not trusted: an out-of-range mass,
+	// rolling resistance or a private BRouter URL would reach the simulation
+	// and the boot JSON. Fall back to the defaults and report it like a
+	// corrupt file, so the warning shows and a reset can replace it.
+	if problems := s.Check(); len(problems) > 0 {
+		return Defaults(), fmt.Errorf("%w: invalid stored settings", ErrCorrupt)
+	}
 	return s, nil
 }
 
