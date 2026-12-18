@@ -2422,6 +2422,11 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 }
 
 @media (min-width: 1024px) {
+  /* Every desktop page uses the slim header, not only the idle desk. */
+  .topbar-inner {
+    padding: 4px 12px;
+  }
+
   .page {
     padding: 24px;
     gap: 20px;
