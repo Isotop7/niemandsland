@@ -16,6 +16,9 @@ const (
 	MaxSpanMS  = 7 * 24 * 3600 * 1000
 	// minStartMS is 2020-01-01T00:00:00Z; anything older is a broken clock.
 	minStartMS = 1577836800000
+	// maxStartMS keeps a ride inside the 32-bit FIT timestamp range: a later
+	// start would wrap around to a date near the FIT epoch in every record.
+	maxStartMS = 4102444800000 // 2100-01-01T00:00:00Z
 )
 
 // Sample is one recorded second of a ride. Pointer fields are nil when
@@ -96,6 +99,9 @@ func Validate(r *Ride) error {
 	last := r.Samples[n-1]
 	if first.TS < minStartMS {
 		return fmt.Errorf("sample timestamp %d is before 2020", first.TS)
+	}
+	if last.TS > maxStartMS {
+		return fmt.Errorf("sample timestamp %d is after 2100", last.TS)
 	}
 	span := last.TS - first.TS
 	if span < 0 {
