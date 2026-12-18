@@ -166,7 +166,7 @@ func TestEncodeActivityRoundTrip(t *testing.T) {
 	}
 
 	// Clamping.
-	if got := recs[2].I32(t, 0); got != math.MaxInt32 {
+	if got := recs[2].I32(t, 0); got != math.MaxInt32-1 {
 		t.Errorf("lat 180 = %d, want clamp", got)
 	}
 	if got := recs[2].I32(t, 1); got != math.MinInt32 {
@@ -291,6 +291,36 @@ func TestEncodeActivityRoundTrip(t *testing.T) {
 	}
 	if got := activities[0].U8(t, 3); got != EventActivity {
 		t.Errorf("activity event = %d", got)
+	}
+}
+
+func TestEncodeLongitudeAtAntimeridian(t *testing.T) {
+	const degreesPerSemicircle = 180.0 / (1 << 31)
+	tests := []struct {
+		name string
+		lon  *float64
+		want int32
+	}{
+		{"east antimeridian", ptr(180.0), math.MaxInt32 - 1},
+		{"rounds to reserved code", ptr(math.MaxInt32 * degreesPerSemicircle), math.MaxInt32 - 1},
+		{"largest valid code", ptr((math.MaxInt32 - 1) * degreesPerSemicircle), math.MaxInt32 - 1},
+		{"west antimeridian", ptr(-180.0), math.MinInt32},
+		{"prime meridian", ptr(0.0), 0},
+		{"absent", nil, math.MaxInt32},
+		{"non-finite", ptr(math.Inf(1)), math.MaxInt32},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := New()
+			e.WriteRecord(Record{Timestamp: 1, Lat: ptr(10.0), Lon: tt.lon})
+			records := fittest.Data(fittest.Parse(t, e.Bytes()), mesgRecord)
+			if len(records) != 1 {
+				t.Fatalf("got %d records, want 1", len(records))
+			}
+			if got := records[0].I32(t, 1); got != tt.want {
+				t.Errorf("encoded longitude = %d, want %d", got, tt.want)
+			}
+		})
 	}
 }
 
