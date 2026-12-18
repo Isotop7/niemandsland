@@ -358,14 +358,16 @@ func TestBRouterClientRefusesPrivateDestinationByDefault(t *testing.T) {
 
 func TestBRouterClientIsShared(t *testing.T) {
 	b := &BRouter{BaseURL: "https://example.com/brouter"}
-	if b.client() != b.client() {
+	first := b.client()
+	if first != b.client() {
 		t.Error("guarded client is rebuilt per call")
 	}
 	p := &BRouter{BaseURL: "http://localhost:17777/brouter", AllowPrivate: true}
-	if p.client() != p.client() {
+	plain := p.client()
+	if plain != p.client() {
 		t.Error("private client is rebuilt per call")
 	}
-	if b.client().Transport == p.client().Transport {
+	if first.Transport == plain.Transport {
 		t.Error("the guarded and private clients must not share a transport")
 	}
 }
