@@ -62,6 +62,12 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
   display: block;
 }
 
+/* Any ride that is not a route ride shows no map, even with a route still
+   loaded. Hiding through CSS keeps the map view intact for the desk. */
+body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]):is([data-mode="free"], [data-mode="erg"]) #map-panel {
+  display: none;
+}
+
 @keyframes live-pulse {
   50% { opacity: 0.3; }
 }
@@ -216,6 +222,12 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
   /* A free ride has no map to share the row with. */
   body[data-chart="live"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #route-panel:not(:has(#map-panel:not([hidden]))) #live-chart {
     grid-column: 1 / -1;
+  }
+
+  /* Any ride that is not a route ride shows no map, even with a route
+     still loaded: the chart (live or profile) takes the full width. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]):is([data-mode="free"], [data-mode="erg"]) #route-panel {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -452,6 +464,11 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
   body[data-chart="live"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #route-panel:not(:has(#map-panel:not([hidden]))) #live-chart {
     grid-column: 1 / -1;
     grid-row: 1 / -1;
+  }
+
+  /* With the map gone (hidden at every width), the chart fills the panel. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]):is([data-mode="free"], [data-mode="erg"]) .route {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .chart text {

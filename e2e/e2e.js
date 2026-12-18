@@ -306,6 +306,31 @@ async function rideFit(page, label, want) {
   check(result.dotRound === null || Math.abs(parseFloat(result.dotRound) - parseFloat(result.dotRound.split('x')[1])) <= 1, label + ': the cursor dot stays round ' + result.dotRound);
 }
 
+// A ride that is not a route ride hides the map for the whole cockpit and
+// lets the visible chart (live or profile) span the route panel, even while
+// a route card is still loaded.
+async function noMapCockpit(page, label) {
+  check(await page.locator('#map-panel').isHidden(), label + ': the map is hidden');
+  const span = await page.evaluate(function () {
+    const map = document.querySelector('#map-panel');
+    const live = document.querySelector('#live-chart');
+    const profile = document.querySelector('#route-result .chart');
+    const visible = function (el) {
+      return !!(el && !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none');
+    };
+    const chartEl = visible(live) ? live : (visible(profile) ? profile : null);
+    const panelEl = document.querySelector('#route-panel');
+    const panelRect = panelEl.getBoundingClientRect();
+    const ps = getComputedStyle(panelEl);
+    const panel = panelRect.width - parseFloat(ps.paddingLeft) - parseFloat(ps.paddingRight)
+      - parseFloat(ps.borderLeftWidth) - parseFloat(ps.borderRightWidth);
+    const chart = chartEl ? chartEl.getBoundingClientRect() : null;
+    return { mapShown: visible(map), chart: !!chart, gap: chart ? panel - chart.width : null };
+  });
+  check(!span.mapShown, label + ': the map leaves the grid');
+  check(span.chart && Math.abs(span.gap) <= 1, label + ': the chart spans the route panel ' + JSON.stringify(span));
+}
+
 // A landscape phone keeps the metrics with a value in one row, filling the
 // strip, with the profile and map beside each other and the Control panel
 // reachable above the fixed ride bar.
@@ -1247,7 +1272,8 @@ async function run() {
   await page.waitForTimeout(4000);
   check(await page.locator('#live-chart').isVisible() && await page.locator('#route-result .chart').isHidden(), 'a free ride opens the live chart');
   check(await page.locator('#live-chart .live-lane').count() >= 1, 'the free ride live chart has lanes');
-  await rideFit(page, 'free profile riding');
+  await noMapCockpit(page, 'free profile riding');
+  await rideFit(page, 'free profile riding', { map: false });
   const sentGrade = await page.evaluate(function () {
     const w = window.__mock.writes.filter(function (x) { return x.op === 0x11; });
     if (!w.length) return null;
@@ -1690,7 +1716,8 @@ async function run() {
   await page.waitForTimeout(2500);
   await page.screenshot({ path: path.join(SHOTS, '04-laptop-free-short.png'), fullPage: true });
   await layoutAudit(page, 'laptop free short');
-  await rideFit(page, 'laptop free short');
+  await noMapCockpit(page, 'laptop free short');
+  await rideFit(page, 'laptop free short', { map: false });
   await page.click('#btn-finish');
   await openSummary(page);
   await page.click('#ride-summary-discard');
@@ -1720,12 +1747,95 @@ async function run() {
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
 
+  console.log('== free ride with a route loaded');
+  check(await page.locator('#map-panel').isVisible(), 'the desk shows the map of the loaded route');
+  await page.click('#dev-trainer button[data-action="connect"]');
+  await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
+  await page.click('#tab-free');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(2500);
+  check(await page.locator('#route-result .route-card').isVisible(), 'a free ride keeps the route card loaded');
+  check(await page.locator('#live-chart').isVisible(), 'a free ride with a loaded route shows the live chart');
+  await noMapCockpit(page, 'desktop free with route');
+  await layoutAudit(page, 'desktop free with route');
+  await rideFit(page, 'desktop free with route', { map: false });
+  // The Profile view keeps its switch and also fills the panel without the map.
+  await page.click('[data-chart-mode="profile"]');
+  await page.waitForSelector('#route-result .chart:not([hidden]) svg');
+  await noMapCockpit(page, 'desktop free with route, profile');
+  await page.click('[data-chart-mode="live"]');
+  await page.waitForSelector('#live-chart:not([hidden]) .live-lane');
+  await page.click('#btn-finish');
+  await openSummary(page);
+  await page.click('#ride-summary-discard');
+  await page.waitForTimeout(500);
+  await page.click('#ride-summary-discard');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
+  await page.waitForTimeout(200);
+  check(await page.locator('#map-panel').isVisible(), 'the loaded route keeps its map on the desk after a free ride');
+
+  console.log('== ERG ride with a route loaded');
+  await page.click('#tab-erg');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(2500);
+  check(await page.locator('#live-chart').isVisible() && await page.locator('#route-result .chart').isHidden(), 'an ERG ride with a loaded route shows the live chart');
+  await noMapCockpit(page, 'desktop ERG with route');
+  await layoutAudit(page, 'desktop ERG with route');
+  await rideFit(page, 'desktop ERG with route', { map: false });
+  await page.click('#btn-finish');
+  await openSummary(page);
+  await page.click('#ride-summary-discard');
+  await page.waitForTimeout(500);
+  await page.click('#ride-summary-discard');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
+  await page.waitForTimeout(200);
+  check(await page.locator('#map-panel').isVisible(), 'the loaded route keeps its map on the desk after an ERG ride');
+
+  console.log('== landscape phone free ride with a route loaded');
+  await page.setViewportSize({ width: 812, height: 375 });
+  await page.waitForTimeout(150);
+  await page.click('#tab-free');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(1500);
+  await noMapCockpit(page, 'landscape free with route');
+  await page.click('#btn-finish');
+  await openSummary(page);
+  await page.click('#ride-summary-discard');
+  await page.waitForTimeout(500);
+  await page.click('#ride-summary-discard');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
+  await page.waitForTimeout(200);
+  check(await page.locator('#map-panel').isVisible(), 'the loaded route keeps its map on the stacked desk after a free ride');
+
+  console.log('== portrait phone free ride with a route loaded');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.waitForTimeout(150);
+  await page.click('#tab-free');
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(1500);
+  await noMapCockpit(page, 'portrait free with route');
+  await page.click('#btn-finish');
+  await openSummary(page);
+  await page.click('#ride-summary-discard');
+  await page.waitForTimeout(500);
+  await page.click('#ride-summary-discard');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
+  await page.waitForTimeout(200);
+  check(await page.locator('#map-panel').isVisible(), 'the loaded route keeps its map on the portrait desk after a free ride');
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(150);
+  await page.click('#tab-route');
+
   console.log('== free ride without a route');
   await page.click('[data-action="clear-route"]');
   await page.waitForFunction(function () { return !document.querySelector('#route-result .route-card'); });
   check(await page.locator('#map-panel').isHidden(), 'clearing the route hides the map');
-  await page.click('#dev-trainer button[data-action="connect"]');
-  await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
+  check(await page.evaluate(function () { return document.querySelector('#dev-trainer').dataset.state; }) === 'on', 'the trainer stays connected across the discarded rides');
   await page.click('#tab-free');
   await page.click('#pane-free [data-profile="manual"]');
   await page.click('#btn-start');
