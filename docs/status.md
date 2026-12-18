@@ -2,7 +2,7 @@
 
 Back to [README](../README.md).
 
-- Protocol code follow Bluetooth SIG Fitness Machine Service 1.0 specification and GATT characteristic definitions. Run against simulated trainer in Chromium; physical D100 verification follows [docs/d100-verification.md](d100-verification.md), which lists the script and the Bluetooth-log evidence to review. Trainer behave differently? Turn on logging in the *Bluetooth data* panel and download the full traffic.
+- Protocol code follow Bluetooth SIG Fitness Machine Service 1.0 specification and GATT characteristic definitions. Run against simulated trainer in Chromium only; a physical Van Rysel D100 has **not** been verified yet. The script and the Bluetooth-log evidence to review are in [docs/d100-verification.md](d100-verification.md); the result table there is empty until someone runs it. Trainer behave differently? Turn on logging in the *Bluetooth data* panel and download the full traffic.
 - FIT files checked with independent decoder (Python `fitparse`, with CRC validation). Route rides are written as virtual rides (`sub_sport` 58) so Strava has the track and the right type; free and ERG rides stay indoor cycling. How Strava classifies a hand-uploaded file is not documented by Strava and was not verified here.
 - Route position comes from the route profile, not from a GPS receiver, so the track is the planned line at the rider's speed. The ride mode is fixed once a ride starts, including while paused, and a restored ride whose route has not reloaded waits for it or is discarded rather than changing mode.
 - Page is secure context over self-signed certificate, which is what Web Bluetooth require. Headless Linux browser used for tests has no Bluetooth API, so real devices untested.
