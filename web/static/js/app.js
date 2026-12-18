@@ -1828,6 +1828,19 @@
     toast('Settings saved.');
   });
 
+  // Resetting a corrupt settings file answers with the defaults and the OOB
+  // #boot, but no form submit follows, so the reset button gets its own
+  // handler that applies the fresh boot values to the ride engine.
+  document.body.addEventListener('htmx:afterRequest', function (event) {
+    const source = event.detail.requestConfig && event.detail.requestConfig.elt;
+    if (!event.detail.successful || !source || source.id !== 'settings-reset') return;
+    const boot = $('#boot');
+    if (!boot || !boot.dataset.boot) return;
+    applyBoot(boot);
+    updateEstimate();
+    render();
+  });
+
   document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;
     // The ride summary is the topmost dialog and decides for itself whether

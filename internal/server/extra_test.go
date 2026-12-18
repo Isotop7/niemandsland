@@ -205,7 +205,7 @@ func TestCorruptSettingsNeedExplicitReset(t *testing.T) {
 		t.Errorf("index does not warn about corrupt settings")
 	}
 	form := read(t, do(t, srv, http.MethodGet, "/settings", nil))
-	if !strings.Contains(form, "Reset to defaults") || !strings.Contains(form, `hx-post="/settings/reset"`) {
+	if !strings.Contains(form, "Reset to defaults") || !strings.Contains(form, `hx-post="/settings/reset"`) || !strings.Contains(form, `id="settings-reset"`) {
 		t.Errorf("settings form has no reset action:\n%s", form)
 	}
 	save := read(t, do(t, srv, http.MethodPost, "/settings", settingsForm("https://brouter.de/brouter")))
