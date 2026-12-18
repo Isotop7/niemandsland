@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // UserAgent identifies this client to the public routing services. It
@@ -173,7 +172,7 @@ func (b *BRouter) client() *http.Client {
 		return b.Client
 	}
 	if b.AllowPrivate {
-		return &http.Client{Timeout: 45 * time.Second}
+		return plainClient()
 	}
 	return guardedClient()
 }

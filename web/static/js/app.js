@@ -1815,12 +1815,37 @@
     // After a swap, detail.elt is the target; requestConfig.elt made the request.
     const source = event.detail.requestConfig && event.detail.requestConfig.elt;
     if (!event.detail.successful || !source || source.id !== 'settings-form') return;
+    // A validation error also answers 200, with field errors and no success
+    // notice; only a response that carries the notice is a real save.
+    const body = $('#settings-body');
+    const notice = body && body.querySelector('.notice.is-success');
+    if (!notice) return;
     const boot = $('#boot');
     if (!boot) return;
+    const warning = $('#settings-warning');
+    if (warning) warning.remove();
     applyBoot(boot);
     updateEstimate();
     render();
     toast('Settings saved.');
+  });
+
+  // Resetting a corrupt settings file answers with the defaults and the OOB
+  // #boot, but no form submit follows, so the reset button gets its own
+  // handler that applies the fresh boot values to the ride engine.
+  document.body.addEventListener('htmx:afterRequest', function (event) {
+    const source = event.detail.requestConfig && event.detail.requestConfig.elt;
+    if (!event.detail.successful || !source || source.id !== 'settings-reset') return;
+    const body = $('#settings-body');
+    const notice = body && body.querySelector('.notice.is-success');
+    if (!notice) return;
+    const boot = $('#boot');
+    if (!boot || !boot.dataset.boot) return;
+    const warning = $('#settings-warning');
+    if (warning) warning.remove();
+    applyBoot(boot);
+    updateEstimate();
+    render();
   });
 
   document.addEventListener('keydown', function (event) {

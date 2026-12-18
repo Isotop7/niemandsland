@@ -6,6 +6,32 @@
   'use strict';
 
   const $ = function (sel, root) { return (root || document).querySelector(sel); };
+  const $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+  const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
+
+  function toast(message, kind) {
+    const box = $('#toasts');
+    if (!box) return;
+    const el = document.createElement('div');
+    el.className = 'toast is-' + (kind || 'info');
+    el.setAttribute('role', kind === 'danger' ? 'alert' : 'status');
+    const text = document.createElement('span');
+    text.textContent = message;
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'toast-close';
+    close.setAttribute('aria-label', 'Dismiss');
+    close.innerHTML = '<svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>';
+    close.addEventListener('click', function () {
+      el.remove();
+    });
+    el.append(text, close);
+    box.append(el);
+    while (box.children.length > 3) box.firstElementChild.remove();
+    setTimeout(function () {
+      el.remove();
+    }, kind === 'danger' ? 8000 : 5000);
+  }
 
   // --- theme ---------------------------------------------------------------
 
@@ -30,26 +56,58 @@
   const modal = $('#settings-modal');
   const settingsBody = $('#settings-body');
   let modalOpener = null;
+  // Everything behind the dialog, made inert while it is open.
+  const pageShell = $$('body > *:not(.sprite):not(#boot):not(#toasts):not(.modal)');
 
   function openSettings() {
     if (!modal) return;
     modalOpener = document.activeElement;
     modal.hidden = false;
     modal.classList.add('is-active');
+    // Tab is trapped by script; inert also keeps a screen reader's virtual
+    // cursor inside the dialog.
+    pageShell.forEach(function (el) { el.inert = true; });
     if (settingsBody) {
-      window.htmx.ajax('GET', '/settings', { target: '#settings-body', swap: 'innerHTML' });
+      const close = $('[data-action="close-settings"]', modal);
+      if (close) close.focus();
+      window.htmx.ajax('GET', '/settings', { target: '#settings-body', swap: 'innerHTML' }).then(function () {
+        const first = $('#settings-body input');
+        if (first) first.focus();
+      }, function () {
+        if (close && close.isConnected) close.focus();
+      });
     }
-    const card = $('.modal-card', modal);
-    if (card) card.focus();
   }
 
   function closeSettings() {
     if (!modal || modal.hidden) return;
     modal.hidden = true;
     modal.classList.remove('is-active');
+    pageShell.forEach(function (el) { el.inert = false; });
     if (modalOpener && modalOpener.isConnected) modalOpener.focus();
     modalOpener = null;
   }
+
+  // Keep Tab inside the dialog while it is open, like the main page.
+  function trapTab(event) {
+    if (event.key !== 'Tab') return;
+    const container = event.currentTarget;
+    const focusable = $$('button, input, select, a[href]', container).filter(function (el) {
+      return !el.disabled && (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : el.offsetParent !== null);
+    });
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  if (modal) modal.addEventListener('keydown', trapTab);
 
   const openButton = $('[data-action="open-settings"]');
   if (openButton) openButton.addEventListener('click', openSettings);
@@ -140,6 +198,13 @@
   });
 
   document.addEventListener('click', function (event) {
+    const strava = event.target.closest('[data-action="strava-upload"]');
+    if (strava) {
+      const win = window.open(STRAVA_UPLOAD_URL, '_blank');
+      if (win) win.opener = null;
+      else toast('Strava upload page was blocked. The FIT file is downloading; open strava.com/upload/select.', 'danger');
+      return;
+    }
     const rename = event.target.closest('[data-action="rename-row"]');
     if (rename) {
       startRowRename(rename);
@@ -176,5 +241,16 @@
       renameInput.focus();
       if (renameInput.select) renameInput.select();
     }
+  });
+
+  // A successful reset answers with the restored settings form and the OOB
+  // #boot; clear the stale warning banner the same way the main page does.
+  document.body.addEventListener('htmx:afterRequest', function (event) {
+    const source = event.detail.requestConfig && event.detail.requestConfig.elt;
+    if (!event.detail.successful || !source || source.id !== 'settings-reset') return;
+    const body = $('#settings-body');
+    if (!body || !body.querySelector('.notice.is-success')) return;
+    const warning = $('#settings-warning');
+    if (warning) warning.remove();
   });
 })();

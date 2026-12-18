@@ -64,6 +64,7 @@ type Server struct {
 	cfg         Config
 	tpl         *template.Template
 	historyTpl  *template.Template
+	rideTpl     *template.Template
 	routes      *routes.Store
 	rides       *ride.Store
 	settings    *settings.Store
@@ -107,6 +108,13 @@ func New(cfg Config) (*Server, error) {
 	if _, err := historyTpl.ParseFS(web.FS, "templates/history.gohtml"); err != nil {
 		return nil, fmt.Errorf("parse history template: %w", err)
 	}
+	rideTpl, err := tpl.Clone()
+	if err != nil {
+		return nil, fmt.Errorf("clone ride templates: %w", err)
+	}
+	if _, err := rideTpl.ParseFS(web.FS, "templates/ride.gohtml"); err != nil {
+		return nil, fmt.Errorf("parse ride template: %w", err)
+	}
 	static, err := fs.Sub(web.FS, "static")
 	if err != nil {
 		return nil, fmt.Errorf("static files: %w", err)
@@ -122,6 +130,7 @@ func New(cfg Config) (*Server, error) {
 		cfg:         cfg,
 		tpl:         tpl,
 		historyTpl:  historyTpl,
+		rideTpl:     rideTpl,
 		routes:      routeStore,
 		rides:       rideStore,
 		settings:    settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
@@ -136,7 +145,7 @@ func New(cfg Config) (*Server, error) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleIndex)
-	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	mux.Handle("GET /static/", cacheStatic(http.StripPrefix("/static/", http.FileServerFS(static))))
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
@@ -160,6 +169,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /partials/rides", s.handleRidesList)
 	mux.HandleFunc("POST /api/rides", s.handleRideCreate)
 	mux.HandleFunc("GET /rides/export.zip", s.handleRidesExport)
+	mux.HandleFunc("GET /rides/{id}", s.handleRidePage)
 	mux.HandleFunc("GET /rides/{id}/card", s.handleRideCard)
 	mux.HandleFunc("GET /rides/{id}/fit", s.handleRideFIT)
 	mux.HandleFunc("PATCH /rides/{id}", s.handleRideRename)
@@ -253,6 +263,12 @@ type historyPageData struct {
 	HRLine       chart.HistoryLine
 }
 
+type ridePageData struct {
+	Summary  ride.Summary
+	Chart    chart.RideChart
+	HasTrace bool
+}
+
 type pageData struct {
 	Boot            string
 	Theme           string
@@ -263,6 +279,8 @@ type pageData struct {
 	SettingsWarning string
 	History         *historyPageData
 	HistoryPage     bool
+	Ride            *ridePageData
+	RidePage        bool
 }
 
 type routeCardData struct {
@@ -337,6 +355,7 @@ var templateFuncs = template.FuncMap{
 	"km":      func(m float64) string { return strconv.FormatFloat(m/1000, 'f', 1, 64) },
 	"m":       func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) },
 	"pct":     func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
+	"speed":   func(v float64) string { return strconv.FormatFloat(v*3.6, 'f', 1, 64) },
 	"duration": func(ms int64) string {
 		total := ms / 1000
 		if total < 0 {
@@ -1133,7 +1152,7 @@ func (s *Server) handleRideCreate(w http.ResponseWriter, r *http.Request) {
 		// succeeded. Answer with the stored ride, so a lost response costs
 		// nothing. An ID reused by a different ride is not the same ride:
 		// that one is stored under a fresh ID.
-		existing, getErr := s.rides.Get(payload.ID)
+		existing, getErr := s.rides.GetSummary(payload.ID)
 		if getErr == nil && existing.StartedAt.Equal(time.UnixMilli(payload.Samples[0].TS)) {
 			writeRideSaved(w, http.StatusOK, existing)
 			return
@@ -1236,7 +1255,7 @@ func (s *Server) handleRideCard(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
 	}
-	sum, err := s.rides.Get(r.PathValue("id"))
+	sum, err := s.rides.GetSummary(r.PathValue("id"))
 	if err != nil {
 		if !errors.Is(err, ride.ErrNotFound) {
 			s.log.Printf("get ride: %v", err)
@@ -1245,6 +1264,45 @@ func (s *Server) handleRideCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "ride_card", sum)
+}
+
+// handleRidePage renders the saved-ride detail page with its recorded trace.
+func (s *Server) handleRidePage(w http.ResponseWriter, r *http.Request) {
+	sum, err := s.rides.Get(r.PathValue("id"))
+	if err != nil {
+		if !errors.Is(err, ride.ErrNotFound) {
+			s.log.Printf("get ride: %v", err)
+			http.Error(w, "ride could not be read", http.StatusInternalServerError)
+			return
+		}
+		http.Error(w, "ride not found", http.StatusNotFound)
+		return
+	}
+	var c chart.RideChart
+	if sum.Trace != nil {
+		c = chart.NewRideChart(*sum.Trace)
+	} else {
+		c.Empty = true
+	}
+	set, setErr := s.loadSettings()
+	form := settingsFormData{Settings: set, Errors: map[string]string{}}
+	var warning string
+	if setErr != nil {
+		form.LoadError = "The saved settings could not be read. The values below are defaults."
+		form.Corrupt = errors.Is(setErr, settings.ErrCorrupt)
+		warning = "Saved settings could not be read; defaults are in use. Open Settings to reset them."
+	}
+	s.renderTpl(w, s.rideTpl, "layout", pageData{
+		Boot:            bootJSON(set),
+		Theme:           themeFor(r),
+		Profiles:        profileOptions,
+		RoutesList:      routesListData{},
+		RidesList:       ridesListData{},
+		SettingsForm:    form,
+		SettingsWarning: warning,
+		Ride:            &ridePageData{Summary: sum, Chart: c, HasTrace: !c.Empty},
+		RidePage:        true,
+	})
 }
 
 func (s *Server) handleRideFIT(w http.ResponseWriter, r *http.Request) {
@@ -1274,7 +1332,7 @@ func (s *Server) handleRideRename(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("id")
 	raw := r.FormValue("name")
-	sum, err := s.rides.Get(id)
+	sum, err := s.rides.GetSummary(id)
 	if err != nil {
 		if !errors.Is(err, ride.ErrNotFound) {
 			s.log.Printf("rename ride: %v", err)
@@ -1488,13 +1546,20 @@ func securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/static/vendor/"):
-			h.Set("Cache-Control", "public, max-age=86400")
-		case strings.HasPrefix(r.URL.Path, "/static/"):
-			h.Set("Cache-Control", "no-cache")
-		default:
-			h.Set("Cache-Control", "no-store")
+		h.Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// cacheStatic marks the static assets. It runs inside the mux, so the host
+// and origin guard has already passed: a 403 from the guard must not carry
+// a public cache header a shared cache could pin for the real asset.
+func cacheStatic(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/static/vendor/") && r.Method == http.MethodGet {
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+		} else if r.Method == http.MethodGet {
+			w.Header().Set("Cache-Control", "no-cache")
 		}
 		next.ServeHTTP(w, r)
 	})

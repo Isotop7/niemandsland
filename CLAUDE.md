@@ -128,7 +128,7 @@ The whole feature is Go plus the existing card pipeline; `internal/suggest` is t
 
 ### Rides and storage
 
-`POST /api/rides` receives the whole ride as JSON: `ride.Validate`, `ride.Summarize`, `ride.EncodeFIT`, then `<id>.fit` and `<id>.json` in `data/rides`. A failed save keeps the ride and the dialog open with the error, so the rider can retry or discard.
+`POST /api/rides` receives the whole ride as JSON: `ride.Validate`, `ride.Summarize`, `ride.EncodeFIT`, then `<id>.fit`, `<id>.trace.json` and `<id>.json` in `data/rides`. The summary JSON stays metadata only; the trace sidecar holds the compact value arrays, and speed/grade sentinels mark gaps. `GET /rides/{id}` renders the trace chart; for rides saved before the sidecar, `Store.Get` rebuilds the trace from the FIT file. A failed save keeps the ride and the dialog open with the error, so the rider can retry or discard.
 
 The ride summary dialog (`#ride-summary-modal` in `layout.gohtml`) follows the engine state: `app.js`'s `syncSummary` opens it while `data-ride` is `finished` or `saving` and closes it otherwise, so no event can leave it stuck. It shows the ride name and a `readout` of time, distance, climb, average speed, average and max power, and average heart rate and cadence. Save calls `Ride.save()`, Discard arms on the first click and drops on the second (`Ride.discard()`), and Keep riding (`Ride.keepRiding()`, Escape or the backdrop) is offered only for a manual finish. The page behind is `inert` while it is open, and focus goes to the card rather than Save so a held Enter cannot save by accident.
 

@@ -1239,6 +1239,7 @@ async function run() {
   await page.waitForSelector('#set-rider-error');
   check(await page.locator('#set-rider').getAttribute('aria-invalid') === 'true', 'invalid weight is flagged by the server');
   check(await page.evaluate(function () { return document.activeElement && document.activeElement.id === 'set-rider'; }), 'focus moves to the invalid field');
+  check(await page.locator('#toasts .toast').count() === 0, 'a rejected save shows no success toast');
   await page.fill('#set-rider', '82');
   await page.fill('#set-bike', '9');
   await page.click('#settings-form button[type=submit]');
@@ -1711,6 +1712,26 @@ async function run() {
     return row && row.getAttribute('data-name') === 'History rename' && name !== 'History rename';
   }, oldName, { timeout: 10000 });
   check(true, 'inline rename works from the history page');
+
+  // The settings dialog on this page traps focus and makes the page behind it inert.
+  await historyPage.click('[data-action="open-settings"]');
+  await historyPage.waitForSelector('#settings-modal.is-active #settings-form');
+  check(await historyPage.evaluate(function () {
+    const main = document.querySelector('#main');
+    return !!(main && main.inert);
+  }), 'the history page behind the settings dialog is inert');
+  await historyPage.keyboard.press('Tab');
+  check(await historyPage.evaluate(function () {
+    const modal = document.querySelector('#settings-modal');
+    return !!(document.activeElement && modal.contains(document.activeElement));
+  }), 'Tab stays inside the history settings dialog');
+  await historyPage.keyboard.press('Escape');
+  check(await historyPage.locator('#settings-modal').isHidden(), 'Escape closes the settings dialog on the history page');
+  check(await historyPage.evaluate(function () {
+    const main = document.querySelector('#main');
+    return !!(main && !main.inert);
+  }), 'closing the dialog releases the inert page');
+
   const gpxRoute = await page.evaluate(function () { return localStorage.getItem('niemandsland.activeRoute'); });
   if (gpxRoute) {
     const gpx = await historyPage.request.get(BASE + '/routes/' + encodeURIComponent(gpxRoute) + '/gpx');

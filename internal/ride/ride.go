@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"niemandsland/internal/fsutil"
 )
@@ -16,6 +18,9 @@ const (
 	MaxSpanMS  = 7 * 24 * 3600 * 1000
 	// minStartMS is 2020-01-01T00:00:00Z; anything older is a broken clock.
 	minStartMS = 1577836800000
+	// maxStartMS keeps a ride inside the 32-bit FIT timestamp range: a later
+	// start would wrap around to a date near the FIT epoch in every record.
+	maxStartMS = 4102444800000 // 2100-01-01T00:00:00Z
 )
 
 // Sample is one recorded second of a ride. Pointer fields are nil when
@@ -54,6 +59,25 @@ type Ride struct {
 	Events    []Event  `json:"events"`
 }
 
+// Missing readings inside a Trace series. Validate bounds every reading to
+// a much smaller range, so these sentinels cannot collide with real data.
+const (
+	MissingInt   int16   = -32768
+	MissingFloat float32 = -1e9
+)
+
+// Trace is the compact per-sample series stored beside a ride summary. Every
+// array is parallel to TS; a missing sensor reading is MissingInt or
+// MissingFloat. A series that has no readings at all is omitted.
+type Trace struct {
+	TS      []int64   `json:"ts"`
+	Power   []int16   `json:"power,omitempty"`
+	HR      []int16   `json:"hr,omitempty"`
+	Cadence []int16   `json:"cadence,omitempty"`
+	Speed   []float32 `json:"speed,omitempty"`
+	Grade   []float32 `json:"grade,omitempty"`
+}
+
 // Summary is the stored description of a ride.
 type Summary struct {
 	ID         string    `json:"id"`
@@ -78,6 +102,9 @@ type Summary struct {
 	RouteName  string    `json:"routeName,omitempty"`
 	Samples    int       `json:"samples"`
 	FITFile    string    `json:"fitFile"`
+	// Trace is loaded by Get and Summarize; listings leave it nil so they
+	// never decode sample arrays for rides they only show as rows.
+	Trace *Trace `json:"-"`
 }
 
 // Validate checks a ride for anything that would produce a corrupt file.
@@ -89,6 +116,11 @@ func Validate(r *Ride) error {
 	if r.ID != "" && !fsutil.ValidID(r.ID) {
 		return fmt.Errorf("ride has an invalid id")
 	}
+	for _, name := range []string{r.Name, r.RouteName} {
+		if err := checkName(name); err != nil {
+			return err
+		}
+	}
 	if n > MaxSamples {
 		return fmt.Errorf("ride has %d samples, the limit is %d", n, MaxSamples)
 	}
@@ -96,6 +128,9 @@ func Validate(r *Ride) error {
 	last := r.Samples[n-1]
 	if first.TS < minStartMS {
 		return fmt.Errorf("sample timestamp %d is before 2020", first.TS)
+	}
+	if last.TS > maxStartMS {
+		return fmt.Errorf("sample timestamp %d is after 2100", last.TS)
 	}
 	span := last.TS - first.TS
 	if span < 0 {
@@ -169,6 +204,21 @@ func Validate(r *Ride) error {
 	return nil
 }
 
+// checkName applies the same limits a rename uses: plain single-line text
+// of at most fsutil.MaxNameRunes runes. An empty name is allowed here because
+// Summarize fills in a default.
+func checkName(name string) error {
+	for _, r := range name {
+		if unicode.IsControl(r) {
+			return fmt.Errorf("a name must be plain single-line text")
+		}
+	}
+	if utf8.RuneCountInString(name) > fsutil.MaxNameRunes {
+		return fmt.Errorf("a name is limited to %d characters", fsutil.MaxNameRunes)
+	}
+	return nil
+}
+
 func inRange(v, lo, hi float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= lo && v <= hi
 }
@@ -232,7 +282,69 @@ func Summarize(r *Ride, id string) (Summary, error) {
 		// roughly one kilocalorie per watt-hour.
 		s.Calories = int(math.Round(float64(*s.AvgPower) * float64(timer) / 3600000))
 	}
+	s.Trace = buildTrace(samples)
 	return s, nil
+}
+
+// buildTrace packs the sample series into value arrays. Series the rider did
+// not record are left nil, so a ride without a heart rate strap does not
+// spend space on an array of sentinels. The value slices keep one contiguous
+// allocation per series instead of one heap object per reading.
+func buildTrace(samples []Sample) *Trace {
+	if len(samples) == 0 {
+		return nil
+	}
+	tr := &Trace{TS: make([]int64, len(samples))}
+	for i, smp := range samples {
+		tr.TS[i] = smp.TS
+		if smp.Power != nil {
+			if tr.Power == nil {
+				tr.Power = missingInts(len(samples))
+			}
+			tr.Power[i] = int16(*smp.Power) //nolint:gosec // ride.Validate bounds power to -1000..5000.
+		}
+		if smp.HR != nil {
+			if tr.HR == nil {
+				tr.HR = missingInts(len(samples))
+			}
+			tr.HR[i] = int16(*smp.HR) //nolint:gosec // ride.Validate bounds heart rate to 0..300.
+		}
+		if smp.Cadence != nil {
+			if tr.Cadence == nil {
+				tr.Cadence = missingInts(len(samples))
+			}
+			tr.Cadence[i] = int16(*smp.Cadence) //nolint:gosec // ride.Validate bounds cadence to 0..300.
+		}
+		if smp.Speed != nil {
+			if tr.Speed == nil {
+				tr.Speed = missingFloats(len(samples))
+			}
+			tr.Speed[i] = float32(*smp.Speed)
+		}
+		if smp.Grade != nil {
+			if tr.Grade == nil {
+				tr.Grade = missingFloats(len(samples))
+			}
+			tr.Grade[i] = float32(*smp.Grade)
+		}
+	}
+	return tr
+}
+
+func missingInts(n int) []int16 {
+	out := make([]int16, n)
+	for i := range out {
+		out[i] = MissingInt
+	}
+	return out
+}
+
+func missingFloats(n int) []float32 {
+	out := make([]float32, n)
+	for i := range out {
+		out[i] = MissingFloat
+	}
+	return out
 }
 
 func defaultName(r *Ride) string {

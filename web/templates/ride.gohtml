@@ -1,0 +1,106 @@
+{{define "content"}}
+<div class="page ride-detail-page">
+  {{with .SettingsWarning}}
+  <div id="settings-warning" class="notice is-warning" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.}}</p>
+  </div>
+  {{end}}
+  {{with .Ride}}
+  <header class="ride-detail-head">
+    <div class="ride-detail-title">
+      <a class="button is-small" href="/history">History</a>
+      <div>
+        <h1 class="history-title">{{.Summary.Name}}</h1>
+        <p class="hint"><time datetime="{{.Summary.StartedAt.Format "2006-01-02T15:04:05Z07:00"}}">{{datetime .Summary.StartedAt}}</time>{{if .Summary.RouteName}} · {{.Summary.RouteName}}{{end}}</p>
+      </div>
+    </div>
+    <div class="ride-detail-actions">
+      <a class="button is-primary" href="/rides/{{.Summary.ID}}/fit" download>
+        <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download FIT</span>
+      </a>
+      <a class="button" href="/rides/{{.Summary.ID}}/fit" download
+         data-action="strava-upload" title="Download FIT and open Strava upload">
+        <span>Upload to Strava</span>
+      </a>
+    </div>
+  </header>
+
+  <section class="history-totals" aria-label="Ride summary">
+    <article class="history-total">
+      <p class="history-total-label">Moving time</p>
+      <p class="history-total-value">{{duration .Summary.TimerMS}}</p>
+    </article>
+    <article class="history-total">
+      <p class="history-total-label">Distance</p>
+      <p class="history-total-value">{{km .Summary.Distance}} <span class="history-total-unit">km</span></p>
+    </article>
+    <article class="history-total">
+      <p class="history-total-label">Ascent</p>
+      <p class="history-total-value">{{m .Summary.Ascent}} <span class="history-total-unit">m</span></p>
+    </article>
+    <article class="history-total">
+      <p class="history-total-label">Avg speed</p>
+      <p class="history-total-value">{{speed .Summary.AvgSpeed}} <span class="history-total-unit">km/h</span></p>
+    </article>
+    <article class="history-total">
+      <p class="history-total-label">Avg power</p>
+      <p class="history-total-value">{{deref .Summary.AvgPower}} <span class="history-total-unit">W</span></p>
+    </article>
+    <article class="history-total">
+      <p class="history-total-label">Max power</p>
+      <p class="history-total-value">{{deref .Summary.MaxPower}} <span class="history-total-unit">W</span></p>
+    </article>
+    <article class="history-total">
+      <p class="history-total-label">Avg heart rate</p>
+      <p class="history-total-value">{{deref .Summary.AvgHR}} <span class="history-total-unit">bpm</span></p>
+    </article>
+    <article class="history-total">
+      <p class="history-total-label">Avg cadence</p>
+      <p class="history-total-value">{{deref .Summary.AvgCadence}} <span class="history-total-unit">rpm</span></p>
+    </article>
+  </section>
+
+  <section class="history-chart-card ride-trace-card" aria-labelledby="ride-trace-title">
+    <h2 id="ride-trace-title">Ride trace</h2>
+    <p class="hint">Recorded power, heart rate, cadence, speed and grade over moving time. Pauses are compressed; gaps mark missing sensor readings.</p>
+    {{if .HasTrace}}
+    {{$chart := .Chart}}
+    <div class="ride-chart">
+      <svg class="ride-chart-svg" viewBox="0 0 {{$chart.Width}} {{$chart.Height}}" role="img" aria-labelledby="ride-chart-title ride-chart-desc">
+        <title id="ride-chart-title">Ride trace of {{.Summary.Name}}</title>
+        <desc id="ride-chart-desc">Recorded power, heart rate, cadence, speed and grade over moving time. Gaps mark missing sensor readings.</desc>
+        <g class="live-lanes">
+          {{range $chart.Lanes}}
+          <g class="live-lane {{.Class}}">
+            <line class="live-grid" x1="{{$chart.PlotX0}}" x2="{{$chart.PlotX1}}" y1="{{.PlotTop}}" y2="{{.PlotTop}}"/>
+            <line class="live-grid is-base" x1="{{$chart.PlotX0}}" x2="{{$chart.PlotX1}}" y1="{{.PlotBottom}}" y2="{{.PlotBottom}}"/>
+            {{if .ShowTicks}}
+            <text class="live-tick" x="{{$chart.TickX}}" y="{{.HiY}}" text-anchor="end">{{.HiLabel}}</text>
+            <text class="live-tick" x="{{$chart.TickX}}" y="{{.LoY}}" text-anchor="end">{{.LoLabel}}</text>
+            {{end}}
+            <text class="live-lane-name" x="{{$chart.PlotX0}}" y="{{.HeaderY}}">{{.Label}}</text>
+            <text class="live-lane-now" x="{{$chart.PlotX1}}" y="{{.HeaderY}}" text-anchor="end">{{.LastText}}</text>
+            {{if .HasPath}}<path class="live-line {{.Class}}" d="{{.Path}}"/>{{end}}
+            {{if .HasDot}}<circle class="live-dot {{.Class}}" cx="{{.DotX}}" cy="{{.DotY}}" r="3"/>{{end}}
+          </g>
+          {{end}}
+        </g>
+        <g class="live-axis">
+          <line x1="{{$chart.PlotX0}}" x2="{{$chart.PlotX1}}" y1="{{$chart.AxisY}}" y2="{{$chart.AxisY}}"/>
+          {{range $chart.Ticks}}
+          <g class="live-tick-mark">
+            <line x1="{{.X}}" x2="{{.X}}" y1="{{$chart.AxisY}}" y2="{{$chart.AxisTickY}}"/>
+            <text class="live-axis-tick" x="{{.X}}" y="{{$chart.AxisLabelY}}" text-anchor="{{if .First}}start{{else if .Last}}end{{else}}middle{{end}}">{{.Label}}</text>
+          </g>
+          {{end}}
+        </g>
+      </svg>
+    </div>
+    {{else}}
+    <p class="empty">This ride has no recorded sensor trace.</p>
+    {{end}}
+  </section>
+  {{end}}
+</div>
+{{end}}

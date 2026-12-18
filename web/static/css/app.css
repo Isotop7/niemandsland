@@ -1661,7 +1661,8 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   outline-offset: 2px;
 }
 
-.live-chart text {
+.live-chart text,
+.ride-chart text {
   fill: var(--nl-text-muted);
   font-family: var(--nl-font);
   font-size: 12px;
@@ -3245,13 +3246,56 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 
 /* --- history page -------------------------------------------------------- */
 
-.history-page {
+.history-page,
+.ride-detail-page {
   max-width: 1100px;
   margin: 0 auto;
   padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.ride-detail-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.ride-detail-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ride-detail-title .hint {
+  margin: 4px 0 0;
+}
+
+.ride-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ride-trace-card .hint {
+  margin: 0 0 10px;
+}
+
+.ride-chart {
+  padding: 8px;
+  background: var(--nl-bg);
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius);
+}
+
+.ride-chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
 }
 
 .history-head {
@@ -3403,7 +3447,8 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 }
 
 /* The history page has its own document flow, not the fixed desk. */
-body[data-history="on"] .devices {
+body[data-history="on"] .devices,
+body[data-ride-page="on"] .devices {
   display: none;
 }
 
