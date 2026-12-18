@@ -64,6 +64,35 @@ func TestLoadMarksCorruptWithSentinelAndKeepsFTP(t *testing.T) {
 	}
 }
 
+func TestLoadRejectsOutOfRangeValues(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	for _, body := range []string{
+		`{"riderKg":0,"bikeKg":10,"maxGrade":10,"crr":0.004,"estPowerW":150,"brouterUrl":"https://brouter.de/brouter"}`,
+		`{"riderKg":75,"bikeKg":10,"maxGrade":10,"crr":99,"estPowerW":150,"brouterUrl":"https://brouter.de/brouter"}`,
+		`{"riderKg":75,"bikeKg":10,"maxGrade":10,"crr":0.004,"estPowerW":150,"brouterUrl":"file:///etc/passwd"}`,
+	} {
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := NewStore(path).Load()
+		if !errors.Is(err, ErrCorrupt) {
+			t.Errorf("invalid stored settings load error = %v, want ErrCorrupt", err)
+		}
+		if got != Defaults() {
+			t.Errorf("invalid stored settings = %+v, want defaults", got)
+		}
+	}
+	// A private BRouter URL is a valid stored setting; the destination check
+	// happens where the URL is used, with the server's allow-private switch.
+	if err := os.WriteFile(path, []byte(`{"riderKg":75,"bikeKg":10,"maxGrade":10,"crr":0.004,"estPowerW":150,"brouterUrl":"http://localhost:17777/brouter"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := NewStore(path).Load(); err != nil || got.BRouterURL != "http://localhost:17777/brouter" {
+		t.Errorf("local BRouter URL rejected on load: %+v, %v", got, err)
+	}
+}
+
 func TestCheckDestination(t *testing.T) {
 	for _, raw := range []string{
 		"http://localhost:17777/brouter",
