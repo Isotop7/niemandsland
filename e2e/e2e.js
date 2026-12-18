@@ -355,7 +355,7 @@ async function landscapeRide(page, label) {
       controlUnderBar: control.bottom - bar.top,
     };
   });
-  check(result.tiles > 0 && result.blanks.length === 0, label + ': every shown tile carries a value ' + JSON.stringify(result));
+  check(result.tiles === 8 && result.blanks.length === 0, label + ': all eight metrics are shown with values ' + JSON.stringify(result));
   check(result.rightGap != null && Math.abs(result.rightGap) <= 1, label + ': the shown tiles fill the strip ' + JSON.stringify(result));
   check(result.oneRow, label + ': the metrics share one row ' + JSON.stringify(result));
   check(result.metricsOut.length === 0, label + ': every metric is in view ' + JSON.stringify(result));
@@ -429,6 +429,14 @@ async function deskFit(page, label, want) {
       const svg = chartEl.querySelector('svg');
       chartFill = svg ? Math.round(inner - svg.getBoundingClientRect().height) : null;
     }
+    const tiles = Array.from(document.querySelectorAll('.tiles .tile'))
+      .filter(function (el) {
+        return !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none';
+      })
+      .map(function (el) {
+        const num = el.querySelector('.tile-value .num');
+        return num ? num.dataset.metric : 'tile';
+      });
     const map = box('#route-map');
     const heads = Array.from(document.querySelectorAll('[data-sheet] > summary'))
       .filter(function (el) { return el.getClientRects().length; })
@@ -442,6 +450,7 @@ async function deskFit(page, label, want) {
       control: inside('#control'),
       tray: inside('.desk-tray'),
       heads: heads,
+      tiles: tiles,
       metricsOut: metricsOut,
       chartFill: chartFill,
       mapHeight: map ? Math.round(map.height) : null,
@@ -451,6 +460,7 @@ async function deskFit(page, label, want) {
   check(result.scroll <= 1 && result.scrollY === 0, label + ': the desk does not scroll ' + JSON.stringify(result));
   check([result.route, result.planner, result.control, result.tray].every(function (v) { return v === null || v <= 1; }), label + ': the workspace is inside the viewport ' + JSON.stringify(result));
   check(result.heads.every(function (h) { return h >= 43.5; }), label + ': every tray header is a touch target');
+  check(result.tiles.join(',') === 'power,heartRate,cadence,speed', label + ': the idle desk shows the sensor cells alone ' + JSON.stringify(result.tiles));
   check(result.metricsOut.length === 0, label + ': every live readout is in view ' + JSON.stringify(result.metricsOut));
   check(result.cut.length === 0, label + ': nothing is cut off ' + JSON.stringify(result.cut));
   if (want.chart) check(result.chartFill !== null && Math.abs(result.chartFill) <= 1, label + ': the profile fills its cell ' + JSON.stringify(result.chartFill));
@@ -1668,6 +1678,7 @@ async function run() {
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
   await page.click('#tab-free');
+  await page.click('#pane-free [data-profile="manual"]');
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   await page.waitForTimeout(2500);

@@ -74,9 +74,8 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
     position: sticky;
     top: 0;
     z-index: 20;
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-    grid-template-columns: none;
+    display: flex;
+    flex-wrap: wrap;
     gap: 1px;
     padding: 0;
     background: var(--nl-border);
@@ -86,6 +85,7 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
   }
 
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles .tile {
+    flex: 1 1 calc(25% - 1px);
     padding: 8px 10px;
     border: 0;
     border-radius: 0;
@@ -122,9 +122,11 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
 /* A phone held sideways: the cells share one row. */
 @media (min-width: 640px) and (max-width: 1023px) and (max-height: 480px) {
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles {
-    grid-auto-flow: column;
-    grid-auto-columns: minmax(0, 1fr);
-    grid-template-columns: none;
+    flex-wrap: nowrap;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tiles .tile {
+    flex: 1 1 0;
   }
 
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .tile-value .num {

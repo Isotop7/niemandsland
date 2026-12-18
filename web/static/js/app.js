@@ -46,7 +46,9 @@
   const tileEls = [];
   $$('.tiles .tile').forEach(function (tile) {
     const num = $('.tile-value .num', tile);
-    if (num && num.dataset.metric) tileEls.push({ el: tile, metric: num.dataset.metric });
+    if (num && num.dataset.metric) {
+      tileEls.push({ el: tile, metric: num.dataset.metric, route: tile.classList.contains('is-route') });
+    }
   });
 
   function setMetric(name, value) {
@@ -1053,14 +1055,16 @@
     };
     Object.keys(metrics).forEach(function (name) { setMetric(name, metrics[name]); });
     renderPowerZone(s);
-    // A tile without a primary value gives its space to the others; it comes
-    // back as soon as the state has something to show.
+    // At rest the desk shows the four sensor cells alone. While riding a tile
+    // without a primary value gives its space to the others; it comes back as
+    // soon as the state has something to show.
+    const idle = s.status === 'idle';
     const visible = SIM.tileVisibility(metrics);
     for (let i = 0; i < tileEls.length; i++) {
-      const name = tileEls[i].metric;
-      if (!Object.prototype.hasOwnProperty.call(visible, name)) continue;
-      const hide = !visible[name];
-      if (tileEls[i].el.hidden !== hide) tileEls[i].el.hidden = hide;
+      const tile = tileEls[i];
+      if (!idle && !Object.prototype.hasOwnProperty.call(visible, tile.metric)) continue;
+      const hide = idle ? tile.route : !visible[tile.metric];
+      if (tile.el.hidden !== hide) tile.el.hidden = hide;
     }
 
     if (Number(ergRange.value) !== s.ergTarget) {
