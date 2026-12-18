@@ -284,6 +284,29 @@ test('disconnect neutralises the trainer before letting go', async () => {
     await settleAll();
     assert.equal(BLE.devices.trainer.state, 'off');
     assert.equal(trainer.server.connected, false);
+    assert.equal(BLE.control.hasControl(), false, 'a closed link does not hold control');
+  } finally {
+    cleanupBLE();
+  }
+});
+
+test('a manual disconnect without a control point also drops control', async () => {
+  const trainer = fakeTrainer();
+  const BLE = loadBLE(trainer);
+  try {
+    await connectTrainer(BLE, trainer);
+    assert.equal(BLE.control.hasControl(), true);
+    // A link that never got a control point takes the second disconnect path.
+    trainer.server.getPrimaryService = function () {
+      return Promise.resolve({
+        getCharacteristic: function () { return Promise.reject(new Error('gone')); },
+      });
+    };
+    BLE.devices.trainer.chars.control = null;
+    BLE.disconnect('trainer');
+    await settleAll();
+    assert.equal(BLE.control.hasControl(), false);
+    assert.equal(trainer.server.connected, false);
   } finally {
     cleanupBLE();
   }
