@@ -534,7 +534,7 @@ async function run() {
   await page.evaluate(function () { window.__mock.click.press('plus'); window.__mock.clickDevices['click-2'].press('minus'); });
   await page.waitForFunction(function () { return document.querySelector('#click-readout').textContent.indexOf('press 2') >= 0; });
   const clickTest = await page.locator('#click-readout').textContent();
-  check(clickTest === '−10 · Click 2 · press 2', 'the Click test readout shows the press regardless of ride state: ' + clickTest);
+  check(clickTest === '−10 · Click 2 · press 2 · not applied', 'the Click test readout shows the press regardless of ride state: ' + clickTest);
   await page.evaluate(function () { window.__mock.click.release('plus'); window.__mock.clickDevices['click-2'].release('minus'); });
   check(await page.locator('#raw-packet').textContent().then(function (t) { return t.indexOf('flags 0x0974') >= 0; }), 'raw view shows the packet flags');
   check(await page.locator('#btn-start').isEnabled(), 'Start is enabled with a trainer');

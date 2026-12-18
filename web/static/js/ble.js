@@ -312,7 +312,7 @@
       const timer = setTimeout(function () {
         if (!d.clickReply || d.clickReply.gen !== gen) return;
         d.clickReply = null;
-        trace('click', '', null, 'handshake reply timed out after ' + RESPONSE_TIMEOUT + ' ms');
+        trace('click', '', null, 'handshake reply timed out after ' + RESPONSE_TIMEOUT + ' ms', { slot: d.kind });
         resolve(null);
       }, RESPONSE_TIMEOUT);
       d.clickReply = { gen: gen, timer: timer, resolve: resolve };
@@ -323,7 +323,7 @@
     if (stale(d, gen) || !Click) return;
     const value = event.target.value;
     const bytes = clickBytes(value);
-    trace('click', 'rx', value, 'click notification');
+    trace('click', 'rx', value, 'click notification', { slot: d.kind });
     const battery = Click.parseBattery(bytes);
     if (battery !== null) {
       if (d.info.battery !== battery) {
@@ -343,12 +343,12 @@
   function onClickSync(event, d, gen) {
     if (stale(d, gen) || !Click) return;
     const value = event.target.value;
-    trace('click', 'rx', value, 'click sync reply');
+    trace('click', 'rx', value, 'click sync reply', { slot: d.kind });
     const version = Click.parseHandshakeReply(clickBytes(value));
     if (!version) return;
     const waiter = d.clickReply;
     if (!waiter || waiter.gen !== gen) {
-      trace('click', '', null, 'click handshake reply had no waiter', { version: version });
+      trace('click', '', null, 'click handshake reply had no waiter', { version: version, slot: d.kind });
       return;
     }
     clearTimeout(waiter.timer);
@@ -359,7 +359,7 @@
   async function writeClickCommand(d, ch, bytes, label, gen) {
     ensureCurrent(d, gen);
     const data = Uint8Array.from(bytes);
-    trace('click', 'tx', data, label);
+    trace('click', 'tx', data, label, { slot: d.kind });
     if (ch.writeValueWithoutResponse) await ch.writeValueWithoutResponse(data);
     else if (ch.writeValueWithResponse) await ch.writeValueWithResponse(data);
     else await ch.writeValue(data);
@@ -739,14 +739,14 @@
     try {
       server = await d.device.gatt.connect();
       ensureCurrent(d, gen);
-      trace('connect', '', null, 'gatt connected', { device: d.device.name || '' });
+      trace('connect', '', null, 'gatt connected', { device: d.device.name || '', slot: d.kind });
       d.server = server;
 
       let service = null;
       try {
         service = await server.getPrimaryService(Click.SERVICE.PRIMARY);
       } catch (err) {
-        trace('connect', '', null, 'click primary service unavailable', { error: errText(err) });
+        trace('connect', '', null, 'click primary service unavailable', { error: errText(err), slot: d.kind });
         ensureCurrent(d, gen);
       }
       if (!service) {
@@ -772,7 +772,7 @@
         throw new Error('No answer from the Zwift Click. Press a button and try again.');
       }
       ensureCurrent(d, gen);
-      trace('click', '', null, 'handshake complete', { version: version });
+      trace('click', '', null, 'handshake complete', { version: version, slot: d.kind });
       if (version === 'v2') {
         await writeClickCommand(d, syncRx, Click.V2_FINALIZE, 'handshake v2 finalize', gen);
       }
@@ -812,6 +812,12 @@
 
   // --- manual connection ---------------------------------------------------
 
+  function sameDevice(a, b) {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    return !!(a.id && b.id && a.id === b.id);
+  }
+
   async function manualConnect(d, options, label) {
     if (!supported() || d.state === 'connecting') return;
     // Never open a second GATT link while the current one is wanted and up.
@@ -850,6 +856,18 @@
       return;
     }
     if (stale(d, gen)) return;
+    // Two chips (the Click slots, above all) must never share one GATT link:
+    // both would subscribe to the same characteristics and every press would
+    // fire twice.
+    let clash = null;
+    Object.keys(devices).forEach(function (key) {
+      const other = devices[key];
+      if (other !== d && other.wantReconnect && sameDevice(other.device, device)) clash = other;
+    });
+    if (clash) {
+      fail(d, new Error('That device is already connected as ' + clash.label + '.'));
+      return;
+    }
     d.device = device;
     d.wantReconnect = true;
     d.attempts = 0;

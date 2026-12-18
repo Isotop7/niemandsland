@@ -761,6 +761,29 @@ test('two Click pucks connect as separate slots and report their own presses', a
   }
 });
 
+test('the same Click puck cannot fill both slots', async () => {
+  const click = fakeClick({ battery: 80 });
+  const BLE = loadBLE(click);
+  const presses = [];
+  try {
+    BLE.on('click', function (e) { presses.push(e.slot); });
+    await handshakeClick(click, 'v2', 'click');
+    await BLE.connectClick('click-2');
+    await settleAll();
+    assert.equal(BLE.devices['click-2'].state, 'error');
+    assert.match(BLE.devices['click-2'].error, /already connected as Click/);
+    assert.equal(BLE.devices['click-2'].device, null);
+    assert.equal(BLE.devices.click.state, 'on');
+    assert.equal(click.server.connected, true);
+
+    click.state.emit(CLICK_V2_IDLE);
+    click.state.emit(CLICK_V2_PLUS);
+    assert.deepEqual(presses, ['click']);
+  } finally {
+    cleanupBLE();
+  }
+});
+
 test('a Click that never answers RideOn times out with a retryable error', async () => {
   const click = fakeClick();
   const BLE = loadBLE(click);

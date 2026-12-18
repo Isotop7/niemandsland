@@ -642,7 +642,9 @@
   const trimHint = $('#trim-hint');
 
   function nudgePower(deltaW) {
-    if (Ride.adjustPower(deltaW)) render();
+    if (!Ride.adjustPower(deltaW)) return false;
+    render();
+    return true;
   }
 
   powerButtons.forEach(function (button) {
@@ -652,21 +654,23 @@
   });
 
   // The test readout shows the last press on either puck even where the ride
-  // cannot take the adjustment (idle desk, manual resistance, ended ride).
+  // cannot take the adjustment (idle desk, manual resistance, ended ride);
+  // it says so when the press was refused.
   const clickReadout = $('#click-readout');
   let clickCount = 0;
-  function showClickPress(e) {
+  function showClickPress(e, applied) {
     clickCount += 1;
     if (!clickReadout) return;
     const button = e.button === 'plus' ? '+10' : e.button === 'minus' ? '−10' : e.button;
     const slot = e.slot === 'click-2' ? 'Click 2' : 'Click';
-    clickReadout.textContent = button + ' · ' + slot + ' · press ' + clickCount;
+    clickReadout.textContent = button + ' · ' + slot + ' · press ' + clickCount + (applied ? '' : ' · not applied');
   }
   BLE.on('click', function (e) {
     if (!e) return;
-    showClickPress(e);
-    if (e.button === 'plus') nudgePower(10);
-    else if (e.button === 'minus') nudgePower(-10);
+    let applied = false;
+    if (e.button === 'plus') applied = nudgePower(10);
+    else if (e.button === 'minus') applied = nudgePower(-10);
+    showClickPress(e, applied);
   });
   powerReset.addEventListener('click', function () {
     Ride.resetPower();
