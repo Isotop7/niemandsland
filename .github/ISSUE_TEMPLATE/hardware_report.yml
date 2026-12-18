@@ -1,0 +1,57 @@
+name: Hardware report
+description: A trainer or sensor works (or does not) with the app.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Hardware reports are the most useful contribution: the protocol code
+        has been tested against a simulated FTMS trainer, so reports from real
+        devices are how the compatibility list grows.
+  - type: input
+    id: trainer
+    attributes:
+      label: Trainer model and firmware
+      placeholder: e.g. Van Rysel D100, firmware 1.2.3
+    validations:
+      required: true
+  - type: input
+    id: extras
+    attributes:
+      label: Sensors attached
+      placeholder: heart rate strap, cadence sensor, Zwift Click, none
+    validations:
+      required: false
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and operating system
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version or commit
+      description: Bottom of the Settings dialog, a commit hash or an image tag.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What works and what does not
+      description: |
+        Connect, control, data readout, ERG, route gradient, resistance, spin
+        down, reconnect — whichever you tried.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Bluetooth data log
+      description: |
+        *Bluetooth data* panel → logging on → reproduce → **Download**.
+        Attach the file or paste the relevant part. Keep it local if it holds
+        device names you do not want to share.
+      render: text
+    validations:
+      required: false

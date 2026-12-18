@@ -1,0 +1,67 @@
+name: Bug report
+description: Something does not work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Bluetooth problems cannot be reproduced without
+        the trainer details, so please fill in the hardware section.
+        Keep the Bluetooth log local if it contains device names or addresses
+        you do not want to share.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens
+      description: What went wrong, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open the app in Chrome
+        2. Connect the trainer
+        3. Start a route ride on a route with a climb
+        4. ...
+    validations:
+      required: true
+  - type: input
+    id: trainer
+    attributes:
+      label: Trainer model and firmware
+      placeholder: e.g. Van Rysel D100, firmware 1.2.3
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and operating system
+      placeholder: e.g. Chrome 140 on Android 15, or Chrome 140 on Linux
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version or commit
+      description: Shown at the bottom of the Settings dialog, or a commit hash / image tag.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Bluetooth data log
+      description: |
+        In the app: *Bluetooth data* panel → turn logging on → reproduce →
+        **Download**. Paste the relevant part or attach the file.
+        The log holds device names and GATT traffic.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or extra notes
+    validations:
+      required: false
