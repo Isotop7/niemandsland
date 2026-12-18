@@ -70,13 +70,13 @@ docker run --rm -p 9443:9443 -v "$PWD/data:/data" \
   -e NL_ADDR=0.0.0.0:9443 niemandsland
 ```
 
-Every push to `main` publish image to GitHub Container Registry as `ghcr.io/isotop7/niemandsland`, tagged `latest` and `sha-<short commit>`:
+Every push to `main` publishes an image to GitHub Container Registry as `ghcr.io/isotop7/niemandsland`, tagged `latest` and `sha-<short commit>`. The package is public, so the commands below work without a login:
 
 ```sh
 docker pull ghcr.io/isotop7/niemandsland:latest
 docker run --rm -p 8443:8443 -v "$PWD/data:/data" ghcr.io/isotop7/niemandsland:latest
 ```
 
-Package start private. To pull without login, open package page on GitHub, *Package settings*, *Danger Zone*, *Change visibility*, and pick *Public*. Private package need `echo $CR_PAT | docker login ghcr.io -u USERNAME --password-stdin` first.
+The image is built for `linux/amd64` only so far; it does not run on arm64 hosts (Raspberry Pi, some NAS).
 
 Pull requests to `main` build the image and start it once, but not publish it. Tests, static analysis and the browser test run first; the image is built only when they all pass, and a push to `main` is published only after the smoke test of that exact image succeeds.
