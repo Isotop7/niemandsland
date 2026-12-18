@@ -482,6 +482,7 @@ async function run() {
   check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'false', 'debug logging starts off');
   check(await page.locator('#ble-log-ride').isHidden(), 'no ride log button while idle');
   check(await page.locator('#ride-tools').isHidden(), 'no ride tools drawer while idle');
+  check(await page.locator('#key-hints').isHidden(), 'no keyboard shortcut line while idle');
   check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug') === null; }), 'no stored logging choice on first load');
   check(await page.locator('#ble-debug-log').textContent() === 'Logging is off.', 'the debug log says it is off');
   await page.screenshot({ path: path.join(SHOTS, '01-desktop-empty.png'), fullPage: true });
@@ -908,6 +909,7 @@ async function run() {
   check(await page.locator('#raw').isHidden(), 'the log drawer starts closed during a ride');
   check(await page.locator('#ble-log-ride').isVisible(), 'the Control panel offers the log while recording');
   check((await page.locator('#ble-log-ride').textContent()).indexOf('Logging') >= 0, 'the ride button says capture is on');
+  check(await page.locator('#key-hints').isVisible(), 'the cockpit shows the keyboard shortcut line');
   await page.click('#ble-log-ride');
   check(await page.locator('#raw').isVisible(), 'the Control panel opens the log drawer');
   await layoutAudit(page, 'desktop riding, log open');
@@ -1050,6 +1052,39 @@ async function run() {
   await page.click('#btn-pause');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
   check(await page.locator('#btn-start').textContent() === 'Resume', 'paused: Start becomes Resume');
+  // Keyboard shortcuts: Space toggles pause/resume, the arrows step the
+  // power adjustment, E opens the finish dialog and F asks for fullscreen.
+  await page.locator('#btn-start').focus();
+  await page.keyboard.press('Space');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  check(await page.locator('#btn-start').isDisabled(), 'Space resumes a paused ride');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
+  check(await page.locator('#btn-pause').isDisabled(), 'Space pauses a running ride');
+  const trimBeforeKeys = await page.locator('[data-metric="powerTrim"]').textContent();
+  await page.keyboard.press('ArrowUp');
+  const trimPlus = await page.locator('[data-metric="powerTrim"]').textContent();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  const trimMinus = await page.locator('[data-metric="powerTrim"]').textContent();
+  check(Number(trimPlus) === Number(trimBeforeKeys) + 10 && Number(trimMinus) === Number(trimBeforeKeys) - 10,
+    'ArrowUp and ArrowDown step the power adjustment by 10 W: ' + trimBeforeKeys + ' -> ' + trimPlus + ' -> ' + trimMinus);
+  await page.click('[data-action="power-reset"]');
+  check(await page.locator('[data-metric="powerTrim"]').textContent() === '0', 'Reset clears the keyboard adjustment');
+  await page.click('[data-action="power-minus"]');
+  await page.evaluate(function () {
+    window.__fsCalls = 0;
+    document.documentElement.requestFullscreen = function () { window.__fsCalls++; return Promise.resolve(); };
+  });
+  await page.keyboard.press('f');
+  check(await page.evaluate(function () { return window.__fsCalls; }) === 1, 'F asks the browser for fullscreen');
+  await page.evaluate(function () { delete document.documentElement.requestFullscreen; });
+  await page.keyboard.press('e');
+  await openSummary(page, 'Ride finished');
+  check(await page.evaluate(function () { return document.body.dataset.ride; }) === 'finished', 'E ends the ride like Finish');
+  await page.keyboard.press('Escape');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
+  check(await page.locator('#ride-summary-modal').isHidden(), 'Escape still returns to the paused ride');
   await page.click('[data-chart-mode="live"]');
   await page.waitForSelector('#live-chart:not([hidden]) .live-lane');
   const pausedBefore = await page.evaluate(function () {

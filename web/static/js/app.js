@@ -2238,6 +2238,93 @@
     toast('Ride discarded.');
   });
 
+  // --- keyboard shortcuts and fullscreen -----------------------------------
+
+  // Keys drive the cockpit from across the room. They never fire while the
+  // rider is typing, while a dialog or the tools drawer covers the ride, or
+  // outside a live ride; Escape keeps its own layer-closing handler.
+  function shortcutsLiveRide() {
+    const s = Ride.getState();
+    return s.status === 'running' || s.status === 'paused';
+  }
+
+  function modalLayerOpen() {
+    if (!modal.hidden) return true;
+    return !!(summaryModal && !summaryModal.hidden);
+  }
+
+  function typingTarget(el) {
+    if (!el || !el.tagName) return false;
+    const tag = el.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    return !!el.isContentEditable;
+  }
+
+  function togglePauseByKey() {
+    try {
+      if (Ride.getState().status === 'paused') Ride.resume();
+      else Ride.pause();
+    } catch (err) {
+      toast(err.message || String(err), 'danger');
+    }
+    render();
+  }
+
+  function toggleFullscreen() {
+    const active = document.fullscreenElement || document.webkitFullscreenElement;
+    const request = document.documentElement.requestFullscreen;
+    const exit = document.exitFullscreen;
+    try {
+      if (active) {
+        if (typeof exit === 'function') {
+          const p = exit.call(document);
+          if (p && typeof p.catch === 'function') p.catch(function () {});
+        }
+      } else if (typeof request === 'function') {
+        const p = request.call(document.documentElement);
+        if (p && typeof p.catch === 'function') p.catch(function () {});
+      }
+    } catch (err) {
+      // Fullscreen can be refused by the browser; the ride goes on.
+    }
+  }
+
+  document.addEventListener('keydown', function (event) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.repeat || event.isComposing) return;
+    const key = event.key;
+    const isSpace = key === ' ' || key === 'Spacebar';
+    const isUp = key === 'ArrowUp';
+    const isDown = key === 'ArrowDown';
+    const isF = key === 'f' || key === 'F';
+    const isE = key === 'e' || key === 'E';
+    if (!isSpace && !isUp && !isDown && !isF && !isE) return;
+    if (!shortcutsLiveRide()) return;
+    if (modalLayerOpen() || rideToolsOpen()) return;
+    if (typingTarget(event.target) || typingTarget(document.activeElement)) return;
+    if (isSpace) {
+      event.preventDefault();
+      togglePauseByKey();
+      return;
+    }
+    if (isUp || isDown) {
+      event.preventDefault();
+      nudgePower(isUp ? 10 : -10);
+      return;
+    }
+    if (isF) {
+      event.preventDefault();
+      toggleFullscreen();
+      return;
+    }
+    if (isE) {
+      event.preventDefault();
+      // The summary dialog asks whether to save; nothing is saved here.
+      Ride.finish('manual');
+      render();
+    }
+  });
+
   // --- unfinished ride -----------------------------------------------------
 
   const resumeBanner = $('#resume-banner');
