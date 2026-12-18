@@ -24,7 +24,8 @@ func settingsForm(brouter string) url.Values {
 }
 
 func TestRideDetailPage(t *testing.T) {
-	srv, _ := newTestApp(t)
+	dir := t.TempDir()
+	srv, _ := newTestAppIn(t, dir)
 	resp, body := postRide(t, srv, ridePayload())
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("save ride: HTTP %d\n%s", resp.StatusCode, body)
@@ -67,6 +68,15 @@ func TestRideDetailPage(t *testing.T) {
 	list := read(t, do(t, srv, http.MethodGet, "/history", nil))
 	if !strings.Contains(list, `href="/rides/`+saved.ID+`"`) {
 		t.Errorf("history list has no link to the ride detail page:\n%s", list)
+	}
+
+	// Older rides have no trace sidecar; the detail page decodes the FIT.
+	if err := os.Remove(filepath.Join(dir, "rides", saved.ID+".trace.json")); err != nil {
+		t.Fatal(err)
+	}
+	fallback := read(t, do(t, srv, http.MethodGet, "/rides/"+saved.ID, nil))
+	if !strings.Contains(fallback, `class="live-line is-power"`) {
+		t.Errorf("detail page did not fall back to the FIT trace")
 	}
 
 	missing := do(t, srv, http.MethodGet, "/rides/20251212-160000-zzzz", nil)

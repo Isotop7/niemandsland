@@ -36,48 +36,9 @@ type Listing struct {
 	Skipped []Skipped
 }
 
-// summaryMeta is the part of a summary a listing needs. It deliberately
-// leaves out Trace: reading the sample arrays of every stored ride just to
-// show names and totals would make the history page slow and memory hungry.
-type summaryMeta struct {
-	ID         string    `json:"id"`
-	Name       string    `json:"name"`
-	StartedAt  time.Time `json:"startedAt"`
-	TimeZone   string    `json:"timeZone,omitempty"`
-	ElapsedMS  int64     `json:"elapsedMs"`
-	TimerMS    int64     `json:"timerMs"`
-	Distance   float64   `json:"distance"`
-	Ascent     float64   `json:"ascent"`
-	Descent    float64   `json:"descent"`
-	AvgSpeed   float64   `json:"avgSpeed"`
-	MaxSpeed   float64   `json:"maxSpeed"`
-	AvgPower   *int      `json:"avgPower,omitempty"`
-	MaxPower   *int      `json:"maxPower,omitempty"`
-	AvgHR      *int      `json:"avgHr,omitempty"`
-	MaxHR      *int      `json:"maxHr,omitempty"`
-	AvgCadence *int      `json:"avgCadence,omitempty"`
-	MaxCadence *int      `json:"maxCadence,omitempty"`
-	Calories   int       `json:"calories"`
-	RouteID    string    `json:"routeId,omitempty"`
-	RouteName  string    `json:"routeName,omitempty"`
-	Samples    int       `json:"samples"`
-	FITFile    string    `json:"fitFile"`
-}
-
-func (m summaryMeta) summary() Summary {
-	return Summary{
-		ID: m.ID, Name: m.Name, StartedAt: m.StartedAt, TimeZone: m.TimeZone,
-		ElapsedMS: m.ElapsedMS, TimerMS: m.TimerMS, Distance: m.Distance,
-		Ascent: m.Ascent, Descent: m.Descent, AvgSpeed: m.AvgSpeed, MaxSpeed: m.MaxSpeed,
-		AvgPower: m.AvgPower, MaxPower: m.MaxPower, AvgHR: m.AvgHR, MaxHR: m.MaxHR,
-		AvgCadence: m.AvgCadence, MaxCadence: m.MaxCadence, Calories: m.Calories,
-		RouteID: m.RouteID, RouteName: m.RouteName, Samples: m.Samples, FITFile: m.FITFile,
-	}
-}
-
-// Store keeps rides as a summary plus a FIT file per ride. The mutex covers
-// the existence check and both writes, so two saves of the same browser
-// chosen ID cannot interleave.
+// Store keeps rides as a summary, a compact trace and a FIT file per ride.
+// The mutex covers the existence check and the writes, so two saves of the
+// same browser chosen ID cannot interleave.
 type Store struct {
 	dir string
 	mu  sync.Mutex
@@ -124,6 +85,13 @@ func (s *Store) Save(r *Ride) (Summary, error) {
 	if err != nil {
 		return Summary{}, fmt.Errorf("encode ride summary: %w", err)
 	}
+	var trace []byte
+	if sum.Trace != nil {
+		trace, err = json.Marshal(sum.Trace)
+		if err != nil {
+			return Summary{}, fmt.Errorf("encode ride trace: %w", err)
+		}
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,9 +109,21 @@ func (s *Store) Save(r *Ride) (Summary, error) {
 		}
 		warning = err
 	}
+	if trace != nil {
+		if err := writeFile(s.tracePath(id), trace); err != nil {
+			if !fsutil.Installed(err) {
+				_ = os.Remove(s.fitPath(id))
+				return Summary{}, err
+			}
+			if warning == nil {
+				warning = err
+			}
+		}
+	}
 	if err := writeFile(s.metaPath(id), meta); err != nil {
 		if !fsutil.Installed(err) {
 			_ = os.Remove(s.fitPath(id))
+			_ = os.Remove(s.tracePath(id))
 			return Summary{}, err
 		}
 		if warning == nil {
@@ -153,8 +133,9 @@ func (s *Store) Save(r *Ride) (Summary, error) {
 	return sum, warning
 }
 
-func (s *Store) metaPath(id string) string { return filepath.Join(s.dir, id+".json") }
-func (s *Store) fitPath(id string) string  { return filepath.Join(s.dir, id+".fit") }
+func (s *Store) metaPath(id string) string  { return filepath.Join(s.dir, id+".json") }
+func (s *Store) tracePath(id string) string { return filepath.Join(s.dir, id+".trace.json") }
+func (s *Store) fitPath(id string) string   { return filepath.Join(s.dir, id+".fit") }
 
 // ListDetailed returns all usable ride summaries, newest first, together
 // with the summary files that could not be read so the caller can report
@@ -183,16 +164,17 @@ func (s *Store) ListDetailed() (Listing, error) {
 			skipped = append(skipped, Skipped{ID: id, Reason: "unreadable"})
 			continue
 		}
-		var meta summaryMeta
-		if err := json.Unmarshal(data, &meta); err != nil {
+		var sum Summary
+		if err := json.Unmarshal(data, &sum); err != nil {
 			skipped = append(skipped, Skipped{ID: id, Reason: "invalid JSON"})
 			continue
 		}
-		if meta.ID != id {
+		if sum.ID != id {
 			skipped = append(skipped, Skipped{ID: id, Reason: "ID mismatch"})
 			continue
 		}
-		out = append(out, meta.summary())
+		sum.Trace = nil
+		out = append(out, sum)
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].StartedAt.Equal(out[j].StartedAt) {
@@ -211,7 +193,8 @@ func (s *Store) List() ([]Summary, error) {
 	return listing.Rides, err
 }
 
-// Get returns the summary of one ride.
+// Get returns the summary of one ride, including its trace. Rides saved
+// before the trace sidecar existed fall back to decoding their FIT file.
 func (s *Store) Get(id string) (Summary, error) {
 	if !ValidID(id) {
 		return Summary{}, ErrNotFound
@@ -227,7 +210,43 @@ func (s *Store) Get(id string) (Summary, error) {
 	if err := json.Unmarshal(data, &sum); err != nil {
 		return Summary{}, fmt.Errorf("ride %s is corrupt: %w", id, err)
 	}
+	if tr, err := s.Trace(id); err == nil {
+		sum.Trace = tr
+	} else if !errors.Is(err, ErrNotFound) {
+		return Summary{}, fmt.Errorf("ride %s trace: %w", id, err)
+	}
 	return sum, nil
+}
+
+// Trace returns the compact sample series of one ride. It prefers the trace
+// sidecar and decodes the FIT file for rides saved before the sidecar.
+func (s *Store) Trace(id string) (*Trace, error) {
+	if !ValidID(id) {
+		return nil, ErrNotFound
+	}
+	data, err := os.ReadFile(s.tracePath(id))
+	if err == nil {
+		var tr Trace
+		if err := json.Unmarshal(data, &tr); err != nil {
+			return nil, fmt.Errorf("ride %s trace is corrupt: %w", id, err)
+		}
+		return &tr, nil
+	}
+	if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("read ride trace: %w", err)
+	}
+	data, err = os.ReadFile(s.fitPath(id))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("read FIT file: %w", err)
+	}
+	tr, err := TraceFromFIT(data)
+	if err != nil {
+		return nil, fmt.Errorf("decode FIT file: %w", err)
+	}
+	return tr, nil
 }
 
 // MetaPath returns the path of a ride's summary file.
@@ -300,7 +319,7 @@ func (s *Store) Rename(id, raw string) (Summary, error) {
 	return sum, nil
 }
 
-// Delete removes a ride and its FIT file.
+// Delete removes a ride and its FIT and trace files.
 func (s *Store) Delete(id string) error {
 	if !ValidID(id) {
 		return ErrNotFound
@@ -318,6 +337,9 @@ func (s *Store) Delete(id string) error {
 	}
 	if err := os.Remove(s.fitPath(id)); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("delete FIT file: %w", err)
+	}
+	if err := os.Remove(s.tracePath(id)); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("delete trace file: %w", err)
 	}
 	return nil
 }

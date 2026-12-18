@@ -54,16 +54,23 @@ type Ride struct {
 	Events    []Event  `json:"events"`
 }
 
-// Trace is the compact per-sample series stored with a ride summary. Every
-// array is parallel to TS; a missing sensor reading is represented by null.
-// A series that has no readings at all is omitted.
+// Missing readings inside a Trace series. Validate bounds every reading to
+// a much smaller range, so these sentinels cannot collide with real data.
+const (
+	MissingInt   int16   = -32768
+	MissingFloat float32 = -1e9
+)
+
+// Trace is the compact per-sample series stored beside a ride summary. Every
+// array is parallel to TS; a missing sensor reading is MissingInt or
+// MissingFloat. A series that has no readings at all is omitted.
 type Trace struct {
-	TS      []int64    `json:"ts"`
-	Power   []*int     `json:"power,omitempty"`
-	HR      []*int     `json:"hr,omitempty"`
-	Cadence []*int     `json:"cadence,omitempty"`
-	Speed   []*float64 `json:"speed,omitempty"`
-	Grade   []*float64 `json:"grade,omitempty"`
+	TS      []int64   `json:"ts"`
+	Power   []int16   `json:"power,omitempty"`
+	HR      []int16   `json:"hr,omitempty"`
+	Cadence []int16   `json:"cadence,omitempty"`
+	Speed   []float32 `json:"speed,omitempty"`
+	Grade   []float32 `json:"grade,omitempty"`
 }
 
 // Summary is the stored description of a ride.
@@ -90,7 +97,9 @@ type Summary struct {
 	RouteName  string    `json:"routeName,omitempty"`
 	Samples    int       `json:"samples"`
 	FITFile    string    `json:"fitFile"`
-	Trace      *Trace    `json:"trace,omitempty"`
+	// Trace is loaded by Get and Summarize; listings leave it nil so they
+	// never decode sample arrays for rides they only show as rows.
+	Trace *Trace `json:"-"`
 }
 
 // Validate checks a ride for anything that would produce a corrupt file.
@@ -249,9 +258,10 @@ func Summarize(r *Ride, id string) (Summary, error) {
 	return s, nil
 }
 
-// buildTrace packs the sample series into parallel arrays. Series the rider
-// did not record are left nil, so a ride without a heart rate strap does not
-// spend space on an array of nulls.
+// buildTrace packs the sample series into value arrays. Series the rider did
+// not record are left nil, so a ride without a heart rate strap does not
+// spend space on an array of sentinels. The value slices keep one contiguous
+// allocation per series instead of one heap object per reading.
 func buildTrace(samples []Sample) *Trace {
 	if len(samples) == 0 {
 		return nil
@@ -261,41 +271,52 @@ func buildTrace(samples []Sample) *Trace {
 		tr.TS[i] = smp.TS
 		if smp.Power != nil {
 			if tr.Power == nil {
-				tr.Power = make([]*int, len(samples))
+				tr.Power = missingInts(len(samples))
 			}
-			v := *smp.Power
-			tr.Power[i] = &v
+			tr.Power[i] = int16(*smp.Power) //nolint:gosec // ride.Validate bounds power to -1000..5000.
 		}
 		if smp.HR != nil {
 			if tr.HR == nil {
-				tr.HR = make([]*int, len(samples))
+				tr.HR = missingInts(len(samples))
 			}
-			v := *smp.HR
-			tr.HR[i] = &v
+			tr.HR[i] = int16(*smp.HR) //nolint:gosec // ride.Validate bounds heart rate to 0..300.
 		}
 		if smp.Cadence != nil {
 			if tr.Cadence == nil {
-				tr.Cadence = make([]*int, len(samples))
+				tr.Cadence = missingInts(len(samples))
 			}
-			v := *smp.Cadence
-			tr.Cadence[i] = &v
+			tr.Cadence[i] = int16(*smp.Cadence) //nolint:gosec // ride.Validate bounds cadence to 0..300.
 		}
 		if smp.Speed != nil {
 			if tr.Speed == nil {
-				tr.Speed = make([]*float64, len(samples))
+				tr.Speed = missingFloats(len(samples))
 			}
-			v := *smp.Speed
-			tr.Speed[i] = &v
+			tr.Speed[i] = float32(*smp.Speed)
 		}
 		if smp.Grade != nil {
 			if tr.Grade == nil {
-				tr.Grade = make([]*float64, len(samples))
+				tr.Grade = missingFloats(len(samples))
 			}
-			v := *smp.Grade
-			tr.Grade[i] = &v
+			tr.Grade[i] = float32(*smp.Grade)
 		}
 	}
 	return tr
+}
+
+func missingInts(n int) []int16 {
+	out := make([]int16, n)
+	for i := range out {
+		out[i] = MissingInt
+	}
+	return out
+}
+
+func missingFloats(n int) []float32 {
+	out := make([]float32, n)
+	for i := range out {
+		out[i] = MissingFloat
+	}
+	return out
 }
 
 func defaultName(r *Ride) string {

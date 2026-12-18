@@ -193,29 +193,29 @@ func NewRideChart(tr ride.Trace) RideChart {
 	return c
 }
 
-func intValues(vals []*int, n int) []float64 {
+func intValues(vals []int16, n int) []float64 {
 	out := make([]float64, n)
 	for i := range out {
 		out[i] = math.NaN()
-		if i < len(vals) && vals[i] != nil {
-			out[i] = float64(*vals[i])
+		if i < len(vals) && vals[i] != ride.MissingInt {
+			out[i] = float64(vals[i])
 		}
 	}
 	return out
 }
 
-func floatValues(vals []*float64, n int) []float64 {
+func floatValues(vals []float32, n int) []float64 {
 	out := make([]float64, n)
 	for i := range out {
 		out[i] = math.NaN()
-		if i < len(vals) && vals[i] != nil {
-			out[i] = *vals[i]
+		if i < len(vals) && vals[i] != ride.MissingFloat {
+			out[i] = float64(vals[i])
 		}
 	}
 	return out
 }
 
-func speedValues(vals []*float64, n int) []float64 {
+func speedValues(vals []float32, n int) []float64 {
 	out := floatValues(vals, n)
 	for i := range out {
 		if !math.IsNaN(out[i]) {

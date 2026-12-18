@@ -8,8 +8,6 @@ import (
 	"niemandsland/internal/ride"
 )
 
-func ip(v int) *int         { return &v }
-func fp(v float64) *float64 { return &v }
 func rideTS(n int) []int64 {
 	out := make([]int64, n)
 	for i := range out {
@@ -21,11 +19,11 @@ func rideTS(n int) []int64 {
 func TestRideChartBuildsLanesAndBreaksMissingReadings(t *testing.T) {
 	tr := ride.Trace{
 		TS:      rideTS(3),
-		Power:   []*int{ip(200), nil, ip(220)},
-		HR:      []*int{ip(140), ip(142), ip(145)},
-		Cadence: []*int{ip(90), ip(90), ip(90)},
-		Speed:   []*float64{fp(10), fp(10), fp(10)},
-		Grade:   []*float64{fp(-3), fp(0), fp(5)},
+		Power:   []int16{200, ride.MissingInt, 220},
+		HR:      []int16{140, 142, 145},
+		Cadence: []int16{90, 90, 90},
+		Speed:   []float32{10, 10, 10},
+		Grade:   []float32{-3, 0, 5},
 	}
 	c := NewRideChart(tr)
 	if c.Empty {
@@ -62,7 +60,7 @@ func TestRideChartBuildsLanesAndBreaksMissingReadings(t *testing.T) {
 }
 
 func TestRideChartOmitsAbsentMetrics(t *testing.T) {
-	c := NewRideChart(ride.Trace{TS: rideTS(2), Power: []*int{ip(180), ip(190)}})
+	c := NewRideChart(ride.Trace{TS: rideTS(2), Power: []int16{180, 190}})
 	if len(c.Lanes) != 1 || c.Lanes[0].Key != "power" {
 		t.Fatalf("lanes = %+v", c.Lanes)
 	}
@@ -78,8 +76,8 @@ func TestRideChartHandlesEmptyAndSingleSampleTrace(t *testing.T) {
 	}
 	one := NewRideChart(ride.Trace{
 		TS:    []int64{1765560000000},
-		Power: []*int{ip(210)},
-		HR:    []*int{ip(150)},
+		Power: []int16{210},
+		HR:    []int16{150},
 	})
 	if one.Empty {
 		t.Fatal("single-sample chart is empty")
