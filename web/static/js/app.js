@@ -2270,10 +2270,16 @@
     render();
   }
 
+  function interactiveTarget(el) {
+    if (!el || typeof el.closest !== 'function') return false;
+    return !!el.closest('button, a[href], summary, [role="tab"]');
+  }
+
   function toggleFullscreen() {
     const active = document.fullscreenElement || document.webkitFullscreenElement;
-    const request = document.documentElement.requestFullscreen;
-    const exit = document.exitFullscreen;
+    const root = document.documentElement;
+    const request = root.requestFullscreen || root.webkitRequestFullscreen;
+    const exit = document.exitFullscreen || document.webkitExitFullscreen;
     try {
       if (active) {
         if (typeof exit === 'function') {
@@ -2281,7 +2287,7 @@
           if (p && typeof p.catch === 'function') p.catch(function () {});
         }
       } else if (typeof request === 'function') {
-        const p = request.call(document.documentElement);
+        const p = request.call(root);
         if (p && typeof p.catch === 'function') p.catch(function () {});
       }
     } catch (err) {
@@ -2290,7 +2296,7 @@
   }
 
   document.addEventListener('keydown', function (event) {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
     if (event.repeat || event.isComposing) return;
     const key = event.key;
     const isSpace = key === ' ' || key === 'Spacebar';
@@ -2303,6 +2309,9 @@
     if (modalLayerOpen() || rideToolsOpen()) return;
     if (typingTarget(event.target) || typingTarget(document.activeElement)) return;
     if (isSpace) {
+      // Space belongs to a focused control (Finish, Pause, a tab or a link);
+      // let its native activation run instead of hijacking it as pause.
+      if (interactiveTarget(event.target) || interactiveTarget(document.activeElement)) return;
       event.preventDefault();
       togglePauseByKey();
       return;

@@ -1054,7 +1054,10 @@ async function run() {
   check(await page.locator('#btn-start').textContent() === 'Resume', 'paused: Start becomes Resume');
   // Keyboard shortcuts: Space toggles pause/resume, the arrows step the
   // power adjustment, E opens the finish dialog and F asks for fullscreen.
-  await page.locator('#btn-start').focus();
+  // Shortcuts need no focused control; a focused button keeps its own keys.
+  await page.evaluate(function () {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  });
   await page.keyboard.press('Space');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   check(await page.locator('#btn-start').isDisabled(), 'Space resumes a paused ride');
@@ -1071,7 +1074,14 @@ async function run() {
     'ArrowUp and ArrowDown step the power adjustment by 10 W: ' + trimBeforeKeys + ' -> ' + trimPlus + ' -> ' + trimMinus);
   await page.click('[data-action="power-reset"]');
   check(await page.locator('[data-metric="powerTrim"]').textContent() === '0', 'Reset clears the keyboard adjustment');
-  await page.click('[data-action="power-minus"]');
+  await page.locator('[data-action="power-plus"]').focus();
+  await page.keyboard.press('Space');
+  check(await page.locator('[data-metric="powerTrim"]').textContent() === '+10',
+    'Space on a focused power button activates the button, not pause');
+  await page.click('[data-action="power-reset"]');
+  await page.evaluate(function () {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  });
   await page.evaluate(function () {
     window.__fsCalls = 0;
     document.documentElement.requestFullscreen = function () { window.__fsCalls++; return Promise.resolve(); };
