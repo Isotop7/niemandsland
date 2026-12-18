@@ -6,6 +6,7 @@
   'use strict';
 
   const $ = function (sel, root) { return (root || document).querySelector(sel); };
+  const $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
 
   // --- theme ---------------------------------------------------------------
 
@@ -30,26 +31,54 @@
   const modal = $('#settings-modal');
   const settingsBody = $('#settings-body');
   let modalOpener = null;
+  // Everything behind the dialog, made inert while it is open.
+  const pageShell = $$('body > *:not(.sprite):not(#boot):not(#toasts):not(.modal)');
 
   function openSettings() {
     if (!modal) return;
     modalOpener = document.activeElement;
     modal.hidden = false;
     modal.classList.add('is-active');
+    // Tab is trapped by script; inert also keeps a screen reader's virtual
+    // cursor inside the dialog.
+    pageShell.forEach(function (el) { el.inert = true; });
     if (settingsBody) {
-      window.htmx.ajax('GET', '/settings', { target: '#settings-body', swap: 'innerHTML' });
+      window.htmx.ajax('GET', '/settings', { target: '#settings-body', swap: 'innerHTML' }).then(function () {
+        const first = $('#settings-body input');
+        if (first) first.focus();
+      });
     }
-    const card = $('.modal-card', modal);
-    if (card) card.focus();
   }
 
   function closeSettings() {
     if (!modal || modal.hidden) return;
     modal.hidden = true;
     modal.classList.remove('is-active');
+    pageShell.forEach(function (el) { el.inert = false; });
     if (modalOpener && modalOpener.isConnected) modalOpener.focus();
     modalOpener = null;
   }
+
+  // Keep Tab inside the dialog while it is open, like the main page.
+  function trapTab(event) {
+    if (event.key !== 'Tab') return;
+    const container = event.currentTarget;
+    const focusable = $$('button, input, select, a[href]', container).filter(function (el) {
+      return !el.disabled && (el.checkVisibility ? el.checkVisibility({ visibilityProperty: true }) : el.offsetParent !== null);
+    });
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  if (modal) modal.addEventListener('keydown', trapTab);
 
   const openButton = $('[data-action="open-settings"]');
   if (openButton) openButton.addEventListener('click', openSettings);
