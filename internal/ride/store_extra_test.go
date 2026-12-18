@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -56,7 +57,7 @@ func TestStoreUnsyncedSummaryIsInstalledAndKeepsFIT(t *testing.T) {
 	r.ID = "20251212-172000-bbbb"
 	realWrite := writeFile
 	writeFile = func(path string, data []byte) error {
-		if filepath.Ext(path) == ".json" {
+		if filepath.Base(path) == r.ID+".json" {
 			if err := realWrite(path, data); err != nil {
 				return err
 			}
@@ -76,7 +77,7 @@ func TestStoreUnsyncedSummaryIsInstalledAndKeepsFIT(t *testing.T) {
 	if sum.ID != r.ID {
 		t.Errorf("summary ID = %q", sum.ID)
 	}
-	for _, name := range []string{r.ID + ".json", r.ID + ".fit"} {
+	for _, name := range []string{r.ID + ".json", r.ID + ".fit", r.ID + ".trace.json"} {
 		if _, statErr := os.Stat(filepath.Join(dir, name)); statErr != nil {
 			t.Errorf("installed file missing: %v", statErr)
 		}
@@ -97,7 +98,7 @@ func TestStoreFailedSummaryRemovesOrphanFIT(t *testing.T) {
 	r.ID = "20251212-172000-cccc"
 	realWrite := writeFile
 	writeFile = func(path string, data []byte) error {
-		if filepath.Ext(path) == ".json" {
+		if filepath.Base(path) == r.ID+".json" {
 			return errors.New("disk full")
 		}
 		return realWrite(path, data)
@@ -107,8 +108,10 @@ func TestStoreFailedSummaryRemovesOrphanFIT(t *testing.T) {
 	if _, err := st.Save(r); err == nil || fsutil.Installed(err) {
 		t.Fatalf("err = %v, want a pre-install failure", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, r.ID+".fit")); !os.IsNotExist(err) {
-		t.Errorf("orphan FIT left behind: %v", err)
+	for _, ext := range []string{".fit", ".trace.json"} {
+		if _, err := os.Stat(filepath.Join(dir, r.ID+ext)); !os.IsNotExist(err) {
+			t.Errorf("orphan %s left behind: %v", ext, err)
+		}
 	}
 }
 
@@ -153,6 +156,76 @@ func TestListDetailedReportsSkippedFiles(t *testing.T) {
 	}
 	if reasons["20251212-160200-0000"] != "missing start time" {
 		t.Errorf("zero start time reason = %q", reasons["20251212-160200-0000"])
+	}
+}
+
+func TestStorePersistsTraceSidecar(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := st.Save(sampleRide())
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := os.ReadFile(filepath.Join(dir, sum.ID+".json")) //nolint:gosec // Path is under the test's ride directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(meta), `"trace"`) {
+		t.Errorf("summary JSON must stay small without the trace:\n%s", meta)
+	}
+	trace, err := os.ReadFile(filepath.Join(dir, sum.ID+".trace.json")) //nolint:gosec // Path is under the test's ride directory.
+	if err != nil {
+		t.Fatalf("trace sidecar missing: %v", err)
+	}
+	if !strings.Contains(string(trace), `"power"`) {
+		t.Errorf("trace sidecar has no power series: %s", trace)
+	}
+	got, err := st.Get(sum.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Trace == nil || len(got.Trace.TS) != 10 || len(got.Trace.Power) != 10 || got.Trace.Power[0] != 200 {
+		t.Fatalf("stored trace = %+v", got.Trace)
+	}
+	listing, err := st.ListDetailed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Rides) != 1 || listing.Rides[0].Trace != nil {
+		t.Errorf("listing must not load sample traces: %+v", listing.Rides)
+	}
+	if err := st.Delete(sum.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, ext := range []string{".json", ".fit", ".trace.json"} {
+		if _, err := os.Stat(filepath.Join(dir, sum.ID+ext)); !os.IsNotExist(err) {
+			t.Errorf("%s left behind after delete: %v", ext, err)
+		}
+	}
+}
+
+func TestStoreGetDecodesOldFITWithoutTraceSidecar(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := st.Save(sampleRide())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, sum.ID+".trace.json")); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.Get(sum.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Trace == nil || len(got.Trace.TS) != 10 || len(got.Trace.Power) != 10 || got.Trace.Power[0] != 200 {
+		t.Fatalf("FIT fallback trace = %+v", got.Trace)
 	}
 }
 

@@ -14,7 +14,9 @@
   <link rel="stylesheet" href="/static/css/desk.css">
   <script src="/static/vendor/htmx.min.js" defer></script>
   <script src="/static/vendor/leaflet/leaflet.js" defer></script>
-  {{if not .HistoryPage}}
+  {{if or .HistoryPage .RidePage}}
+  <script src="/static/js/history.js" defer></script>
+  {{else}}
   <script src="/static/js/ftms.js" defer></script>
   <script src="/static/js/click.js" defer></script>
   <script src="/static/js/blelog.js" defer></script>
@@ -26,11 +28,9 @@
   <script src="/static/js/livechart.js" defer></script>
   <script src="/static/js/map.js" defer></script>
   <script src="/static/js/app.js" defer></script>
-  {{else}}
-  <script src="/static/js/history.js" defer></script>
   {{end}}
 </head>
-<body{{if .HistoryPage}} data-history="on"{{else}} data-ride="idle"{{end}}>
+<body{{if .HistoryPage}} data-history="on"{{else if .RidePage}} data-ride-page="on"{{else}} data-ride="idle"{{end}}>
   <a class="skip-link" href="#main">Skip to main content</a>
   <span id="boot" data-boot="{{.Boot}}" hidden></span>
 

@@ -37,6 +37,9 @@
     <span class="ride-name">{{.Name}}</span>
     <span class="ride-meta">{{km .Distance}} km · {{duration .TimerMS}} · {{deref .AvgPower}} W · {{deref .AvgHR}} bpm</span>
   </button>
+  <a class="button is-small" href="/rides/{{.ID}}" aria-label="View the trace of {{.Name}}">
+    <span>View</span>
+  </a>
   <a class="button is-small" href="/rides/{{.ID}}/fit" download aria-label="Download the FIT file of {{.Name}}">
     <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>FIT</span>
   </a>
@@ -63,6 +66,7 @@
 {{define "ride_card"}}
 <article class="ride-saved" role="status">
   <div><strong>Ride saved.</strong> {{km .Distance}} km in {{duration .TimerMS}}{{if .AvgPower}} at {{deref .AvgPower}} W{{end}}.</div>
+  <a class="button" href="/rides/{{.ID}}">View ride</a>
   <a class="button is-primary" href="/rides/{{.ID}}/fit" download>
     <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download FIT file</span>
   </a>

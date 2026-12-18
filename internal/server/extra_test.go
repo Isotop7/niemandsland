@@ -23,6 +23,68 @@ func settingsForm(brouter string) url.Values {
 	}
 }
 
+func TestRideDetailPage(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := newTestAppIn(t, dir)
+	resp, body := postRide(t, srv, ridePayload())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("save ride: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	var saved struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &saved); err != nil {
+		t.Fatalf("save reply: %v\n%s", err, body)
+	}
+
+	pageResp := do(t, srv, http.MethodGet, "/rides/"+saved.ID, nil)
+	if pageResp.StatusCode != http.StatusOK {
+		t.Fatalf("ride page: HTTP %d", pageResp.StatusCode)
+	}
+	page := read(t, pageResp)
+	for _, want := range []string{
+		"Evening ride",
+		`data-ride-page="on"`,
+		`class="ride-chart-svg"`,
+		`id="ride-chart-title"`,
+		`class="live-lane is-power"`,
+		`class="live-lane is-hr"`,
+		`class="live-lane is-cadence"`,
+		`class="live-lane is-speed"`,
+		`class="live-lane is-grade"`,
+		`class="live-line is-power"`,
+		`/rides/` + saved.ID + `/fit`,
+		`/static/js/history.js`,
+		"Download FIT",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("ride page lacks %q", want)
+		}
+	}
+	if strings.Contains(page, `/static/js/app.js`) {
+		t.Error("ride page must not load the ride engine and Bluetooth scripts")
+	}
+
+	list := read(t, do(t, srv, http.MethodGet, "/history", nil))
+	if !strings.Contains(list, `href="/rides/`+saved.ID+`"`) {
+		t.Errorf("history list has no link to the ride detail page:\n%s", list)
+	}
+
+	// Older rides have no trace sidecar; the detail page decodes the FIT.
+	if err := os.Remove(filepath.Join(dir, "rides", saved.ID+".trace.json")); err != nil {
+		t.Fatal(err)
+	}
+	fallback := read(t, do(t, srv, http.MethodGet, "/rides/"+saved.ID, nil))
+	if !strings.Contains(fallback, `class="live-line is-power"`) {
+		t.Errorf("detail page did not fall back to the FIT trace")
+	}
+
+	missing := do(t, srv, http.MethodGet, "/rides/20251212-160000-zzzz", nil)
+	if missing.StatusCode != http.StatusNotFound {
+		t.Errorf("missing ride page: HTTP %d", missing.StatusCode)
+	}
+}
+
 func TestHistoryPage(t *testing.T) {
 	srv, _ := newTestApp(t)
 	resp, body := postRide(t, srv, ridePayload())

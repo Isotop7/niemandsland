@@ -59,6 +59,25 @@ type Ride struct {
 	Events    []Event  `json:"events"`
 }
 
+// Missing readings inside a Trace series. Validate bounds every reading to
+// a much smaller range, so these sentinels cannot collide with real data.
+const (
+	MissingInt   int16   = -32768
+	MissingFloat float32 = -1e9
+)
+
+// Trace is the compact per-sample series stored beside a ride summary. Every
+// array is parallel to TS; a missing sensor reading is MissingInt or
+// MissingFloat. A series that has no readings at all is omitted.
+type Trace struct {
+	TS      []int64   `json:"ts"`
+	Power   []int16   `json:"power,omitempty"`
+	HR      []int16   `json:"hr,omitempty"`
+	Cadence []int16   `json:"cadence,omitempty"`
+	Speed   []float32 `json:"speed,omitempty"`
+	Grade   []float32 `json:"grade,omitempty"`
+}
+
 // Summary is the stored description of a ride.
 type Summary struct {
 	ID         string    `json:"id"`
@@ -83,6 +102,9 @@ type Summary struct {
 	RouteName  string    `json:"routeName,omitempty"`
 	Samples    int       `json:"samples"`
 	FITFile    string    `json:"fitFile"`
+	// Trace is loaded by Get and Summarize; listings leave it nil so they
+	// never decode sample arrays for rides they only show as rows.
+	Trace *Trace `json:"-"`
 }
 
 // Validate checks a ride for anything that would produce a corrupt file.
@@ -260,7 +282,69 @@ func Summarize(r *Ride, id string) (Summary, error) {
 		// roughly one kilocalorie per watt-hour.
 		s.Calories = int(math.Round(float64(*s.AvgPower) * float64(timer) / 3600000))
 	}
+	s.Trace = buildTrace(samples)
 	return s, nil
+}
+
+// buildTrace packs the sample series into value arrays. Series the rider did
+// not record are left nil, so a ride without a heart rate strap does not
+// spend space on an array of sentinels. The value slices keep one contiguous
+// allocation per series instead of one heap object per reading.
+func buildTrace(samples []Sample) *Trace {
+	if len(samples) == 0 {
+		return nil
+	}
+	tr := &Trace{TS: make([]int64, len(samples))}
+	for i, smp := range samples {
+		tr.TS[i] = smp.TS
+		if smp.Power != nil {
+			if tr.Power == nil {
+				tr.Power = missingInts(len(samples))
+			}
+			tr.Power[i] = int16(*smp.Power) //nolint:gosec // ride.Validate bounds power to -1000..5000.
+		}
+		if smp.HR != nil {
+			if tr.HR == nil {
+				tr.HR = missingInts(len(samples))
+			}
+			tr.HR[i] = int16(*smp.HR) //nolint:gosec // ride.Validate bounds heart rate to 0..300.
+		}
+		if smp.Cadence != nil {
+			if tr.Cadence == nil {
+				tr.Cadence = missingInts(len(samples))
+			}
+			tr.Cadence[i] = int16(*smp.Cadence) //nolint:gosec // ride.Validate bounds cadence to 0..300.
+		}
+		if smp.Speed != nil {
+			if tr.Speed == nil {
+				tr.Speed = missingFloats(len(samples))
+			}
+			tr.Speed[i] = float32(*smp.Speed)
+		}
+		if smp.Grade != nil {
+			if tr.Grade == nil {
+				tr.Grade = missingFloats(len(samples))
+			}
+			tr.Grade[i] = float32(*smp.Grade)
+		}
+	}
+	return tr
+}
+
+func missingInts(n int) []int16 {
+	out := make([]int16, n)
+	for i := range out {
+		out[i] = MissingInt
+	}
+	return out
+}
+
+func missingFloats(n int) []float32 {
+	out := make([]float32, n)
+	for i := range out {
+		out[i] = MissingFloat
+	}
+	return out
 }
 
 func defaultName(r *Ride) string {

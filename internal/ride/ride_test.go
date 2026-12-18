@@ -98,6 +98,120 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
+func TestSummarizeStoresCompactTrace(t *testing.T) {
+	r := sampleRide()
+	r.Samples[5].Power = nil
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Trace == nil {
+		t.Fatal("summary has no trace")
+	}
+	if len(s.Trace.TS) != 10 || len(s.Trace.Power) != 10 || len(s.Trace.HR) != 10 ||
+		len(s.Trace.Cadence) != 10 || len(s.Trace.Speed) != 10 || len(s.Trace.Grade) != 10 {
+		t.Fatalf("trace lengths = ts %d power %d hr %d cadence %d speed %d grade %d",
+			len(s.Trace.TS), len(s.Trace.Power), len(s.Trace.HR), len(s.Trace.Cadence),
+			len(s.Trace.Speed), len(s.Trace.Grade))
+	}
+	if s.Trace.TS[0] != baseMS || s.Trace.TS[9] != baseMS+9000 {
+		t.Errorf("timestamps = %d … %d", s.Trace.TS[0], s.Trace.TS[9])
+	}
+	if s.Trace.Power[4] != 200 {
+		t.Errorf("power before gap = %d", s.Trace.Power[4])
+	}
+	if s.Trace.Power[5] != MissingInt {
+		t.Errorf("missing power = %d, want MissingInt", s.Trace.Power[5])
+	}
+	if s.Trace.Power[6] != 200 {
+		t.Errorf("power after gap = %d", s.Trace.Power[6])
+	}
+	if s.Trace.HR[5] != 160 {
+		t.Errorf("heart rate at peak = %d", s.Trace.HR[5])
+	}
+}
+
+func TestSummarizeOmitsAbsentTraceSeries(t *testing.T) {
+	r := sampleRide()
+	for i := range r.Samples {
+		r.Samples[i].Power = nil
+		r.Samples[i].HR = nil
+		r.Samples[i].Speed = nil
+		r.Samples[i].Grade = nil
+	}
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Trace == nil {
+		t.Fatal("summary has no trace")
+	}
+	if s.Trace.Power != nil || s.Trace.HR != nil || s.Trace.Speed != nil || s.Trace.Grade != nil {
+		t.Errorf("absent sensors kept arrays: %+v", s.Trace)
+	}
+	if len(s.Trace.TS) != 10 || len(s.Trace.Cadence) != 10 {
+		t.Errorf("present series missing: ts %d cadence %d", len(s.Trace.TS), len(s.Trace.Cadence))
+	}
+}
+
+func TestTraceFromFIT(t *testing.T) {
+	r := sampleRide()
+	r.Samples[5].Power = nil
+	r.Samples[5].HR = nil
+	r.Samples[5].Speed = nil
+	r.Samples[5].Grade = nil
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := EncodeFIT(r, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := TraceFromFIT(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.TS) != 10 || tr.TS[0] != baseMS || tr.TS[9] != baseMS+9000 {
+		t.Fatalf("timestamps = %v", tr.TS)
+	}
+	if len(tr.Power) != 10 || tr.Power[0] != 200 || tr.Power[5] != MissingInt || tr.Power[9] != 200 {
+		t.Errorf("power = %v", tr.Power)
+	}
+	if len(tr.HR) != 10 || tr.HR[0] != 140 || tr.HR[5] != MissingInt || tr.HR[9] != 140 {
+		t.Errorf("heart rate = %v", tr.HR)
+	}
+	if len(tr.Cadence) != 10 || tr.Cadence[0] != 90 {
+		t.Errorf("cadence = %v", tr.Cadence)
+	}
+	if len(tr.Speed) != 10 || tr.Speed[0] != 8 || tr.Speed[5] != MissingFloat {
+		t.Errorf("speed = %v", tr.Speed)
+	}
+	if len(tr.Grade) != 10 || tr.Grade[0] != 2 || tr.Grade[5] != MissingFloat {
+		t.Errorf("grade = %v", tr.Grade)
+	}
+}
+
+func TestTraceFromFITRejectsCorruptFiles(t *testing.T) {
+	r := sampleRide()
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := EncodeFIT(r, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := append([]byte(nil), data...)
+	bad[len(bad)-1] ^= 0xFF
+	if _, err := TraceFromFIT(bad); err == nil {
+		t.Error("corrupt FIT CRC accepted")
+	}
+	if _, err := TraceFromFIT(data[:len(data)-1]); err == nil {
+		t.Error("truncated FIT accepted")
+	}
+}
+
 func TestSummarizeClampsTinyMovingTime(t *testing.T) {
 	// A timer under a second with 72 m recorded would otherwise report an
 	// average speed of 72 m/s or more in the stored summary.
@@ -610,9 +724,12 @@ func TestStore(t *testing.T) {
 	if err := st.Delete(first.ID); !errors.Is(err, ErrNotFound) {
 		t.Errorf("second delete: %v", err)
 	}
-	// The second ride (summary + FIT) plus the two junk files.
-	if entries, _ := os.ReadDir(dir); len(entries) != 4 {
-		t.Errorf("directory holds %d entries after delete, want 4", len(entries))
+	if _, err := os.Stat(filepath.Join(dir, first.ID+".trace.json")); !os.IsNotExist(err) {
+		t.Errorf("trace sidecar left behind after delete: %v", err)
+	}
+	// The second ride (summary + FIT + trace) plus the two junk files.
+	if entries, _ := os.ReadDir(dir); len(entries) != 5 {
+		t.Errorf("directory holds %d entries after delete, want 5", len(entries))
 	}
 }
 
