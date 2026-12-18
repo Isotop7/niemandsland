@@ -24,9 +24,19 @@
   }
 
   /* The desk is a planning screen, not a status board: the chips keep their
-     names but drop the long connection state. */
+     names but drop the long connection state. The two Click chips have to
+     share one row with the rest, so the chips are a little tighter here. */
   body[data-ride="idle"] .device-state {
     display: none;
+  }
+
+  body[data-ride="idle"] .devices {
+    gap: 6px;
+  }
+
+  body[data-ride="idle"] .device {
+    gap: 6px;
+    padding-left: 10px;
   }
 
   body[data-ride="idle"] .page {
