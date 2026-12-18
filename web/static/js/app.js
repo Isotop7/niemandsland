@@ -42,6 +42,17 @@
     (metricEls[name] = metricEls[name] || []).push(el);
   });
 
+  // Each tile is keyed by the primary metric of its value cell; the strip
+  // hides a tile whose primary value is absent.
+  const tileEls = [];
+  $$('.tiles .tile').forEach(function (tile) {
+    const num = $('.tile-value .num', tile);
+    if (num && num.dataset.metric) {
+      tileEls.push({ el: tile, metric: num.dataset.metric, route: tile.classList.contains('is-route') });
+    }
+  });
+  const tileNames = tileEls.map(function (tile) { return tile.metric; });
+
   function setMetric(name, value) {
     const list = metricEls[name];
     if (!list) return;
@@ -1019,30 +1030,44 @@
     const s = Ride.getState();
     const previousStatus = document.body.dataset.ride;
     if (previousStatus === 'idle' && s.status !== 'idle') chartView = null;
-    setMetric('power', int(s.live.power));
-    setMetric('avgPower', int(s.avgPower));
-    setMetric('maxPower', int(s.maxPower));
+    const metrics = {
+      power: int(s.live.power),
+      avgPower: int(s.avgPower),
+      maxPower: int(s.maxPower),
+      heartRate: int(s.live.hr),
+      avgHr: int(s.avgHr),
+      maxHr: int(s.maxHr),
+      cadence: int(s.live.cadence),
+      avgCadence: int(s.avgCadence),
+      maxCadence: int(s.maxCadence),
+      speed: one(s.live.speed),
+      avgSpeed: one(s.avgSpeed == null ? null : s.avgSpeed * 3.6),
+      distance: two(s.dist / 1000),
+      routeLength: s.length ? one(s.length / 1000) : null,
+      progress: s.length ? Math.round(SIM.clamp(s.dist / s.length, 0, 1) * 100) + ' %' : null,
+      time: SIM.formatDuration(s.timerMs),
+      eta: s.remaining > 0 && s.avgSpeed > 0.5 ? SIM.formatDuration(s.remaining / s.avgSpeed * 1000) : null,
+      grade: signed(s.targetGrade),
+      ele: int(s.ele),
+      // A free or ERG ride has no distance left to its route.
+      remaining: s.mode === 'route' && s.route ? one(s.remaining / 1000) : null,
+      climbLeft: int(s.climbLeft),
+      ergTarget: s.ergTarget,
+      resTarget: one(s.resistance),
+    };
+    Object.keys(metrics).forEach(function (name) { setMetric(name, metrics[name]); });
     renderPowerZone(s);
-    setMetric('heartRate', int(s.live.hr));
-    setMetric('avgHr', int(s.avgHr));
-    setMetric('maxHr', int(s.maxHr));
-    setMetric('cadence', int(s.live.cadence));
-    setMetric('avgCadence', int(s.avgCadence));
-    setMetric('maxCadence', int(s.maxCadence));
-    setMetric('speed', one(s.live.speed));
-    setMetric('avgSpeed', one(s.avgSpeed == null ? null : s.avgSpeed * 3.6));
-    setMetric('distance', two(s.dist / 1000));
-    setMetric('routeLength', s.length ? one(s.length / 1000) : null);
-    setMetric('progress', s.length ? Math.round(SIM.clamp(s.dist / s.length, 0, 1) * 100) + ' %' : null);
-    setMetric('time', SIM.formatDuration(s.timerMs));
-    setMetric('eta', s.remaining > 0 && s.avgSpeed > 0.5 ? SIM.formatDuration(s.remaining / s.avgSpeed * 1000) : null);
-    setMetric('grade', signed(s.targetGrade));
-    setMetric('ele', int(s.ele));
-    // A free or ERG ride has no distance left to its route.
-    setMetric('remaining', s.mode === 'route' && s.route ? one(s.remaining / 1000) : null);
-    setMetric('climbLeft', int(s.climbLeft));
-    setMetric('ergTarget', s.ergTarget);
-    setMetric('resTarget', one(s.resistance));
+    // At rest the desk shows the four sensor cells alone. While riding a tile
+    // without a primary value gives its space to the others; it comes back as
+    // soon as the state has something to show.
+    const idle = s.status === 'idle';
+    const visible = SIM.tileVisibility(metrics, tileNames);
+    for (let i = 0; i < tileEls.length; i++) {
+      const tile = tileEls[i];
+      if (!idle && !Object.prototype.hasOwnProperty.call(visible, tile.metric)) continue;
+      const hide = idle ? tile.route : !visible[tile.metric];
+      if (tile.el.hidden !== hide) tile.el.hidden = hide;
+    }
 
     if (Number(ergRange.value) !== s.ergTarget) {
       ergRange.value = s.ergTarget;

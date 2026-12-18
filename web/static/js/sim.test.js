@@ -326,3 +326,45 @@ test('power zones use the fixed Coggan boundaries', () => {
   assert.equal(SIM.powerZone(null, ftp), null);
   assert.equal(SIM.powerZone(-10, ftp), null);
 });
+
+test('tile visibility follows the primary metric', () => {
+  // A free ride without a strap and without a route: grade and to-go have
+  // no value, while distance and time carry a zero and stay.
+  const free = SIM.tileVisibility({
+    power: '0',
+    heartRate: null,
+    cadence: '0',
+    speed: '0.0',
+    grade: null,
+    distance: '0.00',
+    remaining: null,
+    time: '0:00',
+  });
+  assert.equal(free.power, true);
+  assert.equal(free.heartRate, false);
+  assert.equal(free.cadence, true);
+  assert.equal(free.speed, true);
+  assert.equal(free.grade, false);
+  assert.equal(free.distance, true);
+  assert.equal(free.remaining, false);
+  assert.equal(free.time, true);
+  // A value that comes in brings its tile back; an empty string hides it.
+  const tileNames = Object.keys(free);
+  const riding = SIM.tileVisibility({
+    heartRate: '142',
+    grade: '+3.2',
+    distance: '0.02',
+    remaining: '12.0',
+    time: '0:01',
+  }, tileNames);
+  assert.equal(riding.heartRate, true);
+  assert.equal(riding.grade, true);
+  assert.equal(riding.remaining, true);
+  assert.equal(riding.time, true);
+  assert.equal(riding.power, false);
+  assert.equal(riding.cadence, false);
+  assert.equal(riding.speed, false);
+  assert.equal(SIM.tileVisibility({ time: '' }).time, false);
+  assert.equal(SIM.tileVisibility(null).distance, undefined);
+  assert.equal(SIM.tileVisibility(null, ['distance']).distance, false);
+});

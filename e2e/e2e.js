@@ -306,9 +306,9 @@ async function rideFit(page, label, want) {
   check(result.dotRound === null || Math.abs(parseFloat(result.dotRound) - parseFloat(result.dotRound.split('x')[1])) <= 1, label + ': the cursor dot stays round ' + result.dotRound);
 }
 
-// A landscape phone keeps the eight metrics in one row, with the profile
-// and map beside each other and the Control panel reachable above the
-// fixed ride bar.
+// A landscape phone keeps the metrics with a value in one row, filling the
+// strip, with the profile and map beside each other and the Control panel
+// reachable above the fixed ride bar.
 async function landscapeRide(page, label) {
   const result = await page.evaluate(function () {
     const shown = function (el) {
@@ -317,6 +317,18 @@ async function landscapeRide(page, label) {
     const tiles = Array.from(document.querySelectorAll('.tiles .tile')).filter(shown);
     const tops = tiles.map(function (el) { return Math.round(el.getBoundingClientRect().top); });
     const metrics = Array.from(document.querySelectorAll('.tiles [data-metric]')).filter(shown);
+    // Every shown tile carries a primary value, not a placeholder dash.
+    const blanks = tiles.filter(function (tile) {
+      const num = tile.querySelector('.tile-value .num');
+      const text = num ? num.textContent.trim() : '';
+      return !text || text === '–';
+    }).map(function (tile) {
+      const num = tile.querySelector('.tile-value .num');
+      return num ? num.dataset.metric : 'tile';
+    });
+    // The shown tiles fill the strip flush to its right edge.
+    const strip = document.querySelector('.tiles').getBoundingClientRect();
+    const rightGap = tiles.length ? strip.right - tiles[tiles.length - 1].getBoundingClientRect().right : null;
     const out = [];
     for (const el of metrics) {
       const r = el.getBoundingClientRect();
@@ -334,6 +346,8 @@ async function landscapeRide(page, label) {
     const bar = document.querySelector('.ride-actions').getBoundingClientRect();
     return {
       tiles: tiles.length,
+      blanks: blanks,
+      rightGap: rightGap,
       oneRow: tops.length > 0 && Math.max.apply(null, tops) - Math.min.apply(null, tops) <= 1,
       metricsOut: out,
       sideBySide: !!chart && !!map && chart.right <= map.left + 1 && chart.width > 0 && map.height > 0,
@@ -341,11 +355,52 @@ async function landscapeRide(page, label) {
       controlUnderBar: control.bottom - bar.top,
     };
   });
-  if (result.tiles !== 8) check(false, label + ': all eight metrics are shown ' + JSON.stringify(result));
+  check(result.tiles === 8 && result.blanks.length === 0, label + ': all eight metrics are shown with values ' + JSON.stringify(result));
+  check(result.rightGap != null && Math.abs(result.rightGap) <= 1, label + ': the shown tiles fill the strip ' + JSON.stringify(result));
   check(result.oneRow, label + ': the metrics share one row ' + JSON.stringify(result));
   check(result.metricsOut.length === 0, label + ': every metric is in view ' + JSON.stringify(result));
   check(result.sideBySide && result.mapHeight >= 100, label + ': the chart and map share one row ' + JSON.stringify(result));
   check(result.controlUnderBar <= 1, label + ': the ride bar does not cover the Control panel ' + JSON.stringify(result));
+}
+
+// A portrait phone or tablet wraps the eight metrics four per row, with each
+// row filling the strip.
+async function portraitRide(page, label) {
+  const result = await page.evaluate(function () {
+    const shown = function (el) {
+      return !!(el && !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none');
+    };
+    const strip = document.querySelector('.tiles').getBoundingClientRect();
+    const tiles = Array.from(document.querySelectorAll('.tiles .tile')).filter(shown);
+    const rows = {};
+    tiles.forEach(function (tile) {
+      const r = tile.getBoundingClientRect();
+      const key = Math.round(r.top);
+      (rows[key] = rows[key] || []).push(r);
+    });
+    const list = Object.keys(rows).map(Number).sort(function (a, b) { return a - b; })
+      .map(function (key) { return rows[key]; });
+    return {
+      tiles: tiles.length,
+      rows: list.map(function (row) {
+        const widths = row.map(function (r) { return r.width; });
+        return {
+          count: row.length,
+          left: Math.round(row[0].left - strip.left),
+          right: Math.round(strip.right - row[row.length - 1].right),
+          spread: Math.round(Math.max.apply(null, widths) - Math.min.apply(null, widths)),
+        };
+      }),
+    };
+  });
+  check(result.tiles === 8, label + ': all eight metrics are shown ' + JSON.stringify(result));
+  check(result.rows.length === 2 && result.rows.every(function (row) { return row.count === 4; }),
+    label + ': the metrics wrap four per row ' + JSON.stringify(result));
+  check(result.rows.every(function (row) {
+    return Math.abs(row.left - 1) <= 1 && Math.abs(row.right - 1) <= 1;
+  }), label + ': each row fills the strip ' + JSON.stringify(result));
+  check(result.rows.every(function (row) { return row.spread <= 1; }),
+    label + ': tiles in a row share one width ' + JSON.stringify(result));
 }
 
 // The summary dialog's actions must be reachable on a short viewport,
@@ -414,6 +469,14 @@ async function deskFit(page, label, want) {
       const svg = chartEl.querySelector('svg');
       chartFill = svg ? Math.round(inner - svg.getBoundingClientRect().height) : null;
     }
+    const tiles = Array.from(document.querySelectorAll('.tiles .tile'))
+      .filter(function (el) {
+        return !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none';
+      })
+      .map(function (el) {
+        const num = el.querySelector('.tile-value .num');
+        return num ? num.dataset.metric : 'tile';
+      });
     const map = box('#route-map');
     const heads = Array.from(document.querySelectorAll('[data-sheet] > summary'))
       .filter(function (el) { return el.getClientRects().length; })
@@ -427,6 +490,7 @@ async function deskFit(page, label, want) {
       control: inside('#control'),
       tray: inside('.desk-tray'),
       heads: heads,
+      tiles: tiles,
       metricsOut: metricsOut,
       chartFill: chartFill,
       mapHeight: map ? Math.round(map.height) : null,
@@ -436,6 +500,7 @@ async function deskFit(page, label, want) {
   check(result.scroll <= 1 && result.scrollY === 0, label + ': the desk does not scroll ' + JSON.stringify(result));
   check([result.route, result.planner, result.control, result.tray].every(function (v) { return v === null || v <= 1; }), label + ': the workspace is inside the viewport ' + JSON.stringify(result));
   check(result.heads.every(function (h) { return h >= 43.5; }), label + ': every tray header is a touch target');
+  check(result.tiles.join(',') === 'power,heartRate,cadence,speed', label + ': the idle desk shows the sensor cells alone ' + JSON.stringify(result.tiles));
   check(result.metricsOut.length === 0, label + ': every live readout is in view ' + JSON.stringify(result.metricsOut));
   check(result.cut.length === 0, label + ': nothing is cut off ' + JSON.stringify(result.cut));
   if (want.chart) check(result.chartFill !== null && Math.abs(result.chartFill) <= 1, label + ': the profile fills its cell ' + JSON.stringify(result.chartFill));
@@ -1588,6 +1653,7 @@ async function run() {
     await page.screenshot({ path: path.join(SHOTS, '05-' + vp.name + '-viewport.png') });
     await layoutAudit(page, vp.name);
     if (vp.name === 'nexus4-landscape') await landscapeRide(page, vp.name + ' riding');
+    else if (vp.width < 1024 && vp.height > 480) await portraitRide(page, vp.name + ' riding');
     // Only the two-column layout promises to fit the screen.
     await page.evaluate(function () { document.getElementById('ble-log-toggle').click(); });
     if (vp.width >= 1024) {
@@ -1661,12 +1727,42 @@ async function run() {
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
   await page.click('#tab-free');
+  await page.click('#pane-free [data-profile="manual"]');
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   await page.waitForTimeout(2500);
   check(await page.locator('#live-chart').isVisible(), 'a free ride without a route shows the live chart');
   check(await page.locator('#route-result').isHidden(), 'the empty route placeholder gives way to the live chart');
   check(await page.locator('#live-chart .live-lane').count() >= 2, 'the no-route live chart has the available lanes');
+  // No route and no heart rate strap: the tiles with no value drop out and
+  // the shown ones widen to fill the strip.
+  const stripFit = await page.evaluate(function () {
+    const visible = function (el) {
+      return !!(el && !el.closest('[hidden]') && el.getClientRects().length && getComputedStyle(el).display !== 'none');
+    };
+    const strip = document.querySelector('.tiles').getBoundingClientRect();
+    const tiles = Array.from(document.querySelectorAll('.tiles .tile')).filter(visible);
+    const blanks = [];
+    for (const tile of tiles) {
+      const num = tile.querySelector('.tile-value .num');
+      const text = num ? num.textContent.trim() : '';
+      if (!text || text === '–') blanks.push(num ? num.dataset.metric : 'tile');
+    }
+    const hidden = Array.from(document.querySelectorAll('.tiles .tile'))
+      .filter(function (tile) { return !visible(tile); })
+      .map(function (tile) { const num = tile.querySelector('.tile-value .num'); return num ? num.dataset.metric : 'tile'; });
+    return {
+      tiles: tiles.length,
+      blanks: blanks,
+      hidden: hidden,
+      rightGap: tiles.length ? Math.round(strip.right - tiles[tiles.length - 1].getBoundingClientRect().right) : null,
+    };
+  });
+  check(stripFit.tiles > 0 && stripFit.blanks.length === 0, 'no shown tile is empty: ' + JSON.stringify(stripFit));
+  check(stripFit.hidden.indexOf('heartRate') >= 0 && stripFit.hidden.indexOf('grade') >= 0 && stripFit.hidden.indexOf('remaining') >= 0,
+    'tiles without a value are hidden: ' + JSON.stringify(stripFit));
+  check(stripFit.rightGap !== null && Math.abs(stripFit.rightGap) <= 1,
+    'the shown tiles fill the strip flush right: ' + JSON.stringify(stripFit));
   const soloFit = await page.evaluate(function () {
     const live = document.querySelector('#live-chart').getBoundingClientRect();
     const panel = document.querySelector('#route-panel').getBoundingClientRect();

@@ -243,6 +243,23 @@
     return h > 0 ? h + ':' + two(m) + ':' + two(s) : m + ':' + two(s);
   }
 
+  /*
+   * Which tiles have a value to show. A tile hides while its primary metric
+   * is null or empty; Distance and Time carry a formatted zero in every
+   * state, so they stay, and a tile returns as soon as the state feeds it a
+   * value. Without an explicit list the metrics' own keys are checked.
+   */
+  function tileVisibility(metrics, names) {
+    const visible = {};
+    const list = names || Object.keys(metrics || {});
+    for (let i = 0; i < list.length; i++) {
+      const name = list[i];
+      const value = metrics ? metrics[name] : null;
+      visible[name] = value != null && value !== '';
+    }
+    return visible;
+  }
+
   return {
     virtualSpeed: virtualSpeed,
     referenceSpeed: referenceSpeed,
@@ -259,6 +276,7 @@
     climb: climb,
     powerZone: powerZone,
     formatDuration: formatDuration,
+    tileVisibility: tileVisibility,
     clamp: clamp,
     lerp: lerp,
   };
