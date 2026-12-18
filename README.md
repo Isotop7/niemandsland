@@ -11,9 +11,11 @@
   <a href="https://github.com/Isotop7/niemandsland/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Isotop7/niemandsland" alt="License: MIT"></a>
 </p>
 
-Bike home trainer controller for browser. Plan route, ride it on smart trainer that follow route gradient, keep ride as FIT file for Strava. No game layer: route profile, live numbers, recording.
+A bike trainer controller for the browser. Plan a route, ride its gradient on a smart trainer over Web Bluetooth, and keep the ride as a FIT file for Strava. No game layer: route profile, live numbers, recording.
 
-Built for Van Rysel D100, but speaks standard Bluetooth Fitness Machine Service, so any FTMS trainer work.
+- No account, no subscription. BRouter and Photon are free services and need no API key.
+- Your rides, routes and settings stay in a local `data` directory on your own machine.
+- Built for the Van Rysel D100, but it speaks the standard Bluetooth Fitness Machine Service, so any FTMS trainer works.
 
 ## Screenshots
 
@@ -70,12 +72,15 @@ Dark left to light right: the desktop ride view in both themes.
 
 ## Requirements
 
-- Go 1.27.5 or newer. Server uses only standard library.
-- Node 22 or newer, only for the JavaScript tests and E2E tooling.
-- Chromium-based browser: Chrome, Edge or Opera on computer or Android phone. Web Bluetooth not exist in Firefox or Safari. On Linux still experimental: enable `chrome://flags/#enable-experimental-web-platform-features`.
-- Trainer with Bluetooth FTMS, plus Bluetooth heart rate strap if want heart rate in recording.
+- Go 1.27.5 or newer, or Docker. The server uses only the standard library.
+- Chromium-based browser on a computer or an Android phone: Chrome, Edge or Opera. Web Bluetooth does not exist in Firefox or Safari. On Linux it is still experimental: enable `chrome://flags/#enable-experimental-web-platform-features`.
+- Trainer with Bluetooth FTMS, plus a Bluetooth heart rate strap if you want heart rate in the recording.
+
+Go development tools (Node 22, ESLint, Playwright) are only needed for tests and the browser test; see [Development](docs/development.md).
 
 ## Quick start
+
+With Go:
 
 ```sh
 task run
@@ -83,7 +88,14 @@ task run
 
 Same as `go run ./cmd/niemandsland`. Then open <https://127.0.0.1:8443>.
 
-First start create self-signed certificate in `data/tls`, so browser show warning once: choose *Advanced*, then *Proceed*. App serve HTTPS only, because Web Bluetooth need secure page.
+With Docker (image is `linux/amd64` so far):
+
+```sh
+docker pull ghcr.io/isotop7/niemandsland:latest
+docker run --rm -p 8443:8443 -v "$PWD/data:/data" ghcr.io/isotop7/niemandsland:latest
+```
+
+The first start creates a self-signed certificate in `data/tls`, so the browser shows a warning once: choose *Advanced*, then *Proceed*. The app serves HTTPS only, because Web Bluetooth needs a secure page.
 
 ## Documentation
 
@@ -91,6 +103,7 @@ First start create self-signed certificate in `data/tls`, so browser show warnin
 - [Using Niemandsland](docs/usage.md): using the app, suggested loops, favourite places, how the gradient is applied, settings and map tiles.
 - [Development](docs/development.md): files on disk, project layout, tests.
 - [Status and limits](docs/status.md): protocol status, known limits and upstream services.
+- [Van Rysel D100 verification](docs/d100-verification.md): the script and Bluetooth-log evidence for checking a real trainer.
 
 ## Credits
 
