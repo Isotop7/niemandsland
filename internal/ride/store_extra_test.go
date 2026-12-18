@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -146,6 +147,39 @@ func TestListDetailedReportsSkippedFiles(t *testing.T) {
 	}
 	if reasons["20251212-160100-ffff"] != "ID mismatch" {
 		t.Errorf("ID mismatch reason = %q", reasons["20251212-160100-ffff"])
+	}
+}
+
+func TestStorePersistsTraceInSummary(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := st.Save(sampleRide())
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, sum.ID+".json")) //nolint:gosec // Path is under the test's ride directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"trace"`) {
+		t.Errorf("summary JSON has no trace:\n%s", data)
+	}
+	got, err := st.Get(sum.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Trace == nil || len(got.Trace.TS) != 10 || got.Trace.Power == nil || *got.Trace.Power[0] != 200 {
+		t.Fatalf("stored trace = %+v", got.Trace)
+	}
+	listing, err := st.ListDetailed()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listing.Rides) != 1 || listing.Rides[0].Trace != nil {
+		t.Errorf("listing must not load sample traces: %+v", listing.Rides)
 	}
 }
 

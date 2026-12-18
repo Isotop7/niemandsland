@@ -6,6 +6,7 @@
   'use strict';
 
   const $ = function (sel, root) { return (root || document).querySelector(sel); };
+  const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
 
   // --- theme ---------------------------------------------------------------
 
@@ -140,6 +141,12 @@
   });
 
   document.addEventListener('click', function (event) {
+    const strava = event.target.closest('[data-action="strava-upload"]');
+    if (strava) {
+      const win = window.open(STRAVA_UPLOAD_URL, '_blank');
+      if (win) win.opener = null;
+      return;
+    }
     const rename = event.target.closest('[data-action="rename-row"]');
     if (rename) {
       startRowRename(rename);

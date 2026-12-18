@@ -64,6 +64,7 @@ type Server struct {
 	cfg         Config
 	tpl         *template.Template
 	historyTpl  *template.Template
+	rideTpl     *template.Template
 	routes      *routes.Store
 	rides       *ride.Store
 	settings    *settings.Store
@@ -107,6 +108,13 @@ func New(cfg Config) (*Server, error) {
 	if _, err := historyTpl.ParseFS(web.FS, "templates/history.gohtml"); err != nil {
 		return nil, fmt.Errorf("parse history template: %w", err)
 	}
+	rideTpl, err := tpl.Clone()
+	if err != nil {
+		return nil, fmt.Errorf("clone ride templates: %w", err)
+	}
+	if _, err := rideTpl.ParseFS(web.FS, "templates/ride.gohtml"); err != nil {
+		return nil, fmt.Errorf("parse ride template: %w", err)
+	}
 	static, err := fs.Sub(web.FS, "static")
 	if err != nil {
 		return nil, fmt.Errorf("static files: %w", err)
@@ -122,6 +130,7 @@ func New(cfg Config) (*Server, error) {
 		cfg:         cfg,
 		tpl:         tpl,
 		historyTpl:  historyTpl,
+		rideTpl:     rideTpl,
 		routes:      routeStore,
 		rides:       rideStore,
 		settings:    settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
@@ -160,6 +169,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /partials/rides", s.handleRidesList)
 	mux.HandleFunc("POST /api/rides", s.handleRideCreate)
 	mux.HandleFunc("GET /rides/export.zip", s.handleRidesExport)
+	mux.HandleFunc("GET /rides/{id}", s.handleRidePage)
 	mux.HandleFunc("GET /rides/{id}/card", s.handleRideCard)
 	mux.HandleFunc("GET /rides/{id}/fit", s.handleRideFIT)
 	mux.HandleFunc("PATCH /rides/{id}", s.handleRideRename)
@@ -253,6 +263,12 @@ type historyPageData struct {
 	HRLine       chart.HistoryLine
 }
 
+type ridePageData struct {
+	Summary  ride.Summary
+	Chart    chart.RideChart
+	HasTrace bool
+}
+
 type pageData struct {
 	Boot            string
 	Theme           string
@@ -263,6 +279,8 @@ type pageData struct {
 	SettingsWarning string
 	History         *historyPageData
 	HistoryPage     bool
+	Ride            *ridePageData
+	RidePage        bool
 }
 
 type routeCardData struct {
@@ -337,6 +355,7 @@ var templateFuncs = template.FuncMap{
 	"km":      func(m float64) string { return strconv.FormatFloat(m/1000, 'f', 1, 64) },
 	"m":       func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) },
 	"pct":     func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
+	"speed":   func(v float64) string { return strconv.FormatFloat(v*3.6, 'f', 1, 64) },
 	"duration": func(ms int64) string {
 		total := ms / 1000
 		if total < 0 {
@@ -1245,6 +1264,45 @@ func (s *Server) handleRideCard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "ride_card", sum)
+}
+
+// handleRidePage renders the saved-ride detail page with its recorded trace.
+func (s *Server) handleRidePage(w http.ResponseWriter, r *http.Request) {
+	sum, err := s.rides.Get(r.PathValue("id"))
+	if err != nil {
+		if !errors.Is(err, ride.ErrNotFound) {
+			s.log.Printf("get ride: %v", err)
+			http.Error(w, "ride could not be read", http.StatusInternalServerError)
+			return
+		}
+		http.Error(w, "ride not found", http.StatusNotFound)
+		return
+	}
+	var c chart.RideChart
+	if sum.Trace != nil {
+		c = chart.NewRideChart(*sum.Trace)
+	} else {
+		c.Empty = true
+	}
+	set, setErr := s.loadSettings()
+	form := settingsFormData{Settings: set, Errors: map[string]string{}}
+	var warning string
+	if setErr != nil {
+		form.LoadError = "The saved settings could not be read. The values below are defaults."
+		form.Corrupt = errors.Is(setErr, settings.ErrCorrupt)
+		warning = "Saved settings could not be read; defaults are in use. Open Settings to reset them."
+	}
+	s.renderTpl(w, s.rideTpl, "layout", pageData{
+		Boot:            bootJSON(set),
+		Theme:           themeFor(r),
+		Profiles:        profileOptions,
+		RoutesList:      routesListData{},
+		RidesList:       ridesListData{},
+		SettingsForm:    form,
+		SettingsWarning: warning,
+		Ride:            &ridePageData{Summary: sum, Chart: c, HasTrace: !c.Empty},
+		RidePage:        true,
+	})
 }
 
 func (s *Server) handleRideFIT(w http.ResponseWriter, r *http.Request) {

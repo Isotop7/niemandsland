@@ -36,6 +36,45 @@ type Listing struct {
 	Skipped []Skipped
 }
 
+// summaryMeta is the part of a summary a listing needs. It deliberately
+// leaves out Trace: reading the sample arrays of every stored ride just to
+// show names and totals would make the history page slow and memory hungry.
+type summaryMeta struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	StartedAt  time.Time `json:"startedAt"`
+	TimeZone   string    `json:"timeZone,omitempty"`
+	ElapsedMS  int64     `json:"elapsedMs"`
+	TimerMS    int64     `json:"timerMs"`
+	Distance   float64   `json:"distance"`
+	Ascent     float64   `json:"ascent"`
+	Descent    float64   `json:"descent"`
+	AvgSpeed   float64   `json:"avgSpeed"`
+	MaxSpeed   float64   `json:"maxSpeed"`
+	AvgPower   *int      `json:"avgPower,omitempty"`
+	MaxPower   *int      `json:"maxPower,omitempty"`
+	AvgHR      *int      `json:"avgHr,omitempty"`
+	MaxHR      *int      `json:"maxHr,omitempty"`
+	AvgCadence *int      `json:"avgCadence,omitempty"`
+	MaxCadence *int      `json:"maxCadence,omitempty"`
+	Calories   int       `json:"calories"`
+	RouteID    string    `json:"routeId,omitempty"`
+	RouteName  string    `json:"routeName,omitempty"`
+	Samples    int       `json:"samples"`
+	FITFile    string    `json:"fitFile"`
+}
+
+func (m summaryMeta) summary() Summary {
+	return Summary{
+		ID: m.ID, Name: m.Name, StartedAt: m.StartedAt, TimeZone: m.TimeZone,
+		ElapsedMS: m.ElapsedMS, TimerMS: m.TimerMS, Distance: m.Distance,
+		Ascent: m.Ascent, Descent: m.Descent, AvgSpeed: m.AvgSpeed, MaxSpeed: m.MaxSpeed,
+		AvgPower: m.AvgPower, MaxPower: m.MaxPower, AvgHR: m.AvgHR, MaxHR: m.MaxHR,
+		AvgCadence: m.AvgCadence, MaxCadence: m.MaxCadence, Calories: m.Calories,
+		RouteID: m.RouteID, RouteName: m.RouteName, Samples: m.Samples, FITFile: m.FITFile,
+	}
+}
+
 // Store keeps rides as a summary plus a FIT file per ride. The mutex covers
 // the existence check and both writes, so two saves of the same browser
 // chosen ID cannot interleave.
@@ -144,16 +183,16 @@ func (s *Store) ListDetailed() (Listing, error) {
 			skipped = append(skipped, Skipped{ID: id, Reason: "unreadable"})
 			continue
 		}
-		var sum Summary
-		if err := json.Unmarshal(data, &sum); err != nil {
+		var meta summaryMeta
+		if err := json.Unmarshal(data, &meta); err != nil {
 			skipped = append(skipped, Skipped{ID: id, Reason: "invalid JSON"})
 			continue
 		}
-		if sum.ID != id {
+		if meta.ID != id {
 			skipped = append(skipped, Skipped{ID: id, Reason: "ID mismatch"})
 			continue
 		}
-		out = append(out, sum)
+		out = append(out, meta.summary())
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].StartedAt.Equal(out[j].StartedAt) {

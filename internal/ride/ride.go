@@ -54,6 +54,18 @@ type Ride struct {
 	Events    []Event  `json:"events"`
 }
 
+// Trace is the compact per-sample series stored with a ride summary. Every
+// array is parallel to TS; a missing sensor reading is represented by null.
+// A series that has no readings at all is omitted.
+type Trace struct {
+	TS      []int64    `json:"ts"`
+	Power   []*int     `json:"power,omitempty"`
+	HR      []*int     `json:"hr,omitempty"`
+	Cadence []*int     `json:"cadence,omitempty"`
+	Speed   []*float64 `json:"speed,omitempty"`
+	Grade   []*float64 `json:"grade,omitempty"`
+}
+
 // Summary is the stored description of a ride.
 type Summary struct {
 	ID         string    `json:"id"`
@@ -78,6 +90,7 @@ type Summary struct {
 	RouteName  string    `json:"routeName,omitempty"`
 	Samples    int       `json:"samples"`
 	FITFile    string    `json:"fitFile"`
+	Trace      *Trace    `json:"trace,omitempty"`
 }
 
 // Validate checks a ride for anything that would produce a corrupt file.
@@ -232,7 +245,57 @@ func Summarize(r *Ride, id string) (Summary, error) {
 		// roughly one kilocalorie per watt-hour.
 		s.Calories = int(math.Round(float64(*s.AvgPower) * float64(timer) / 3600000))
 	}
+	s.Trace = buildTrace(samples)
 	return s, nil
+}
+
+// buildTrace packs the sample series into parallel arrays. Series the rider
+// did not record are left nil, so a ride without a heart rate strap does not
+// spend space on an array of nulls.
+func buildTrace(samples []Sample) *Trace {
+	if len(samples) == 0 {
+		return nil
+	}
+	tr := &Trace{TS: make([]int64, len(samples))}
+	for i, smp := range samples {
+		tr.TS[i] = smp.TS
+		if smp.Power != nil {
+			if tr.Power == nil {
+				tr.Power = make([]*int, len(samples))
+			}
+			v := *smp.Power
+			tr.Power[i] = &v
+		}
+		if smp.HR != nil {
+			if tr.HR == nil {
+				tr.HR = make([]*int, len(samples))
+			}
+			v := *smp.HR
+			tr.HR[i] = &v
+		}
+		if smp.Cadence != nil {
+			if tr.Cadence == nil {
+				tr.Cadence = make([]*int, len(samples))
+			}
+			v := *smp.Cadence
+			tr.Cadence[i] = &v
+		}
+		if smp.Speed != nil {
+			if tr.Speed == nil {
+				tr.Speed = make([]*float64, len(samples))
+			}
+			v := *smp.Speed
+			tr.Speed[i] = &v
+		}
+		if smp.Grade != nil {
+			if tr.Grade == nil {
+				tr.Grade = make([]*float64, len(samples))
+			}
+			v := *smp.Grade
+			tr.Grade[i] = &v
+		}
+	}
+	return tr
 }
 
 func defaultName(r *Ride) string {

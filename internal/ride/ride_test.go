@@ -97,6 +97,62 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
+func TestSummarizeStoresCompactTrace(t *testing.T) {
+	r := sampleRide()
+	r.Samples[5].Power = nil
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Trace == nil {
+		t.Fatal("summary has no trace")
+	}
+	if len(s.Trace.TS) != 10 || len(s.Trace.Power) != 10 || len(s.Trace.HR) != 10 ||
+		len(s.Trace.Cadence) != 10 || len(s.Trace.Speed) != 10 || len(s.Trace.Grade) != 10 {
+		t.Fatalf("trace lengths = ts %d power %d hr %d cadence %d speed %d grade %d",
+			len(s.Trace.TS), len(s.Trace.Power), len(s.Trace.HR), len(s.Trace.Cadence),
+			len(s.Trace.Speed), len(s.Trace.Grade))
+	}
+	if s.Trace.TS[0] != baseMS || s.Trace.TS[9] != baseMS+9000 {
+		t.Errorf("timestamps = %d … %d", s.Trace.TS[0], s.Trace.TS[9])
+	}
+	if s.Trace.Power[4] == nil || *s.Trace.Power[4] != 200 {
+		t.Errorf("power before gap = %v", s.Trace.Power[4])
+	}
+	if s.Trace.Power[5] != nil {
+		t.Errorf("missing power = %d, want nil", *s.Trace.Power[5])
+	}
+	if s.Trace.Power[6] == nil || *s.Trace.Power[6] != 200 {
+		t.Errorf("power after gap = %v", s.Trace.Power[6])
+	}
+	if s.Trace.HR[5] == nil || *s.Trace.HR[5] != 160 {
+		t.Errorf("heart rate at peak = %v", s.Trace.HR[5])
+	}
+}
+
+func TestSummarizeOmitsAbsentTraceSeries(t *testing.T) {
+	r := sampleRide()
+	for i := range r.Samples {
+		r.Samples[i].Power = nil
+		r.Samples[i].HR = nil
+		r.Samples[i].Speed = nil
+		r.Samples[i].Grade = nil
+	}
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Trace == nil {
+		t.Fatal("summary has no trace")
+	}
+	if s.Trace.Power != nil || s.Trace.HR != nil || s.Trace.Speed != nil || s.Trace.Grade != nil {
+		t.Errorf("absent sensors kept arrays: %+v", s.Trace)
+	}
+	if len(s.Trace.TS) != 10 || len(s.Trace.Cadence) != 10 {
+		t.Errorf("present series missing: ts %d cadence %d", len(s.Trace.TS), len(s.Trace.Cadence))
+	}
+}
+
 func TestSummarizeClampsTinyMovingTime(t *testing.T) {
 	// A timer under a second with 72 m recorded would otherwise report an
 	// average speed of 72 m/s or more in the stored summary.
