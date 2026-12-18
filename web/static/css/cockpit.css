@@ -217,6 +217,16 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
   body[data-chart="live"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #route-panel:not(:has(#map-panel:not([hidden]))) #live-chart {
     grid-column: 1 / -1;
   }
+
+  /* Any ride that is not a route ride shows no map, even with a route
+     still loaded: the chart (live or profile) takes the full width. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]):is([data-mode="free"], [data-mode="erg"]) #route-panel {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]):is([data-mode="free"], [data-mode="erg"]) #map-panel {
+    display: none;
+  }
 }
 
 /* --- the cockpit ---------------------------------------------------------- */
@@ -449,6 +459,18 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
   body[data-chart="live"]:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #route-panel:not(:has(#map-panel:not([hidden]))) #live-chart {
     grid-column: 1 / -1;
     grid-row: 1 / -1;
+  }
+
+  /* Any ride that is not a route ride shows no map for the whole ride,
+     independent of the route still loaded: the map leaves the grid and
+     the visible chart fills the panel. The map view stays intact for the
+     desk when the ride ends. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]):is([data-mode="free"], [data-mode="erg"]) #map-panel {
+    display: none;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]):is([data-mode="free"], [data-mode="erg"]) .route {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .chart text {
