@@ -153,6 +153,13 @@ func (s *Store) ListDetailed() (Listing, error) {
 			skipped = append(skipped, Skipped{ID: id, Reason: "ID mismatch"})
 			continue
 		}
+		// A summary without a start time (older or hand-edited file) would
+		// otherwise anchor the history at year 1 and make the week loop
+		// build a hundred thousand empty weeks.
+		if sum.StartedAt.IsZero() || sum.StartedAt.UnixMilli() < minStartMS {
+			skipped = append(skipped, Skipped{ID: id, Reason: "missing start time"})
+			continue
+		}
 		out = append(out, sum)
 	}
 	sort.SliceStable(out, func(i, j int) bool {

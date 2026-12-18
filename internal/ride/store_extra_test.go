@@ -127,6 +127,10 @@ func TestListDetailedReportsSkippedFiles(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "20251212-160100-ffff.json"), []byte(`{"id":"other"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A summary without a start time must not anchor the history at year 1.
+	if err := os.WriteFile(filepath.Join(dir, "20251212-160200-0000.json"), []byte(`{"id":"20251212-160200-0000","name":"No start"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	listing, err := st.ListDetailed()
 	if err != nil {
 		t.Fatal(err)
@@ -134,8 +138,8 @@ func TestListDetailedReportsSkippedFiles(t *testing.T) {
 	if len(listing.Rides) != 1 {
 		t.Fatalf("rides = %d, want 1", len(listing.Rides))
 	}
-	if len(listing.Skipped) != 2 {
-		t.Fatalf("skipped = %+v, want 2", listing.Skipped)
+	if len(listing.Skipped) != 3 {
+		t.Fatalf("skipped = %+v, want 3", listing.Skipped)
 	}
 	reasons := map[string]string{}
 	for _, sk := range listing.Skipped {
@@ -146,6 +150,9 @@ func TestListDetailedReportsSkippedFiles(t *testing.T) {
 	}
 	if reasons["20251212-160100-ffff"] != "ID mismatch" {
 		t.Errorf("ID mismatch reason = %q", reasons["20251212-160100-ffff"])
+	}
+	if reasons["20251212-160200-0000"] != "missing start time" {
+		t.Errorf("zero start time reason = %q", reasons["20251212-160200-0000"])
 	}
 }
 
