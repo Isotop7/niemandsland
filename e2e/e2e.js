@@ -1743,8 +1743,7 @@ async function run() {
   await page.click('[data-action="clear-route"]');
   await page.waitForFunction(function () { return !document.querySelector('#route-result .route-card'); });
   check(await page.locator('#map-panel').isHidden(), 'clearing the route hides the map');
-  await page.click('#dev-trainer button[data-action="connect"]');
-  await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
+  check(await page.evaluate(function () { return document.querySelector('#dev-trainer').dataset.state; }) === 'on', 'the trainer stays connected across the discarded rides');
   await page.click('#tab-free');
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
