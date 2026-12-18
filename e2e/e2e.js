@@ -1239,6 +1239,7 @@ async function run() {
   await page.waitForSelector('#set-rider-error');
   check(await page.locator('#set-rider').getAttribute('aria-invalid') === 'true', 'invalid weight is flagged by the server');
   check(await page.evaluate(function () { return document.activeElement && document.activeElement.id === 'set-rider'; }), 'focus moves to the invalid field');
+  check(await page.locator('#toasts .toast').count() === 0, 'a rejected save shows no success toast');
   await page.fill('#set-rider', '82');
   await page.fill('#set-bike', '9');
   await page.click('#settings-form button[type=submit]');
