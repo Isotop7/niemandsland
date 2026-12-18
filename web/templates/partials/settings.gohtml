@@ -98,7 +98,7 @@
 
   <div class="form-actions">
     {{if .Corrupt}}
-    <button type="button" class="button is-danger" hx-post="/settings/reset"
+    <button type="button" class="button is-danger" id="settings-reset" hx-post="/settings/reset"
             hx-target="#settings-body" hx-swap="innerHTML"
             hx-confirm="Replace the unreadable settings file with defaults?">Reset to defaults</button>
     {{else}}
