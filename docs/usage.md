@@ -15,6 +15,8 @@ Map under elevation profile follow rider and light/dark theme. **−** and **+**
 
 While a ride runs on a wide screen the page becomes a cockpit that fits the screen without scrolling: the live numbers in one strip, each tile only shown while it has a value and the shown tiles filling the width, the elevation profile beside the map, and the controls in a column that keeps Pause and Finish in reach. The planning view fits the same way: the planner sits under the profile and map, and **Saved routes**, **Rides** and **Bluetooth data** wait in a tray at the bottom; click one to open its list over the workspace, Escape to close. On a phone or tablet the numbers stick to the top and Pause and Finish stay pinned to the bottom.
 
+While a ride is running or paused: **Space** pause or resume; **↑** and **↓** adjust power by 10 W (the same as −10 / +10); **F** toggle fullscreen; **E** finish the ride and open the summary, Escape back to paused. The shortcut line sits under the Control panel head in the cockpit and hides in short windows. Keys are ignored while typing, with Ctrl, Alt, Meta or Shift, and while Settings, the summary dialog or the ride tools drawer is open; a focused button keeps Space for itself.
+
 ## Suggested loops
 
 The planner has two tabs: *Plan a route* and *Suggest a route*. From is shared; each tab has its own fields. Start point comes from the From field (typed, picked, a favourite, or *current position*). Length: a stepper from 5 to 100 km in 5 km steps, starting at 20 km. Intensity: easy, moderate, hard.

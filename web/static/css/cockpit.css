@@ -580,6 +580,23 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
     margin: 0;
   }
 
+  /* The shortcut line sits under the Control head, one short row. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .key-hints {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.5;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .key-hints span {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    white-space: nowrap;
+  }
+
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .control .mode-pane {
     margin: 0;
     min-height: 0;
@@ -709,7 +726,8 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .status-line,
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .profile-axis,
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #profile-total,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #trim-hint {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #trim-hint,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .key-hints {
     display: none;
   }
 

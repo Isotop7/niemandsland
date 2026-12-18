@@ -1025,6 +1025,27 @@ body[data-source="reference"] .source-chip::before {
   display: none;
 }
 
+/* Keyboard shortcuts belong to the cockpit; the idle desk keeps pointer
+   controls only. The line sits under the Control head and names each key. */
+.key-hints {
+  display: none;
+}
+
+.key-hints kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 1px 5px;
+  border: 1px solid var(--nl-border);
+  border-radius: 4px;
+  background: var(--nl-surface-2);
+  color: var(--nl-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+}
+
 .panel-subtitle {
   margin: 20px 0 8px;
   font-size: 13px;
