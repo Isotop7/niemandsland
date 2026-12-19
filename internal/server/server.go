@@ -524,7 +524,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		Profiles:        profileOptions,
 		RoutesList:      s.routesList(false),
 		RidesList:       s.ridesList(false),
-		WorkoutsList:    s.workoutsList(false, "", ""),
+		WorkoutsList:    s.workoutsList("", ""),
 		SettingsForm:    form,
 		SettingsWarning: warning,
 	})

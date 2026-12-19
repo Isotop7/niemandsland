@@ -97,8 +97,9 @@ func TestWorkoutImportAndList(t *testing.T) {
 	if strings.Contains(body, "is-danger") {
 		t.Errorf("import reported an error:\n%s", body)
 	}
-	// The embedded JSON carries the resolved watts.
-	if !strings.Contains(body, "&#34;from&#34;:188") && !strings.Contains(body, `"from":188`) {
+	// The embedded JSON carries the resolved watts, HTML-escaped like the
+	// route card's data-route.
+	if !strings.Contains(body, `data-workout="{&#34;id&#34;`) || !strings.Contains(body, "&#34;from&#34;:188") {
 		t.Errorf("client JSON lacks the resolved warm-up end:\n%s", body)
 	}
 
