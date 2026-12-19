@@ -9,4 +9,5 @@ Back to [README](../README.md).
 - Keep tab in foreground while riding. Browsers throttle timers in background tabs.
 - Map need internet access first time area shown; app cache tiles in `data/tiles`, so seen area work offline. Without cached tile route line and your position still drawn. Tiles come from OpenStreetMap, need no key.
 - No ANT+ support.
+- No prebuilt binary on the releases yet, and the Docker image is `linux/amd64` only. Install from source, or run the image on an amd64 host.
 - Public BRouter and Photon instances meant for fair use. Plan routes at human pace, or run own. One *Suggest loops* press sends up to six rounds of routing, one at a time.
