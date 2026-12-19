@@ -24,6 +24,9 @@ var ErrNotFound = errors.New("ride not found")
 // The caller decides whether the stored ride is this ride being retried.
 var ErrExists = errors.New("ride already stored")
 
+// ErrInvalid is returned when an imported ride's files are malformed.
+var ErrInvalid = errors.New("invalid ride")
+
 // Skipped describes a summary file the listing could not use.
 type Skipped struct {
 	ID     string
@@ -136,6 +139,150 @@ func (s *Store) Save(r *Ride) (Summary, error) {
 func (s *Store) metaPath(id string) string  { return filepath.Join(s.dir, id+".json") }
 func (s *Store) tracePath(id string) string { return filepath.Join(s.dir, id+".trace.json") }
 func (s *Store) fitPath(id string) string   { return filepath.Join(s.dir, id+".fit") }
+
+// CheckImport validates the files of a ride from a backup without touching
+// the disk: the summary must carry the ID the files are named after and a
+// plausible start time, the FIT file must decode to a trace of the summary's
+// sample count, and an optional trace sidecar must carry the same count. All
+// validation failures wrap ErrInvalid.
+func CheckImport(id string, meta, fitData, traceData []byte) error {
+	if !ValidID(id) {
+		return fmt.Errorf("%w: invalid ID %q", ErrInvalid, id)
+	}
+	var sum Summary
+	if err := json.Unmarshal(meta, &sum); err != nil {
+		return fmt.Errorf("%w: summary is not JSON", ErrInvalid)
+	}
+	if sum.ID != id {
+		return fmt.Errorf("%w: summary ID does not match its name", ErrInvalid)
+	}
+	if sum.StartedAt.IsZero() || sum.StartedAt.UnixMilli() < minStartMS || sum.StartedAt.UnixMilli() > maxStartMS {
+		return fmt.Errorf("%w: start time out of range", ErrInvalid)
+	}
+	if sum.Samples <= 0 || sum.Samples > MaxSamples {
+		return fmt.Errorf("%w: summary sample count %d is out of range", ErrInvalid, sum.Samples)
+	}
+	if sum.TimerMS < 0 {
+		return fmt.Errorf("%w: moving time is negative", ErrInvalid)
+	}
+	for _, name := range []string{sum.Name, sum.RouteName} {
+		if err := checkName(name); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+	}
+	if sum.RouteID != "" && !ValidID(sum.RouteID) {
+		return fmt.Errorf("%w: summary route ID is invalid", ErrInvalid)
+	}
+	if sum.FITFile != "" && sum.FITFile != id+".fit" {
+		return fmt.Errorf("%w: summary names FIT file %q", ErrInvalid, sum.FITFile)
+	}
+	if sum.Trace != nil {
+		return fmt.Errorf("%w: summary carries a trace", ErrInvalid)
+	}
+	tr, err := TraceFromFIT(fitData)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if len(tr.TS) != sum.Samples {
+		return fmt.Errorf("%w: FIT has %d records, the summary says %d samples", ErrInvalid, len(tr.TS), sum.Samples)
+	}
+	if err := checkTraceSeries("FIT", tr); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	if len(traceData) > 0 {
+		var side Trace
+		if err := json.Unmarshal(traceData, &side); err != nil {
+			return fmt.Errorf("%w: trace is not JSON", ErrInvalid)
+		}
+		if len(side.TS) != sum.Samples {
+			return fmt.Errorf("%w: trace has %d samples, the summary says %d", ErrInvalid, len(side.TS), sum.Samples)
+		}
+		if err := checkTraceSeries("trace", &side); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
+	}
+	return nil
+}
+
+// Import stores a ride from a backup from its summary JSON, FIT file and
+// optional trace sidecar, after CheckImport validates them. An existing
+// ride is never overwritten: Import returns ErrExists. An
+// *fsutil.UnsyncedError means the ride was installed.
+func (s *Store) Import(id string, meta, fitData, traceData []byte) error {
+	if err := CheckImport(id, meta, fitData, traceData); err != nil {
+		return err
+	}
+	var trace []byte
+	if len(traceData) > 0 {
+		trace = traceData
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := os.Stat(s.metaPath(id)); err == nil {
+		return ErrExists
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check ride %s: %w", id, err)
+	}
+	var warning error
+	if err := writeFile(s.fitPath(id), fitData); err != nil {
+		if !fsutil.Installed(err) {
+			return err
+		}
+		warning = err
+	}
+	if trace != nil {
+		if err := writeFile(s.tracePath(id), trace); err != nil {
+			if !fsutil.Installed(err) {
+				_ = os.Remove(s.fitPath(id))
+				return err
+			}
+			if warning == nil {
+				warning = err
+			}
+		}
+	}
+	if err := writeFile(s.metaPath(id), meta); err != nil {
+		if !fsutil.Installed(err) {
+			_ = os.Remove(s.fitPath(id))
+			_ = os.Remove(s.tracePath(id))
+			return err
+		}
+		if warning == nil {
+			warning = err
+		}
+	}
+	return warning
+}
+
+// checkTraceSeries verifies that a trace decoded from a FIT file or a
+// sidecar is internally consistent: every present series runs the length of
+// TS, the timestamps stay inside the supported range and never go backwards.
+func checkTraceSeries(kind string, tr *Trace) error {
+	if len(tr.TS) > MaxSamples {
+		return fmt.Errorf("%s has %d samples, the limit is %d", kind, len(tr.TS), MaxSamples)
+	}
+	for _, s := range []struct {
+		name string
+		n    int
+	}{
+		{"power", len(tr.Power)}, {"hr", len(tr.HR)}, {"cadence", len(tr.Cadence)},
+		{"speed", len(tr.Speed)}, {"grade", len(tr.Grade)},
+	} {
+		if s.n != 0 && s.n != len(tr.TS) {
+			return fmt.Errorf("%s %s series has %d values, want %d", kind, s.name, s.n, len(tr.TS))
+		}
+	}
+	for i, ts := range tr.TS {
+		if ts < minStartMS || ts > maxStartMS {
+			return fmt.Errorf("%s timestamp %d is out of range", kind, ts)
+		}
+		if i > 0 && ts < tr.TS[i-1] {
+			return fmt.Errorf("%s timestamps go backwards", kind)
+		}
+	}
+	return nil
+}
 
 // ListDetailed returns all usable ride summaries, newest first, together
 // with the summary files that could not be read so the caller can report
@@ -306,6 +453,21 @@ func (s *Store) FITPath(id string) (string, error) {
 			return "", ErrNotFound
 		}
 		return "", fmt.Errorf("read FIT file: %w", err)
+	}
+	return path, nil
+}
+
+// TracePath returns the path of a ride's trace sidecar.
+func (s *Store) TracePath(id string) (string, error) {
+	if !ValidID(id) {
+		return "", ErrNotFound
+	}
+	path := s.tracePath(id)
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return "", ErrNotFound
+		}
+		return "", fmt.Errorf("read ride trace: %w", err)
 	}
 	return path, nil
 }

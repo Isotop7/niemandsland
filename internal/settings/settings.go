@@ -21,6 +21,16 @@ import (
 // Other load errors are I/O failures, not content that needs a reset.
 var ErrCorrupt = errors.New("settings file is corrupt")
 
+// InvalidError reports settings whose values are out of range. It wraps
+// ErrCorrupt, so a stored file with bad values is still reported as corrupt
+// while a backup import can show which value was rejected.
+type InvalidError struct{ Problem string }
+
+func (e *InvalidError) Error() string { return "settings file is corrupt: " + e.Problem }
+
+// Unwrap returns ErrCorrupt so errors.Is(err, ErrCorrupt) stays true.
+func (e *InvalidError) Unwrap() error { return ErrCorrupt }
+
 // Settings are the user preferences.
 type Settings struct {
 	RiderKG    float64 `json:"riderKg"`
@@ -180,6 +190,15 @@ func (st *Store) Load() (Settings, error) {
 		}
 		return Defaults(), fmt.Errorf("read settings: %w", err)
 	}
+	return Decode(data)
+}
+
+// Decode reads a settings JSON document, filling missing fields from the
+// defaults and validating the result. A hand-edited or legacy file is not
+// trusted: an out-of-range mass, rolling resistance or a private BRouter
+// URL would reach the simulation and the boot JSON, so an invalid document
+// comes back as ErrCorrupt.
+func Decode(data []byte) (Settings, error) {
 	// Pointers separate a missing field (older or hand-edited file) from a
 	// legitimate zero: a saved 0 % grade cap or zero rolling resistance must
 	// survive a reload instead of snapping back to the default.
@@ -217,12 +236,12 @@ func (st *Store) Load() (Settings, error) {
 	if stored.BRouterURL != nil && *stored.BRouterURL != "" {
 		s.BRouterURL = *stored.BRouterURL
 	}
-	// A hand-edited or legacy file is not trusted: an out-of-range mass,
-	// rolling resistance or a private BRouter URL would reach the simulation
-	// and the boot JSON. Fall back to the defaults and report it like a
-	// corrupt file, so the warning shows and a reset can replace it.
-	if problems := s.Check(); len(problems) > 0 {
-		return Defaults(), fmt.Errorf("%w: invalid stored settings", ErrCorrupt)
+	if len(s.Check()) > 0 {
+		problem := "invalid stored settings"
+		if err := s.Validate(); err != nil {
+			problem = err.Error()
+		}
+		return Defaults(), &InvalidError{Problem: problem}
 	}
 	return s, nil
 }

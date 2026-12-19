@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -20,6 +21,57 @@ import (
 
 // ErrNotFound is returned when a route ID does not exist.
 var ErrNotFound = errors.New("route not found")
+
+// ErrExists is returned when a route with the requested ID is already stored.
+var ErrExists = errors.New("route already stored")
+
+// ErrInvalid is returned when a route's stored content fails Validate.
+var ErrInvalid = errors.New("invalid route")
+
+// Validate checks a route for anything that would make it unusable: a bad
+// ID or name, an unknown profile, out-of-range coordinates, non-finite
+// numbers or a profile too short to ride. It does not check that the ID is
+// unique in the store.
+func (r *Route) Validate() error {
+	if !ValidID(r.ID) {
+		return fmt.Errorf("invalid route ID %q", r.ID)
+	}
+	if _, err := fsutil.CleanName(r.Name); err != nil {
+		return err
+	}
+	if !geo.ValidProfile(r.Profile) {
+		return fmt.Errorf("unknown profile %q", r.Profile)
+	}
+	for _, p := range append([]geo.Place{r.From, r.To}, r.Via...) {
+		if err := geo.ValidateCoord(p.Lat, p.Lon); err != nil {
+			return err
+		}
+	}
+	if len(r.Points) < 2 {
+		return errors.New("route has too few points")
+	}
+	if len(r.Points) > geo.MaxPoints+1 {
+		return fmt.Errorf("route has %d points, the limit is %d", len(r.Points), geo.MaxPoints+1)
+	}
+	finite := func(v float64) bool { return !math.IsNaN(v) && !math.IsInf(v, 0) }
+	if !finite(r.Length) || r.Length <= 0 || !finite(r.Step) || r.Step <= 0 {
+		return errors.New("route length or step is out of range")
+	}
+	for _, v := range []float64{r.Ascent, r.Descent, r.MinEle, r.MaxEle, r.MaxGrade, r.MinGrade} {
+		if !finite(v) {
+			return errors.New("route figures are not finite")
+		}
+	}
+	for i, pt := range r.Points {
+		if err := geo.ValidateCoord(pt.Lat, pt.Lon); err != nil {
+			return fmt.Errorf("point %d: %w", i, err)
+		}
+		if !finite(pt.Ele) || !finite(pt.Grade) || pt.Ele < -500 || pt.Ele > 9500 || pt.Grade < -100 || pt.Grade > 100 {
+			return fmt.Errorf("point %d is out of range", i)
+		}
+	}
+	return nil
+}
 
 // ValidID reports whether id is a route ID this package could have created.
 func ValidID(id string) bool { return fsutil.ValidID(id) }
@@ -227,6 +279,40 @@ func (s *Store) Save(r *Route) error {
 		}
 	}
 	return warning
+}
+
+// Path returns the path of a route's JSON file.
+func (s *Store) Path(id string) (string, error) {
+	if !ValidID(id) {
+		return "", ErrNotFound
+	}
+	path := s.path(id)
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return "", ErrNotFound
+		}
+		return "", fmt.Errorf("read route: %w", err)
+	}
+	return path, nil
+}
+
+// Import adds a route from a backup. It validates the route, refuses to
+// overwrite a stored route and writes the listing sidecar via Save. An
+// *fsutil.UnsyncedError means the route was installed: it is stored.
+func (s *Store) Import(r *Route) error {
+	if err := r.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", ErrInvalid, err)
+	}
+	s.mu.Lock()
+	if _, err := os.Stat(s.path(r.ID)); err == nil {
+		s.mu.Unlock()
+		return ErrExists
+	} else if !os.IsNotExist(err) {
+		s.mu.Unlock()
+		return fmt.Errorf("check route %s: %w", r.ID, err)
+	}
+	s.mu.Unlock()
+	return s.Save(r)
 }
 
 // Get loads a route by ID.
