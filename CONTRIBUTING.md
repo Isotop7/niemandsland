@@ -42,7 +42,7 @@ Search the existing issues before opening a new one.
 - Go uses the standard library only. No runtime dependencies.
 - Server renders HTML and htmx fragments; JavaScript only for what the
   browser must do (Web Bluetooth, live readouts, ride loop, chart cursor,
-  map). `CLAUDE.md` describes the architecture and the tests.
+  map). `AGENTS.md` describes the architecture and the tests.
 - New colours go into the token blocks in `web/static/css/app.css`, never
   into a single rule, so both themes stay in step.
 - Tests never reach the network. Use `httptest` fakes for BRouter and Photon
