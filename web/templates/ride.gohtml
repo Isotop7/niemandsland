@@ -62,7 +62,7 @@
   </section>
 
   {{with .Summary.Load}}
-  <section class="history-chart-card ride-load-card" aria-labelledby="ride-load-title">
+  <section class="history-chart-card" aria-labelledby="ride-load-title">
     <h2 id="ride-load-title">Training load</h2>
     <div class="history-totals">
       <article class="history-total">
@@ -71,7 +71,7 @@
       </article>
       <article class="history-total">
         <p class="history-total-label">Intensity factor</p>
-        <p class="history-total-value">{{pct .IF}}</p>
+        <p class="history-total-value">{{ratio .IF}}</p>
       </article>
       <article class="history-total">
         <p class="history-total-label">Training stress</p>

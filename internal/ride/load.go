@@ -102,7 +102,7 @@ type powerPoint struct {
 // computeLoad returns the training load of a ride, or nil when the ride
 // recorded too little power data or the rider has no FTP.
 func computeLoad(samples []Sample, timerMS int64, ftpW float64) *Load {
-	if ftpW <= 0 {
+	if math.IsNaN(ftpW) || math.IsInf(ftpW, 0) || ftpW <= 0 {
 		return nil
 	}
 	runs := powerRuns(samples)
@@ -154,6 +154,11 @@ func runPoints(samples []Sample) []powerPoint {
 		if i+1 < len(samples) {
 			ms = samples[i+1].TS - s.TS
 		}
+		if ms <= 0 {
+			// A sample sharing its timestamp with the next one stands for no
+			// time, so it carries no weight in the averages or the zones.
+			continue
+		}
 		out = append(out, powerPoint{ts: s.TS, watts: float64(*s.Power), ms: ms})
 	}
 	return out
@@ -178,10 +183,11 @@ func powerCoverage(runs [][]powerPoint) int64 {
 // rolling average raised to the fourth power. The rolling average covers
 // the last 30 seconds of readings, a sample without a power reading is
 // skipped instead of counting as zero watts, and a pause ends the stretch
-// of riding, so the window never reaches across it.
+// of riding, so the window never reaches across it. Both the rolling
+// average and the mean over the ride are weighted by the time each reading
+// stands for, so a dropped tick or a late sample does not skew them.
 func normalisedPower(runs [][]powerPoint) (float64, bool) {
-	var sum float64
-	count := 0
+	var sum, weight float64
 	for _, run := range runs {
 		first := 0
 		for i := range run {
@@ -189,18 +195,21 @@ func normalisedPower(runs [][]powerPoint) (float64, bool) {
 				first++
 			}
 			avg := 0.0
+			span := 0.0
 			for _, p := range run[first : i+1] {
-				avg += p.watts
+				avg += p.watts * float64(p.ms)
+				span += float64(p.ms)
 			}
-			avg /= float64(i - first + 1)
-			sum += avg * avg * avg * avg
-			count++
+			avg /= span
+			w := float64(run[i].ms)
+			sum += avg * avg * avg * avg * w
+			weight += w
 		}
 	}
-	if count == 0 {
+	if weight <= 0 {
 		return 0, false
 	}
-	return math.Pow(sum/float64(count), 0.25), true
+	return math.Pow(sum/weight, 0.25), true
 }
 
 // zoneTimes returns the time a ride spent in each power zone.

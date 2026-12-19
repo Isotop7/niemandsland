@@ -356,6 +356,7 @@ var templateFuncs = template.FuncMap{
 	"km":      func(m float64) string { return strconv.FormatFloat(m/1000, 'f', 1, 64) },
 	"m":       func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) },
 	"pct":     func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
+	"ratio":   func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) },
 	"speed":   func(v float64) string { return strconv.FormatFloat(v*3.6, 'f', 1, 64) },
 	"duration": func(ms int64) string {
 		total := ms / 1000

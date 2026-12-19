@@ -63,6 +63,8 @@ func Build(summaries []ride.Summary, now time.Time, fallback *time.Location) Rep
 	if len(summaries) == 0 {
 		return rep
 	}
+	var totalTSS float64
+	var totalTSSRides int
 	acc := make(map[string]*accum)
 	keys := make([]string, 0, len(summaries))
 	for _, sum := range summaries {
@@ -100,6 +102,8 @@ func Build(summaries []ride.Summary, now time.Time, fallback *time.Location) Rep
 		if sum.Load != nil {
 			a.tss += sum.Load.TSS
 			a.tssN++
+			totalTSS += sum.Load.TSS
+			totalTSSRides++
 		}
 	}
 	sort.Strings(keys)
@@ -138,12 +142,6 @@ func Build(summaries []ride.Summary, now time.Time, fallback *time.Location) Rep
 			}
 		}
 		rep.Weeks = append(rep.Weeks, w)
-	}
-	var totalTSS float64
-	var totalTSSRides int
-	for _, a := range acc {
-		totalTSS += a.tss
-		totalTSSRides += a.tssN
 	}
 	if totalTSSRides > 0 {
 		rep.Totals.TSS = &totalTSS
