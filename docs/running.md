@@ -4,6 +4,8 @@ Back to [README](../README.md).
 
 ## Run
 
+No prebuilt binary on the releases yet. Install from source with Go 1.27.5 or newer, or use the Docker image below.
+
 ```sh
 task run
 ```
@@ -44,7 +46,7 @@ After cloning, enable the checked-in git hooks once:
 task hooks
 ```
 
-The `commit-msg` hook checks semantic version bumps: `feat` needs a minor or major bump, `fix` and `perf` need a patch or higher bump, and a breaking change (`!` or `BREAKING CHANGE:`) needs a major bump. Any change to `internal/version/version.go` must increase the version. CI validates the version format and that it did not decrease from the base branch. When a version bump lands on `main`, CI tags that commit `v<version>` and creates a GitHub release with generated notes after the tests pass. Use `git commit --no-verify` only when deliberately bypassing the hook.
+The `commit-msg` hook checks semantic version bumps: `feat` needs a minor or major bump, `fix` and `perf` need a patch or higher bump, and a breaking change (`!` or `BREAKING CHANGE:`) needs a major bump. Any change to `internal/version/version.go` must increase the version. CI validates the version format and that it did not decrease from the base branch. When a version bump lands on `main`, CI tags that commit `v<version>` and creates a GitHub release with generated notes after the tests pass. The release carries no binary assets yet, so build the binary yourself. Use `git commit --no-verify` only when deliberately bypassing the hook.
 
 ## Docker
 
