@@ -62,8 +62,8 @@ func TestBuildSkipsMalformedSummaries(t *testing.T) {
 	if best.Fastest != nil || best.Power != nil {
 		t.Errorf("best = %+v, want no record", best)
 	}
-	if best.Rides != 5 {
-		t.Errorf("rides = %d, want 5", best.Rides)
+	if best.Rides != 0 {
+		t.Errorf("rides = %d, want 0 malformed summaries counted", best.Rides)
 	}
 }
 

@@ -75,12 +75,12 @@ func Build(summaries []ride.Summary, routes []Route) map[string]Best {
 		if !known {
 			continue
 		}
-		best := out[sum.RouteID]
-		best.Rides++
-		out[sum.RouteID] = best
 		if !usable(sum) {
 			continue
 		}
+		best := out[sum.RouteID]
+		best.Rides++
+		out[sum.RouteID] = best
 		if sum.Distance+lengthSlack < length {
 			continue
 		}

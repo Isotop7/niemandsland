@@ -1600,9 +1600,11 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 }
 
 .route-best a {
-  display: inline-block;
-  padding: 14px 10px;
-  margin: -14px -10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
   color: var(--nl-blue);
   font-weight: 600;
 }

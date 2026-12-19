@@ -578,7 +578,8 @@ func (s *Server) routesList(oob bool) routesListData {
 
 // bestEfforts derives the best effort per route from the stored ride
 // summaries, one read of the ride store for the whole list. A failed read
-// leaves every route without a record instead of failing the list.
+// returns nil, so Known stays false and views hide the best-effort line
+// instead of claiming there is none.
 func (s *Server) bestEfforts(rs []routes.Summary) map[string]efforts.Best {
 	if len(rs) == 0 {
 		return nil
@@ -599,6 +600,17 @@ func (s *Server) bestEfforts(rs []routes.Summary) map[string]efforts.Best {
 // rendered.
 func (s *Server) bestFor(id string, length float64) efforts.Best {
 	return s.bestEfforts([]routes.Summary{{ID: id, Length: length}})[id]
+}
+
+// bestFor returns the best effort for id from a rendered routes list, so a
+// card saved next to a list reuses the list's ride-store read.
+func (d routesListData) bestFor(id string) efforts.Best {
+	for _, row := range d.Routes {
+		if row.ID == id {
+			return row.Best
+		}
+	}
+	return efforts.Best{}
 }
 
 func (s *Server) ridesList(oob bool) ridesListData {
@@ -718,7 +730,8 @@ func (s *Server) handleRouteCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Printf("save route: installed without durable sync: %v", err)
 	}
-	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, s.routesList(true), s.bestFor(route.ID, route.Length)))
+	list := s.routesList(true)
+	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, list, list.bestFor(route.ID)))
 }
 
 // The range of loop lengths the interface offers, in metres. The client
@@ -864,7 +877,8 @@ func (s *Server) handleSuggestPick(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Printf("save suggested route: installed without durable sync: %v", err)
 	}
-	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, s.routesList(true), s.bestFor(route.ID, route.Length)))
+	list := s.routesList(true)
+	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, list, list.bestFor(route.ID)))
 }
 
 // resolvePlace reads a place from the form: the coordinates of a picked
