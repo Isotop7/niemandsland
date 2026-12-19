@@ -1657,6 +1657,29 @@ body[data-ride="idle"] .lap-bar {
   color: var(--nl-text-muted);
 }
 
+.route-best {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--nl-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.route-best a {
+  display: inline-block;
+  padding: 14px 10px;
+  margin: -14px -10px;
+  color: var(--nl-blue);
+  font-weight: 600;
+}
+
+.route-best-sep {
+  margin: 0 10px;
+}
+
+.route-best.is-none {
+  opacity: 0.8;
+}
+
 .chart {
   position: relative;
   padding: 8px;
@@ -2133,6 +2156,15 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   font-size: 13px;
   color: var(--nl-text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.route-item-best {
+  color: var(--nl-blue);
+}
+
+.route-item-best.is-none {
+  color: var(--nl-text-muted);
+  opacity: 0.8;
 }
 
 .ride-info {

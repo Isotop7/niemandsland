@@ -26,6 +26,7 @@ import (
 
 	"niemandsland/internal/chart"
 	"niemandsland/internal/climbs"
+	"niemandsland/internal/efforts"
 	"niemandsland/internal/favourites"
 	"niemandsland/internal/fsutil"
 	"niemandsland/internal/geo"
@@ -212,6 +213,9 @@ var profileOptions = []profileOption{
 
 type routeRow struct {
 	routes.Summary
+	// Best holds the best efforts of the stored rides on this route. A route
+	// never fully ridden leaves Fastest nil, so the row shows no record.
+	Best     efforts.Best
 	Editing  bool
 	EditName string
 	Error    string
@@ -291,11 +295,12 @@ type routeCardData struct {
 	JSON       string
 	OOB        bool
 	RoutesList routesListData
+	Best       efforts.Best
 }
 
 // routeCardData builds the card for a saved route: the profile feeds both
 // the chart and the climb list so bands and entries always agree.
-func newRouteCardData(route *routes.Route, json string, oob bool, list routesListData) routeCardData {
+func newRouteCardData(route *routes.Route, json string, oob bool, list routesListData, best efforts.Best) routeCardData {
 	profile := route.GeoProfile()
 	c := chart.New(profile)
 	found := climbs.Detect(profile)
@@ -307,6 +312,7 @@ func newRouteCardData(route *routes.Route, json string, oob bool, list routesLis
 		JSON:       json,
 		OOB:        oob,
 		RoutesList: list,
+		Best:       best,
 	}
 }
 
@@ -562,11 +568,37 @@ func (s *Server) routesList(oob bool) routesListData {
 	for i, sk := range listing.Skipped {
 		items[i] = skippedItem{ID: sk.ID, Reason: sk.Reason}
 	}
+	best := s.bestEfforts(listing.Routes)
 	rows := make([]routeRow, len(listing.Routes))
 	for i, sum := range listing.Routes {
-		rows[i] = routeRow{Summary: sum}
+		rows[i] = routeRow{Summary: sum, Best: best[sum.ID]}
 	}
 	return routesListData{OOB: oob, Routes: rows, Warning: skippedWarning("saved route", items)}
+}
+
+// bestEfforts derives the best effort per route from the stored ride
+// summaries, one read of the ride store for the whole list. A failed read
+// leaves every route without a record instead of failing the list.
+func (s *Server) bestEfforts(rs []routes.Summary) map[string]efforts.Best {
+	if len(rs) == 0 {
+		return nil
+	}
+	summaries, err := s.rides.List()
+	if err != nil {
+		s.log.Printf("list rides for best efforts: %v", err)
+		return nil
+	}
+	refs := make([]efforts.Route, len(rs))
+	for i, r := range rs {
+		refs[i] = efforts.Route{ID: r.ID, Length: r.Length}
+	}
+	return efforts.Build(summaries, refs)
+}
+
+// bestFor is bestEfforts for a single route, used where only one card is
+// rendered.
+func (s *Server) bestFor(id string, length float64) efforts.Best {
+	return s.bestEfforts([]routes.Summary{{ID: id, Length: length}})[id]
 }
 
 func (s *Server) ridesList(oob bool) ridesListData {
@@ -686,7 +718,7 @@ func (s *Server) handleRouteCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Printf("save route: installed without durable sync: %v", err)
 	}
-	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, s.routesList(true)))
+	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, s.routesList(true), s.bestFor(route.ID, route.Length)))
 }
 
 // The range of loop lengths the interface offers, in metres. The client
@@ -832,7 +864,7 @@ func (s *Server) handleSuggestPick(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Printf("save suggested route: installed without durable sync: %v", err)
 	}
-	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, s.routesList(true)))
+	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, s.routesList(true), s.bestFor(route.ID, route.Length)))
 }
 
 // resolvePlace reads a place from the form: the coordinates of a picked
@@ -892,7 +924,7 @@ func (s *Server) handleRouteGet(w http.ResponseWriter, r *http.Request) {
 		s.render(w, "route_error", errorData{Message: "That route no longer exists."})
 		return
 	}
-	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), false, routesListData{}))
+	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), false, routesListData{}, s.bestFor(route.ID, route.Length)))
 }
 
 func (s *Server) handleRouteRename(w http.ResponseWriter, r *http.Request) {
@@ -917,7 +949,7 @@ func (s *Server) handleRouteRename(w http.ResponseWriter, r *http.Request) {
 	sum := route.Summary()
 	name, cerr := fsutil.CleanName(raw)
 	if cerr != nil {
-		s.render(w, "route_row", routeRow{Summary: sum, Editing: true, EditName: raw, Error: sentence(cerr.Error())})
+		s.render(w, "route_row", routeRow{Summary: sum, Best: s.bestFor(sum.ID, sum.Length), Editing: true, EditName: raw, Error: sentence(cerr.Error())})
 		return
 	}
 	updated, err := s.routes.Rename(id, name)
@@ -926,11 +958,11 @@ func (s *Server) handleRouteRename(w http.ResponseWriter, r *http.Request) {
 			s.log.Printf("rename route: installed without durable sync: %v", err)
 		} else {
 			s.log.Printf("rename route: %v", err)
-			s.render(w, "route_row", routeRow{Summary: sum, Editing: true, EditName: raw, Error: "The route could not be renamed."})
+			s.render(w, "route_row", routeRow{Summary: sum, Best: s.bestFor(sum.ID, sum.Length), Editing: true, EditName: raw, Error: "The route could not be renamed."})
 			return
 		}
 	}
-	s.render(w, "route_row", routeRow{Summary: updated})
+	s.render(w, "route_row", routeRow{Summary: updated, Best: s.bestFor(updated.ID, updated.Length)})
 }
 
 func (s *Server) handleRouteGPX(w http.ResponseWriter, r *http.Request) {
