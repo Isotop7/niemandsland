@@ -5,7 +5,7 @@ only run against the simulated trainer in the test suite. Results go in the
 [Result](#result) section at the bottom once someone runs this script on a
 real trainer; until then, treat every section as unverified on hardware.
 
-This script verifies it against a physical Van Rysel D100. It needs a browser with Web Bluetooth (Chrome or Edge) on `https://127.0.0.1:8443`, the trainer powered on, and ideally a heart rate strap.
+This script describes how to verify the app against a physical Van Rysel D100; it has not been run on one yet. It needs a browser with Web Bluetooth (Chrome or Edge) on `https://127.0.0.1:8443`, the trainer powered on, and ideally a heart rate strap.
 
 Keep the exported Bluetooth log local. It contains device names and full GATT traffic; do not upload it anywhere.
 

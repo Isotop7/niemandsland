@@ -15,7 +15,7 @@ A bike trainer controller for the browser. Plan a route, ride its gradient on a 
 
 - No account, no subscription. BRouter and Photon are free services and need no API key.
 - Your rides, routes and settings stay in a local `data` directory on your own machine.
-- Built for the Van Rysel D100, but it speaks the standard Bluetooth Fitness Machine Service, so any FTMS trainer works.
+- Built for the Van Rysel D100, but it speaks the standard Bluetooth Fitness Machine Service, so any FTMS trainer works. The protocol code has so far run only against a simulated trainer, not a physical D100; see [Van Rysel D100 verification](docs/d100-verification.md).
 
 ## Screenshots
 
@@ -103,8 +103,8 @@ The first start creates a self-signed certificate in `data/tls`, so the browser 
 - [Running](docs/running.md): startup flags, trusted certificate, network access, Taskfile and git hooks, Docker.
 - [Using Niemandsland](docs/usage.md): using the app, suggested loops, favourite places, how the gradient is applied, settings and map tiles.
 - [Development](docs/development.md): files on disk, project layout, tests.
-- [Status and limits](docs/status.md): protocol status, known limits and upstream services.
-- [Van Rysel D100 verification](docs/d100-verification.md): the script and Bluetooth-log evidence for checking a real trainer.
+- [Status and limits](docs/status.md): protocol status (simulator only, no physical D100 verification yet), known limits and upstream services.
+- [Van Rysel D100 verification](docs/d100-verification.md): the script for checking a real D100. **Not yet run on physical hardware** — that verification is still open, and its result table is empty until someone runs the script.
 
 ## Credits
 
