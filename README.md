@@ -78,22 +78,39 @@ Dark left to light right: the desktop ride view in both themes.
 
 Go development tools (Node 22, ESLint, Playwright) are only needed for tests and the browser test; see [Development](docs/development.md).
 
+## Install
+
+The GitHub releases carry no prebuilt binaries yet, so there is nothing to download. Two ways to run the app today:
+
+With Docker, no Go needed (the image is `linux/amd64` only):
+
+```sh
+docker pull ghcr.io/isotop7/niemandsland:latest
+docker run --rm -p 8443:8443 -v "$PWD/data:/data" ghcr.io/isotop7/niemandsland:latest
+```
+
+The image is public, so the pull needs no login. On an arm64 host (Raspberry Pi, some NAS) build from source instead, the image does not run there.
+
+From source, with Go 1.27.5 or newer:
+
+```sh
+git clone https://github.com/Isotop7/niemandsland.git
+cd niemandsland
+go build -o niemandsland ./cmd/niemandsland
+./niemandsland --addr 127.0.0.1:8443 --data data
+```
+
+Then open <https://127.0.0.1:8443>.
+
 ## Quick start
 
-With Go:
+With Go and go-task installed:
 
 ```sh
 task run
 ```
 
 Same as `go run ./cmd/niemandsland`. Then open <https://127.0.0.1:8443>.
-
-With Docker (image is `linux/amd64` so far):
-
-```sh
-docker pull ghcr.io/isotop7/niemandsland:latest
-docker run --rm -p 8443:8443 -v "$PWD/data:/data" ghcr.io/isotop7/niemandsland:latest
-```
 
 The first start creates a self-signed certificate in `data/tls`, so the browser shows a warning once: choose *Advanced*, then *Proceed*. The app serves HTTPS only, because Web Bluetooth needs a secure page.
 
