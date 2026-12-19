@@ -81,7 +81,7 @@
              inputmode="decimal" min="50" max="1000" step="any" value="{{if .Settings.FTPW}}{{.Settings.FTPW}}{{end}}"
              {{if .Errors.ftpW}}aria-invalid="true" aria-describedby="set-ftp-error"{{end}}>
     </div>
-    <p class="help">Used only to tint the Power tile with its power zone. Leave empty to hide zones.</p>
+    <p class="help">Used for power zones on the Power tile and to resolve the percentages of imported .zwo workouts. Leave empty to hide zones.</p>
     {{with .Errors.ftpW}}<p class="help is-danger" id="set-ftp-error">{{.}}</p>{{end}}
   </div>
 

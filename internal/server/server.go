@@ -36,6 +36,7 @@ import (
 	"niemandsland/internal/suggest"
 	"niemandsland/internal/tiles"
 	"niemandsland/internal/version"
+	"niemandsland/internal/workout"
 	"niemandsland/web"
 )
 
@@ -70,6 +71,7 @@ type Server struct {
 	rides       *ride.Store
 	settings    *settings.Store
 	favourites  *favourites.Store
+	workouts    *workout.Store
 	suggestions *suggest.Store
 	brouter     *geo.BRouter
 	photon      *geo.Photon
@@ -94,6 +96,10 @@ func New(cfg Config) (*Server, error) {
 		return nil, err
 	}
 	rideStore, err := ride.NewStore(filepath.Join(cfg.DataDir, "rides"))
+	if err != nil {
+		return nil, err
+	}
+	workoutStore, err := workout.NewStore(filepath.Join(cfg.DataDir, "workouts"))
 	if err != nil {
 		return nil, err
 	}
@@ -136,6 +142,7 @@ func New(cfg Config) (*Server, error) {
 		rides:       rideStore,
 		settings:    settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
 		favourites:  favourites.NewStore(filepath.Join(cfg.DataDir, "favourites.json")),
+		workouts:    workoutStore,
 		suggestions: suggest.NewStore(20, 30*time.Minute),
 		brouter:     &geo.BRouter{Client: cfg.HTTPClient, AllowPrivate: cfg.AllowPrivateBRouter},
 		photon:      &geo.Photon{BaseURL: cfg.PhotonURL, Client: cfg.HTTPClient},
@@ -181,6 +188,10 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /settings", s.handleSettings)
 	mux.HandleFunc("POST /settings", s.handleSettingsSave)
 	mux.HandleFunc("POST /settings/reset", s.handleSettingsReset)
+
+	mux.HandleFunc("GET /workouts", s.handleWorkoutsList)
+	mux.HandleFunc("POST /workouts", s.handleWorkoutCreate)
+	mux.HandleFunc("DELETE /workouts/{id}", s.handleWorkoutDelete)
 
 	// Map tiles come from a fixed OpenStreetMap URL through the app; its
 	// disk cache under data/tiles/osm serves them again without a network.
@@ -276,6 +287,7 @@ type pageData struct {
 	Profiles        []profileOption
 	RoutesList      routesListData
 	RidesList       ridesListData
+	WorkoutsList    workoutsListData
 	SettingsForm    settingsFormData
 	SettingsWarning string
 	History         *historyPageData
@@ -505,6 +517,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		Profiles:        profileOptions,
 		RoutesList:      s.routesList(false),
 		RidesList:       s.ridesList(false),
+		WorkoutsList:    s.workoutsList(false, "", ""),
 		SettingsForm:    form,
 		SettingsWarning: warning,
 	})

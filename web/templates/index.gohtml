@@ -395,10 +395,27 @@
 
           <div class="profile-preview" id="profile-preview" hidden>
             <svg id="profile-strip" class="profile-strip" viewBox="0 0 1000 120" preserveAspectRatio="none"
-                 role="img" aria-label="Grade over time"></svg>
+                 role="img" aria-label="Grade or target over time"></svg>
             <div class="profile-axis" id="profile-axis" aria-hidden="true"></div>
             <p class="profile-line" id="profile-line">–</p>
             <p class="hint" id="profile-total">–</p>
+          </div>
+
+          <div class="workout-library" id="workout-library">
+            <p class="label" id="workout-library-label">Workouts</p>
+            {{template "workouts_list" .WorkoutsList}}
+            <form class="workout-upload" id="workout-upload"
+                  hx-post="/workouts"
+                  enctype="multipart/form-data"
+                  hx-encoding="multipart/form-data"
+                  hx-target="#workouts-list"
+                  hx-swap="outerHTML"
+                  hx-indicator="#workout-spinner">
+              <input class="input is-small" id="workout-file" type="file" name="file" accept=".zwo" required
+                     aria-label="Workout .zwo file">
+              <button type="submit" class="button is-small" id="workout-import">Import .zwo</button>
+              <span id="workout-spinner" class="htmx-indicator spinner" aria-hidden="true"></span>
+            </form>
           </div>
         </div>
 
