@@ -1546,6 +1546,71 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   margin-top: 16px;
 }
 
+/* Lap control: the button beside the readout of this lap and the last one.
+   Laps belong to a ride in progress; the idle desk has none to show. */
+body[data-ride="idle"] .lap-bar {
+  display: none;
+}
+
+.lap-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.lap-bar .button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.lap-readout {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.lap-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+
+.lap-head .label {
+  margin: 0;
+}
+
+.lap-head kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 1px 5px;
+  border: 1px solid var(--nl-border);
+  border-radius: 4px;
+  background: var(--nl-surface-2);
+  color: var(--nl-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.lap-line {
+  margin: 2px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--nl-text-muted);
+}
+
+.lap-line b {
+  font-weight: 600;
+  color: var(--nl-text);
+}
+
 .ride-actions .button {
   min-height: 52px;
   font-size: 17px;

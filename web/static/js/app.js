@@ -514,6 +514,7 @@
   const startButton = $('#btn-start');
   const startLabel = $('span', startButton);
   const pauseButton = $('#btn-pause');
+  const lapButton = $('#btn-lap');
   const finishButton = $('#btn-finish');
   const hint = $('#control-hint');
 
@@ -533,6 +534,7 @@
     startLabel.textContent = paused ? 'Resume' : 'Start';
     startButton.disabled = ended || !(idle || paused) || !canStart;
     pauseButton.disabled = !running;
+    lapButton.disabled = !running;
     finishButton.disabled = idle || ended;
 
     // The status line already says that no trainer is connected; only
@@ -608,6 +610,16 @@
   pauseButton.addEventListener('click', function () {
     Ride.pause();
     render();
+  });
+
+  function takeLap() {
+    if (!Ride.lap()) return false;
+    render();
+    return true;
+  }
+
+  lapButton.addEventListener('click', function () {
+    takeLap();
   });
 
   finishButton.addEventListener('click', function () {
@@ -1072,6 +1084,14 @@
       climbLeft: int(s.climbLeft),
       ergTarget: s.ergTarget,
       resTarget: one(s.resistance),
+      // Laps: the lap in progress and, once one is closed, the last one.
+      lapCount: s.laps + 1,
+      lapPower: int(s.lap.avgPower),
+      lapHr: int(s.lap.avgHr),
+      lapTime: SIM.formatDuration(s.lap.timerMs),
+      lastLapPower: s.lastLap ? int(s.lastLap.avgPower) : null,
+      lastLapHr: s.lastLap ? int(s.lastLap.avgHr) : null,
+      lastLapTime: s.lastLap ? SIM.formatDuration(s.lastLap.timerMs) : null,
     };
     Object.keys(metrics).forEach(function (name) { setMetric(name, metrics[name]); });
     renderPowerZone(s);
@@ -2200,13 +2220,16 @@
     setSummaryValue('time', SIM.formatDuration(sum.timerMs));
     setSummaryValue('distance', two(sum.dist / 1000));
     setSummaryValue('ascent', int(sum.ascent));
+    setSummaryValue('laps', sum.laps || 0);
     setSummaryValue('avgSpeed', one(sum.avgSpeed == null ? null : sum.avgSpeed * 3.6));
     setSummaryValue('avgPower', int(sum.avgPower));
     setSummaryValue('maxPower', int(sum.maxPower));
     setSummaryValue('avgHr', int(sum.avgHr));
     setSummaryValue('avgCadence', int(sum.avgCadence));
-    // A ride without a track has no climb to report.
+    // A ride without a track has no climb to report; without lap marks it
+    // has no laps to show either.
     setSummaryRow('ride-summary-ascent', sum.hasElevation);
+    setSummaryRow('ride-summary-laps', !!sum.laps);
     summaryKeep.hidden = sum.reason !== 'manual';
     summaryActions.classList.toggle('is-single', summaryKeep.hidden);
     resetSummary();
@@ -2366,7 +2389,8 @@
     const isDown = key === 'ArrowDown';
     const isF = key === 'f' || key === 'F';
     const isE = key === 'e' || key === 'E';
-    if (!isSpace && !isUp && !isDown && !isF && !isE) return;
+    const isL = key === 'l' || key === 'L';
+    if (!isSpace && !isUp && !isDown && !isF && !isE && !isL) return;
     if (!shortcutsLiveRide()) return;
     if (modalLayerOpen() || rideToolsOpen()) return;
     if (typingTarget(event.target) || typingTarget(document.activeElement)) return;
@@ -2386,6 +2410,11 @@
     if (isF) {
       event.preventDefault();
       toggleFullscreen();
+      return;
+    }
+    if (isL) {
+      event.preventDefault();
+      takeLap();
       return;
     }
     if (isE) {

@@ -246,6 +246,7 @@
         <p class="hint key-hints" id="key-hints">
           <span><kbd>Space</kbd> pause</span>
           <span><kbd>↑</kbd> <kbd>↓</kbd> power ±10 W</span>
+          <span><kbd>L</kbd> lap</span>
           <span><kbd>F</kbd> fullscreen</span>
           <span><kbd>E</kbd> finish</span>
         </p>
@@ -416,6 +417,17 @@
             <p class="calibration-status" id="calibration-status" role="status"></p>
           </div>
         </details>
+
+        <div class="lap-bar" id="lap-bar">
+          <button type="button" class="button" id="btn-lap" data-action="lap" aria-label="Start a new lap" disabled>
+            <svg class="icon" aria-hidden="true"><use href="#i-flag"/></svg><span>Lap</span>
+          </button>
+          <div class="lap-readout" aria-live="polite">
+            <p class="lap-head"><span class="label">Lap <b data-metric="lapCount">1</b></span><kbd>L</kbd></p>
+            <p class="lap-line">This <b><span data-metric="lapPower">–</span> W</b> · <b><span data-metric="lapHr">–</span> bpm</b> · <span data-metric="lapTime">–</span></p>
+            <p class="lap-line">Last <b><span data-metric="lastLapPower">–</span> W</b> · <b><span data-metric="lastLapHr">–</span> bpm</b> · <span data-metric="lastLapTime">–</span></p>
+          </div>
+        </div>
 
         <div class="control-status">
           <p class="hint" id="control-hint" role="status">Connect a trainer to start.</p>
