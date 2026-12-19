@@ -220,6 +220,11 @@
     font-size: 13px;
   }
 
+  body[data-ride="idle"] .route-best {
+    margin: 0;
+    font-size: 13px;
+  }
+
   /* The profile fills its cell; text and cursor dots are counter-scaled so
      they keep their true shape. Same technique as the cockpit. */
   body[data-ride="idle"] .chart {
@@ -573,6 +578,7 @@
 
   @media (max-height: 820px) {
     body[data-ride="idle"] .route-estimate,
+    body[data-ride="idle"] .route-best,
     body[data-ride="idle"] #pane-suggest > .hint {
       display: none;
     }
@@ -607,6 +613,7 @@
     }
 
     body[data-ride="idle"] .route-estimate,
+    body[data-ride="idle"] .route-best,
     body[data-ride="idle"] .profile-axis,
     body[data-ride="idle"] #trim-hint {
       display: none;
