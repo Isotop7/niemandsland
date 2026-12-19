@@ -94,6 +94,7 @@ func (s *Server) handleWorkoutCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, workout.MaxZwoBytes+64<<10)
+	//nolint:gosec // G120: the body is capped by MaxBytesReader above and the memory limit is set.
 	if err := r.ParseMultipartForm(workout.MaxZwoBytes + 64<<10); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) || strings.Contains(strings.ToLower(err.Error()), "too large") {
