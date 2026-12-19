@@ -1,5 +1,6 @@
 {{define "content"}}
 <div class="page ride-detail-page">
+  {{if .Demo}}{{template "demo_notice"}}{{end}}
   {{with .SettingsWarning}}
   <div id="settings-warning" class="notice is-warning" role="alert">
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>

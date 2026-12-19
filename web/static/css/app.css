@@ -1097,6 +1097,16 @@ body[data-source="reference"] .source-chip::before {
   border-color: color-mix(in srgb, var(--nl-green) 50%, var(--nl-border));
 }
 
+/* A demo instance announces itself so a visitor knows the trainer is fake. */
+.notice.is-demo {
+  border-color: color-mix(in srgb, var(--nl-accent) 60%, var(--nl-border));
+  background: color-mix(in srgb, var(--nl-accent) 10%, var(--nl-surface));
+}
+
+.notice.is-demo strong {
+  color: var(--nl-accent);
+}
+
 /* --- control panel -------------------------------------------------------- */
 
 .mode-tabs {

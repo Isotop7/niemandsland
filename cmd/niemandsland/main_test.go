@@ -22,6 +22,7 @@ func TestLogOptions(t *testing.T) {
 		CertInfo:            true,
 		AllowedHosts:        []string{"a.example", "b.example:8443"},
 		AllowPrivateBRouter: true,
+		Demo:                true,
 	}
 	logOptions(log.New(&buf, "", 0), opts)
 	got := buf.String()
@@ -34,6 +35,7 @@ func TestLogOptions(t *testing.T) {
 		`cert-info=true`,
 		`allowed-hosts="a.example,b.example:8443"`,
 		`allow-private-brouter=true`,
+		`demo=true`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("log missing %q: %s", want, got)
