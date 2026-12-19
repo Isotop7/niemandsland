@@ -21,6 +21,9 @@ const (
 	// maxStartMS keeps a ride inside the 32-bit FIT timestamp range: a later
 	// start would wrap around to a date near the FIT epoch in every record.
 	maxStartMS = 4102444800000 // 2100-01-01T00:00:00Z
+	// MaxLaps bounds the lap marks of one ride. A lap needs at least one
+	// sample between marks, and the FIT session counts laps in a uint16.
+	MaxLaps = 1000
 )
 
 // Sample is one recorded second of a ride. Pointer fields are nil when
@@ -39,10 +42,10 @@ type Sample struct {
 	Energy  *int     `json:"energy,omitempty"`  // kilocalories, cumulative
 }
 
-// Event marks the timer starting or stopping.
+// Event marks the timer starting or stopping, or the rider starting a lap.
 type Event struct {
 	TS   int64  `json:"ts"`
-	Type string `json:"type"` // "start" or "stop"
+	Type string `json:"type"` // "start", "stop" or "lap"
 }
 
 // Ride is the payload the browser sends when a ride ends.
@@ -193,8 +196,16 @@ func Validate(r *Ride) error {
 			return fmt.Errorf("%s: energy out of range", where)
 		}
 	}
+	laps := 0
 	for i, ev := range r.Events {
-		if ev.Type != "start" && ev.Type != "stop" {
+		switch ev.Type {
+		case "start", "stop":
+		case "lap":
+			laps++
+			if laps > MaxLaps {
+				return fmt.Errorf("ride has more than %d lap marks", MaxLaps)
+			}
+		default:
 			return fmt.Errorf("event %d: unknown type %q", i, ev.Type)
 		}
 		if ev.TS < first.TS || ev.TS > last.TS {
