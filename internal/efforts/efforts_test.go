@@ -1,0 +1,131 @@
+package efforts
+
+import (
+	"math"
+	"testing"
+	"time"
+
+	"niemandsland/internal/ride"
+)
+
+func intPtr(v int) *int { return &v }
+
+func at(sec int) time.Time { return time.Date(2026, 1, 12, 10, 0, sec, 0, time.UTC) }
+
+func TestBuildPicksFastestAndStrongest(t *testing.T) {
+	routes := []Route{{ID: "r1", Length: 1000}}
+	summaries := []ride.Summary{
+		{ID: "a", RouteID: "r1", StartedAt: at(0), TimerMS: 300000, Distance: 1000, AvgPower: intPtr(200)},
+		{ID: "b", RouteID: "r1", StartedAt: at(10), TimerMS: 240000, Distance: 1000, AvgPower: intPtr(180)},
+		{ID: "c", RouteID: "r1", StartedAt: at(20), TimerMS: 280000, Distance: 1000, AvgPower: intPtr(260)},
+	}
+	best := Build(summaries, routes)["r1"]
+	if best.Fastest == nil || best.Fastest.RideID != "b" {
+		t.Errorf("fastest = %+v, want ride b", best.Fastest)
+	}
+	if best.Power == nil || best.Power.RideID != "c" {
+		t.Errorf("strongest = %+v, want ride c", best.Power)
+	}
+	if best.Rides != 3 {
+		t.Errorf("rides = %d, want 3", best.Rides)
+	}
+}
+
+func TestBuildSkipsRidesWithoutRoute(t *testing.T) {
+	routes := []Route{{ID: "r1", Length: 1000}}
+	summaries := []ride.Summary{
+		{ID: "a", StartedAt: at(0), TimerMS: 120000, Distance: 1000, AvgPower: intPtr(300)},
+	}
+	best := Build(summaries, routes)
+	if len(best) != 0 {
+		t.Fatalf("best = %+v, want no route", best)
+	}
+}
+
+func TestBuildSkipsMalformedSummaries(t *testing.T) {
+	routes := []Route{{ID: "r1", Length: 1000}}
+	summaries := []ride.Summary{
+		{ID: "", RouteID: "r1", StartedAt: at(0), TimerMS: 120000, Distance: 1000},
+		{ID: "b", RouteID: "r1", StartedAt: time.Time{}, TimerMS: 120000, Distance: 1000},
+		{ID: "c", RouteID: "r1", StartedAt: at(0), TimerMS: 0, Distance: 1000},
+		{ID: "d", RouteID: "r1", StartedAt: at(0), TimerMS: 120000, Distance: math.NaN()},
+		{ID: "e", RouteID: "r1", StartedAt: at(0), TimerMS: 120000, Distance: -1},
+	}
+	best := Build(summaries, routes)["r1"]
+	if best.Fastest != nil || best.Power != nil {
+		t.Errorf("best = %+v, want no record", best)
+	}
+	if best.Rides != 5 {
+		t.Errorf("rides = %d, want 5", best.Rides)
+	}
+}
+
+func TestBuildCountsOnlyFinishedRides(t *testing.T) {
+	routes := []Route{{ID: "r1", Length: 1000}}
+	summaries := []ride.Summary{
+		{ID: "a", RouteID: "r1", StartedAt: at(0), TimerMS: 120000, Distance: 400, AvgPower: intPtr(300)},
+		{ID: "b", RouteID: "r1", StartedAt: at(10), TimerMS: 240000, Distance: 1000, AvgPower: intPtr(200)},
+	}
+	best := Build(summaries, routes)["r1"]
+	if best.Fastest == nil || best.Fastest.RideID != "b" {
+		t.Errorf("fastest = %+v, want ride b", best.Fastest)
+	}
+	if best.Power == nil || best.Power.RideID != "b" {
+		t.Errorf("strongest = %+v, want ride b", best.Power)
+	}
+	if best.Rides != 2 {
+		t.Errorf("rides = %d, want 2", best.Rides)
+	}
+}
+
+func TestBuildTiesKeepTheFirstRecord(t *testing.T) {
+	routes := []Route{{ID: "r1", Length: 1000}}
+	summaries := []ride.Summary{
+		{ID: "late", RouteID: "r1", StartedAt: at(30), TimerMS: 240000, Distance: 1000, AvgPower: intPtr(250)},
+		{ID: "early", RouteID: "r1", StartedAt: at(10), TimerMS: 240000, Distance: 1000, AvgPower: intPtr(250)},
+	}
+	best := Build(summaries, routes)["r1"]
+	if best.Fastest == nil || best.Fastest.RideID != "early" {
+		t.Errorf("fastest = %+v, want the earlier ride", best.Fastest)
+	}
+	if best.Power == nil || best.Power.RideID != "early" {
+		t.Errorf("strongest = %+v, want the earlier ride", best.Power)
+	}
+}
+
+func TestBuildTiesWithTheSameStartBreakOnRideID(t *testing.T) {
+	routes := []Route{{ID: "r1", Length: 1000}}
+	summaries := []ride.Summary{
+		{ID: "b", RouteID: "r1", StartedAt: at(0), TimerMS: 240000, Distance: 1000},
+		{ID: "a", RouteID: "r1", StartedAt: at(0), TimerMS: 240000, Distance: 1000},
+	}
+	best := Build(summaries, routes)["r1"]
+	if best.Fastest == nil || best.Fastest.RideID != "a" {
+		t.Errorf("fastest = %+v, want ride a", best.Fastest)
+	}
+}
+
+func TestBuildKeepsARideWithoutPower(t *testing.T) {
+	routes := []Route{{ID: "r1", Length: 1000}}
+	summaries := []ride.Summary{
+		{ID: "a", RouteID: "r1", StartedAt: at(0), TimerMS: 240000, Distance: 1000},
+	}
+	best := Build(summaries, routes)["r1"]
+	if best.Fastest == nil || best.Fastest.RideID != "a" {
+		t.Errorf("fastest = %+v, want ride a", best.Fastest)
+	}
+	if best.Power != nil {
+		t.Errorf("strongest = %+v, want none", best.Power)
+	}
+}
+
+func TestBuildSkipsUnknownRoutes(t *testing.T) {
+	routes := []Route{{ID: "r1", Length: 1000}}
+	summaries := []ride.Summary{
+		{ID: "a", RouteID: "gone", StartedAt: at(0), TimerMS: 240000, Distance: 5000, AvgPower: intPtr(300)},
+	}
+	best := Build(summaries, routes)
+	if len(best) != 0 {
+		t.Fatalf("best = %+v, want no route", best)
+	}
+}

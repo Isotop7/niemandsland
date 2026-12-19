@@ -164,7 +164,8 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
   }
 
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-meta,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-estimate {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-estimate,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-best {
     display: none;
   }
 
@@ -430,6 +431,7 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
   }
 
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-estimate,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .route-best,
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) [data-action="clear-route"] {
     display: none;
   }
