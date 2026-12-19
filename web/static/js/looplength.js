@@ -29,9 +29,12 @@
     return Math.min(MAX, Math.max(MIN, base + delta));
   }
 
-  // label formats metres as the readout text, e.g. "20 km".
-  function label(raw) {
-    return (clamp(raw) / 1000) + ' km';
+  // label formats metres as the readout text, e.g. "20 km" or "12.4 mi".
+  // The stored value stays metres; imperial shows one decimal of miles.
+  function label(raw, mode) {
+    const metres = clamp(raw);
+    if (mode === 'imperial') return (metres / 1609.344).toFixed(1) + ' mi';
+    return (metres / 1000) + ' km';
   }
 
   return { STEP: STEP, MIN: MIN, MAX: MAX, DEFAULT: DEFAULT, clamp: clamp, step: step, label: label };

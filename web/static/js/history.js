@@ -253,4 +253,21 @@
     const warning = $('#settings-warning');
     if (warning) warning.remove();
   });
+
+  // This page is rendered on the server, units included: a saved unit change
+  // only shows after a reload, so reload once the save succeeded.
+  document.body.addEventListener('htmx:afterRequest', function (event) {
+    const source = event.detail.requestConfig && event.detail.requestConfig.elt;
+    if (!event.detail.successful || !source || source.id !== 'settings-form') return;
+    const body = $('#settings-body');
+    if (!body || !body.querySelector('.notice.is-success')) return;
+    const boot = $('#boot');
+    let next;
+    try {
+      next = boot ? JSON.parse(boot.dataset.boot).units : '';
+    } catch (err) {
+      next = '';
+    }
+    if (next && next !== document.body.dataset.units) window.location.reload();
+  });
 })();
