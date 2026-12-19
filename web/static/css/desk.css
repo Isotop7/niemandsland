@@ -521,7 +521,8 @@
   }
 
   body[data-ride="idle"] #ride-result,
-  body[data-ride="idle"] .sheet-tools {
+  body[data-ride="idle"] .sheet-tools,
+  body[data-ride="idle"] #route-import {
     flex: none;
   }
 

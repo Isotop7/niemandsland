@@ -1,10 +1,31 @@
 package routes
 
 import (
+	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"niemandsland/internal/fsutil"
+	"niemandsland/internal/geo"
 )
+
+// MaxGPXPoints caps the number of track points accepted from an uploaded
+// GPX file. Real recordings rarely exceed tens of thousands; a file with
+// millions of points is either corrupt or an attempt to exhaust memory.
+const MaxGPXPoints = 50000
+
+// MaxGPXBytes caps the raw size of an uploaded GPX file.
+const MaxGPXBytes = 8 << 20
+
+// ErrNotGPX is returned when an upload is not a GPX document at all.
+var ErrNotGPX = errors.New("the file is not a GPX track")
 
 // gpxDocument is the small GPX 1.1 subset a planned route needs: one track
 // segment with position and elevation, and no invented timestamps.
@@ -37,6 +58,7 @@ func (r *Route) GPX() ([]byte, error) {
 		return nil, fmt.Errorf("no route")
 	}
 	doc := gpxDocument{
+		XMLName: xml.Name{Local: "gpx"},
 		Version: "1.1",
 		Creator: "niemandsland",
 		Xmlns:   "http://www.topografix.com/GPX/1/1",
@@ -58,4 +80,144 @@ func (r *Route) GPX() ([]byte, error) {
 	out := append([]byte(xml.Header), body...)
 	out = append(out, '\n')
 	return out, nil
+}
+
+// ImportedGPX is the geometry and name parsed from an uploaded GPX file.
+type ImportedGPX struct {
+	Name   string
+	Coords []geo.Coord
+}
+
+// ParseGPX reads the track points of a GPX 1.0/1.1 upload. All track
+// segments of every track are concatenated in file order, the total point
+// count is capped at MaxGPXPoints, coordinates must be inside the WGS84
+// range and at least two points are required. The name comes from the
+// track, falling back to the metadata name and then to a plain default.
+func ParseGPX(r io.Reader) (ImportedGPX, error) {
+	raw, err := io.ReadAll(io.LimitReader(r, MaxGPXBytes+1))
+	if err != nil {
+		return ImportedGPX{}, fmt.Errorf("read GPX: %w", err)
+	}
+	if len(raw) > MaxGPXBytes {
+		return ImportedGPX{}, errors.New("the GPX file is too large")
+	}
+	// encoding/xml never fetches external entities. Rejecting a DTD or
+	// entity declaration outright keeps such files from doing extra work
+	// and gives the rider a clear answer.
+	lower := bytes.ToLower(raw)
+	if bytes.Contains(lower, []byte("<!doctype")) || bytes.Contains(lower, []byte("<!entity")) {
+		return ImportedGPX{}, ErrNotGPX
+	}
+
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	var out ImportedGPX
+	haveRoot := false
+	trackName, metadataName := "", ""
+	var stack []string
+	points := 0
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return ImportedGPX{}, fmt.Errorf("malformed GPX: %w", err)
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			if !haveRoot {
+				haveRoot = true
+				if t.Name.Local != "gpx" {
+					return ImportedGPX{}, ErrNotGPX
+				}
+			}
+			stack = append(stack, t.Name.Local)
+			switch t.Name.Local {
+			case "name":
+				var s string
+				if err := dec.DecodeElement(&s, &t); err != nil {
+					return ImportedGPX{}, fmt.Errorf("malformed GPX: %w", err)
+				}
+				stack = stack[:len(stack)-1]
+				parent := ""
+				if len(stack) > 0 {
+					parent = stack[len(stack)-1]
+				}
+				if parent == "trk" && trackName == "" {
+					trackName = s
+				}
+				if (parent == "metadata" || parent == "gpx") && metadataName == "" {
+					metadataName = s
+				}
+			case "trkpt":
+				points++
+				if points > MaxGPXPoints {
+					return ImportedGPX{}, fmt.Errorf("the GPX file has more than %d points", MaxGPXPoints)
+				}
+				var pt gpxPoint
+				if err := dec.DecodeElement(&pt, &t); err != nil {
+					return ImportedGPX{}, fmt.Errorf("malformed GPX: %w", err)
+				}
+				stack = stack[:len(stack)-1]
+				lat, err := strconv.ParseFloat(strings.TrimSpace(pt.Lat), 64)
+				if err != nil {
+					return ImportedGPX{}, fmt.Errorf("point %d has no valid latitude", points)
+				}
+				lon, err := strconv.ParseFloat(strings.TrimSpace(pt.Lon), 64)
+				if err != nil {
+					return ImportedGPX{}, fmt.Errorf("point %d has no valid longitude", points)
+				}
+				if math.IsNaN(pt.Ele) || math.IsInf(pt.Ele, 0) {
+					pt.Ele = 0
+				}
+				if err := geo.ValidateCoord(lat, lon); err != nil {
+					return ImportedGPX{}, fmt.Errorf("point %d: %w", points, err)
+				}
+				out.Coords = append(out.Coords, geo.Coord{Lat: lat, Lon: lon, Ele: pt.Ele})
+			}
+		case xml.EndElement:
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
+		}
+	}
+	if !haveRoot {
+		return ImportedGPX{}, ErrNotGPX
+	}
+	if len(out.Coords) < 2 {
+		return ImportedGPX{}, errors.New("the GPX track needs at least two points")
+	}
+	name := trackName
+	if name == "" {
+		name = metadataName
+	}
+	out.Name = sanitiseGPXName(name)
+	return out, nil
+}
+
+// sanitiseGPXName bounds a GPX name to the route name limit, collapses
+// whitespace and control characters, and falls back to a plain default.
+func sanitiseGPXName(raw string) string {
+	var b strings.Builder
+	space := false
+	for _, r := range raw {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			if !space && b.Len() > 0 {
+				b.WriteByte(' ')
+			}
+			space = true
+			continue
+		}
+		space = false
+		b.WriteRune(r)
+	}
+	name := strings.TrimSpace(b.String())
+	if name == "" {
+		return "Imported GPX"
+	}
+	if utf8.RuneCountInString(name) > fsutil.MaxNameRunes {
+		runes := []rune(name)
+		name = strings.TrimSpace(string(runes[:fsutil.MaxNameRunes]))
+	}
+	return name
 }
