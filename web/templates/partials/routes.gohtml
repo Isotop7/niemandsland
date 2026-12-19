@@ -92,6 +92,7 @@
   </ul>
 </div>
 {{if .OOB}}{{template "routes_list" .RoutesList}}{{end}}
+{{if .ImportOOB}}<div id="route-import" hx-swap-oob="innerHTML">{{template "route_import" .RouteImport}}</div>{{end}}
 {{end}}
 
 {{define "route_empty"}}
@@ -129,6 +130,20 @@
 </div>
 {{end}}
 
+{{define "route_import"}}
+<form class="import-form" hx-post="/routes/import" hx-target="#route-result" hx-swap="innerHTML"
+      hx-encoding="multipart/form-data" hx-indicator="#route-import-spinner">
+  <label class="label" for="gpx-file">Import GPX</label>
+  <input class="input is-small" id="gpx-file" name="gpx" type="file" required
+         accept=".gpx,application/gpx+xml,application/xml,text/xml" aria-label="GPX file">
+  <button type="submit" class="button is-small route-import-submit">Import</button>
+  <span id="route-import-spinner" class="htmx-indicator spinner" aria-hidden="true"></span>
+  {{with .Error}}
+  <p class="help is-danger" role="alert">{{.}}</p>
+  {{end}}
+</form>
+{{end}}
+
 {{define "route_row"}}
 <li class="route-item{{if .Editing}} is-editing{{end}}" data-row data-kind="route" data-id="{{.ID}}" data-name="{{.Name}}">
   {{if .Editing}}
@@ -148,6 +163,13 @@
   </a>
   <button type="button" class="icon-button" data-action="rename-row" aria-label="Rename route {{.Name}}">
     <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
+  </button>
+  <button type="button" class="icon-button route-reverse"
+          hx-post="/routes/{{.ID}}/reverse"
+          hx-target="#route-result"
+          hx-swap="innerHTML"
+          aria-label="Reverse route {{.Name}}" title="Reverse route">
+    <svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg>
   </button>
   <button type="button" class="icon-button"
           hx-delete="/routes/{{.ID}}"
