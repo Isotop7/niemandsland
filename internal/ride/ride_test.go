@@ -314,6 +314,16 @@ func TestValidate(t *testing.T) {
 		{"power out of range", func(r *Ride) { r.Samples[0].Power = iptr(9000) }, "power out of range"},
 		{"cadence out of range", func(r *Ride) { r.Samples[0].Cadence = iptr(400) }, "cadence out of range"},
 		{"heart rate out of range", func(r *Ride) { r.Samples[0].HR = iptr(400) }, "heart rate out of range"},
+		{"rr below range", func(r *Ride) { r.Samples[0].RR = []int{100} }, "RR interval out of range"},
+		{"rr above range", func(r *Ride) { r.Samples[0].RR = []int{3500} }, "RR interval out of range"},
+		{"rr negative", func(r *Ride) { r.Samples[0].RR = []int{-800} }, "RR interval out of range"},
+		{"rr zero", func(r *Ride) { r.Samples[0].RR = []int{0} }, "RR interval out of range"},
+		{"too many rr", func(r *Ride) {
+			r.Samples[0].RR = make([]int, MaxRRSample+1)
+			for i := range r.Samples[0].RR {
+				r.Samples[0].RR[i] = 800
+			}
+		}, "the limit is"},
 		{"energy out of range", func(r *Ride) { r.Samples[0].Energy = iptr(-1) }, "energy out of range"},
 		{"span too long", func(r *Ride) { r.Samples[9].TS = baseMS + MaxSpanMS + 1 }, "the limit is"},
 		{"timer longer than span", func(r *Ride) { r.TimerMS = 20_000 }, "moving time"},
@@ -326,6 +336,15 @@ func TestValidate(t *testing.T) {
 		{"unknown event", func(r *Ride) { r.Events[0].Type = "pause" }, "unknown type"},
 		{"event before ride", func(r *Ride) { r.Events[0].TS = baseMS - 1 }, "outside the ride"},
 		{"event after ride", func(r *Ride) { r.Events[3].TS = baseMS + 10_000 }, "outside the ride"},
+		{"lap before ride", func(r *Ride) { r.Events = append(r.Events, Event{TS: baseMS - 1, Type: "lap"}) }, "outside the ride"},
+		{"lap after ride", func(r *Ride) { r.Events = append(r.Events, Event{TS: baseMS + 10_000, Type: "lap"}) }, "outside the ride"},
+		{"lap with empty type", func(r *Ride) { r.Events[0].Type = "" }, "unknown type"},
+		{"too many laps", func(r *Ride) {
+			r.Events = make([]Event, MaxLaps+1)
+			for i := range r.Events {
+				r.Events[i] = Event{TS: baseMS, Type: "lap"}
+			}
+		}, "lap marks"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -346,6 +365,55 @@ func TestValidateAcceptsSingleSample(t *testing.T) {
 	r := &Ride{TimerMS: 1000, Samples: []Sample{{TS: baseMS, Dist: 0}}}
 	if err := Validate(r); err != nil {
 		t.Errorf("single sample ride rejected: %v", err)
+	}
+}
+
+func TestValidateRRIntervals(t *testing.T) {
+	// The plausibility bounds and the per-sample count limit are inclusive.
+	r := sampleRide()
+	r.Samples[0].RR = []int{MinRRMS, MaxRRMS}
+	r.Samples[1].RR = make([]int, MaxRRSample)
+	for i := range r.Samples[1].RR {
+		r.Samples[1].RR[i] = 800
+	}
+	if err := Validate(r); err != nil {
+		t.Errorf("valid RR intervals rejected: %v", err)
+	}
+	// A ride saved without RR intervals still validates and serialises
+	// without the field.
+	for i := range r.Samples {
+		r.Samples[i].RR = nil
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"rr"`) {
+		t.Error("a ride without RR intervals must not carry an rr field")
+	}
+}
+
+func TestSampleRideWithRROundTrips(t *testing.T) {
+	r := sampleRide()
+	r.Samples[2].RR = []int{810, 795, 820}
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// RR intervals are recorded, not analysed: the summary is unchanged.
+	if s.Samples != 10 || s.AvgHR == nil || *s.AvgHR != 142 {
+		t.Errorf("summary changed by RR: %+v", s)
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Ride
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Samples[2].RR) != 3 || back.Samples[2].RR[0] != 810 || back.Samples[2].RR[2] != 820 {
+		t.Errorf("rr round trip = %v", back.Samples[2].RR)
 	}
 }
 
@@ -613,6 +681,151 @@ func TestEncodeFITAddsMissingTimerEvents(t *testing.T) {
 	}
 	if got, want := events[1].U32(t, 253), fit.Timestamp(baseMS/1000+9); got != want {
 		t.Errorf("stop event at %d, want the last sample at %d", got, want)
+	}
+}
+
+// sampleRide with two lap marks: the first lap closes with the sample at
+// the mark (samples 0..5, one at 300 W) and the second is samples 6..9.
+func lapRide() *Ride {
+	r := sampleRide()
+	r.Events = []Event{
+		{TS: baseMS, Type: "start"},
+		{TS: baseMS + 5000, Type: "lap"},
+	}
+	return r
+}
+
+func TestEncodeFITWritesOneLapPerLapMark(t *testing.T) {
+	r := lapRide()
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := EncodeFIT(r, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := fittest.Parse(t, data)
+	laps := fittest.Data(msgs, 19)
+	if len(laps) != 2 {
+		t.Fatalf("laps = %d, want 2", len(laps))
+	}
+	// The lap is the first message index and starts at the first sample.
+	if got := laps[0].U16(t, 254); got != 0 {
+		t.Errorf("lap 0 message_index = %d", got)
+	}
+	if got := laps[1].U16(t, 254); got != 1 {
+		t.Errorf("lap 1 message_index = %d", got)
+	}
+	if got, want := laps[0].U32(t, 2), fit.Timestamp(baseMS/1000); got != want {
+		t.Errorf("lap 0 start_time = %d, want %d", got, want)
+	}
+	if got, want := laps[0].U32(t, 253), fit.Timestamp(baseMS/1000+5); got != want {
+		t.Errorf("lap 0 timestamp = %d, want %d", got, want)
+	}
+	if got, want := laps[0].U32(t, 7), uint32(5000); got != want {
+		t.Errorf("lap 0 elapsed = %d ms, want %d", got, want)
+	}
+	if got, want := laps[0].U32(t, 8), uint32(5000); got != want {
+		t.Errorf("lap 0 timer = %d ms, want %d", got, want)
+	}
+	if got := laps[0].U32(t, 9); got != 4000 {
+		t.Errorf("lap 0 distance = %d cm, want 4000", got)
+	}
+	if got := laps[0].U16(t, 19); got != 217 {
+		t.Errorf("lap 0 avg_power = %d, want 217", got)
+	}
+	if got, want := laps[1].U32(t, 2), fit.Timestamp(baseMS/1000+5); got != want {
+		t.Errorf("lap 1 start_time = %d, want %d", got, want)
+	}
+	if got, want := laps[1].U32(t, 253), fit.Timestamp(baseMS/1000+9); got != want {
+		t.Errorf("lap 1 timestamp = %d, want %d", got, want)
+	}
+	if got, want := laps[1].U32(t, 7), uint32(4000); got != want {
+		t.Errorf("lap 1 elapsed = %d ms, want %d", got, want)
+	}
+	if got := laps[1].U32(t, 9); got != 3200 {
+		t.Errorf("lap 1 distance = %d cm, want 3200", got)
+	}
+	if got := laps[1].U16(t, 19); got != 200 {
+		t.Errorf("lap 1 avg_power = %d, want 200", got)
+	}
+	if got := laps[1].U16(t, 20); got != 200 {
+		t.Errorf("lap 1 max_power = %d, want 200", got)
+	}
+	// The lap messages come in order and before the session.
+	var order []int
+	for _, m := range msgs {
+		if !m.IsDef && (m.Global == 19 || m.Global == 18) {
+			order = append(order, int(m.Global))
+		}
+	}
+	if len(order) != 3 || order[0] != 19 || order[1] != 19 || order[2] != 18 {
+		t.Fatalf("lap/session order = %v, want 19 19 18", order)
+	}
+	sessions := fittest.Data(msgs, 18)
+	if got := sessions[0].U16(t, 26); got != 2 {
+		t.Errorf("session num_laps = %d, want 2", got)
+	}
+	if got := sessions[0].U16(t, 25); got != 0 {
+		t.Errorf("session first_lap_index = %d, want 0", got)
+	}
+	if got := sessions[0].U32(t, 7); got != 9000 {
+		t.Errorf("session elapsed = %d, want the whole ride", got)
+	}
+}
+
+func TestEncodeFITLapMarksShareLapTimerTime(t *testing.T) {
+	r := lapRide()
+	// Stop for a pause in the middle of the first lap; its moving time is
+	// only the two running pieces.
+	r.Events = []Event{
+		{TS: baseMS, Type: "start"},
+		{TS: baseMS + 2000, Type: "stop"},
+		{TS: baseMS + 3000, Type: "start"},
+		{TS: baseMS + 5000, Type: "lap"},
+		{TS: baseMS + 9000, Type: "stop"},
+	}
+	r.TimerMS = 8000
+	s, err := Summarize(r, "id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := EncodeFIT(r, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	laps := fittest.Data(fittest.Parse(t, data), 19)
+	if len(laps) != 2 {
+		t.Fatalf("laps = %d, want 2", len(laps))
+	}
+	// Lap 0 spans 0..5 s with a 1 s pause inside it: 4 s moving time.
+	if got := laps[0].U32(t, 7); got != 5000 {
+		t.Errorf("lap 0 elapsed = %d, want 5000", got)
+	}
+	if got := laps[0].U32(t, 8); got != 4000 {
+		t.Errorf("lap 0 timer = %d, want 4000", got)
+	}
+	if got := laps[1].U32(t, 8); got != 4000 {
+		t.Errorf("lap 1 timer = %d, want 4000", got)
+	}
+}
+
+func TestEncodeFITIgnoresLapMarksAtTheRideEnds(t *testing.T) {
+	for _, events := range [][]Event{
+		{{TS: baseMS, Type: "start"}, {TS: baseMS, Type: "lap"}, {TS: baseMS + 9000, Type: "stop"}},
+		{{TS: baseMS, Type: "start"}, {TS: baseMS + 9000, Type: "lap"}, {TS: baseMS + 9000, Type: "stop"}},
+	} {
+		r := sampleRide()
+		r.Events = events
+		msgs := encodeSampleRide(t, r)
+		laps := fittest.Data(msgs, 19)
+		if len(laps) != 1 {
+			t.Errorf("laps = %d, want 1", len(laps))
+		}
+		if got := fittest.Data(msgs, 18)[0].U16(t, 26); got != 1 {
+			t.Errorf("session num_laps = %d, want 1", got)
+		}
 	}
 }
 

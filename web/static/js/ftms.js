@@ -6,7 +6,8 @@
  * Machine Service 1.0 specification and the GATT characteristic
  * definitions: Indoor Bike Data (0x2AD2), Fitness Machine Control Point
  * (0x2AD9), Fitness Machine Status (0x2ADA), Heart Rate Measurement
- * (0x2A37) and CSC Measurement (0x2A5B).
+ * (0x2A37), CSC Measurement (0x2A5B) and Cycling Power Measurement
+ * (0x2A63).
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -18,6 +19,7 @@
     FTMS: 0x1826,
     HEART_RATE: 0x180d,
     CSC: 0x1816,
+    POWER: 0x1818,
     DEVICE_INFO: 0x180a,
     BATTERY: 0x180f,
   };
@@ -35,6 +37,7 @@
     STATUS: 0x2ada,
     HEART_RATE_MEASUREMENT: 0x2a37,
     CSC_MEASUREMENT: 0x2a5b,
+    POWER_MEASUREMENT: 0x2a63,
     MANUFACTURER_NAME: 0x2a29,
     MODEL_NUMBER: 0x2a24,
     SERIAL_NUMBER: 0x2a25,
@@ -289,6 +292,32 @@
   }
 
   /*
+   * Cycling Power Measurement: 16-bit flags, then instantaneous power as
+   * sint16 watts. Every further field is present only when its flag bit is
+   * set, in the order of the specification; bits 13-15 carry no field.
+   */
+  function parseCyclingPower(data) {
+    const dv = asView(data);
+    if (dv.byteLength < 4) return null;
+    const flags = dv.getUint16(0, true);
+    const out = { flags: flags, power: dv.getInt16(2, true), length: 4, truncated: false };
+    let o = 4;
+    if (flags & 0x0001) o += 1; // pedal power balance (uint8)
+    if (flags & 0x0004) o += 2; // accumulated torque
+    if (flags & 0x0010) o += 6; // wheel revolutions and event time
+    if (flags & 0x0020) o += 4; // crank revolutions and event time
+    if (flags & 0x0040) o += 4; // extreme force magnitudes
+    if (flags & 0x0080) o += 4; // extreme torque magnitudes
+    if (flags & 0x0100) o += 3; // extreme angles (two uint12)
+    if (flags & 0x0200) o += 2; // top dead spot angle
+    if (flags & 0x0400) o += 2; // bottom dead spot angle
+    if (flags & 0x0800) o += 2; // accumulated energy
+    out.length = Math.min(o, dv.byteLength);
+    out.truncated = o < dv.byteLength;
+    return out;
+  }
+
+  /*
    * Cadence from two consecutive crank samples. Both counters wrap, so the
    * difference is taken modulo their range.
    */
@@ -517,6 +546,7 @@
     describeIndoorBikeFlags: describeIndoorBikeFlags,
     parseHeartRate: parseHeartRate,
     parseCSC: parseCSC,
+    parseCyclingPower: parseCyclingPower,
     crankCadence: crankCadence,
     parseFeatures: parseFeatures,
     parseInclinationRange: parseInclinationRange,

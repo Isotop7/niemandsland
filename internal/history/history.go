@@ -14,8 +14,9 @@ import (
 type Totals struct {
 	Rides    int
 	TimeMS   int64
-	Distance float64 // metres
-	Ascent   float64 // metres
+	Distance float64  // metres
+	Ascent   float64  // metres
+	TSS      *float64 // sum of ride training stress scores, nil when no ride has a load
 }
 
 // Week is one Monday-to-Sunday bucket. A week with no rides is still present
@@ -29,6 +30,7 @@ type Week struct {
 	Ascent   float64
 	AvgPower *float64 // mean of ride averages, nil when no ride reported power
 	AvgHR    *float64 // mean of ride averages, nil when no ride reported heart rate
+	TSS      *float64 // sum of ride training stress scores, nil when no ride in the week has a load
 }
 
 // Report is the aggregated history.
@@ -47,6 +49,8 @@ type accum struct {
 	powerN   int
 	hrSum    float64
 	hrN      int
+	tss      float64
+	tssN     int
 }
 
 // Build aggregates summaries. A ride's week follows its own IANA time zone
@@ -59,6 +63,8 @@ func Build(summaries []ride.Summary, now time.Time, fallback *time.Location) Rep
 	if len(summaries) == 0 {
 		return rep
 	}
+	var totalTSS float64
+	var totalTSSRides int
 	acc := make(map[string]*accum)
 	keys := make([]string, 0, len(summaries))
 	for _, sum := range summaries {
@@ -93,6 +99,12 @@ func Build(summaries []ride.Summary, now time.Time, fallback *time.Location) Rep
 			a.hrSum += float64(*sum.AvgHR)
 			a.hrN++
 		}
+		if sum.Load != nil {
+			a.tss += sum.Load.TSS
+			a.tssN++
+			totalTSS += sum.Load.TSS
+			totalTSSRides++
+		}
 	}
 	sort.Strings(keys)
 	earliest := keys[0]
@@ -124,8 +136,15 @@ func Build(summaries []ride.Summary, now time.Time, fallback *time.Location) Rep
 				v := a.hrSum / float64(a.hrN)
 				w.AvgHR = &v
 			}
+			if a.tssN > 0 {
+				v := a.tss
+				w.TSS = &v
+			}
 		}
 		rep.Weeks = append(rep.Weeks, w)
+	}
+	if totalTSSRides > 0 {
+		rep.Totals.TSS = &totalTSS
 	}
 	if len(rep.Weeks) > 12 {
 		rep.Recent = rep.Weeks[len(rep.Weeks)-12:]

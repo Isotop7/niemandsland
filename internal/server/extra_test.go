@@ -384,3 +384,115 @@ func TestHostAllowlistAndBRouterDestination(t *testing.T) {
 		t.Errorf("public BRouter URL refused:\n%s", public)
 	}
 }
+
+// rideForRoute posts a ride that covered dist metres of a route, with the
+// given timer and power, and returns the stored ride id.
+func rideForRoute(t *testing.T, srv *httptest.Server, routeID string, dist float64, timerMS int64, power int) string {
+	t.Helper()
+	payload := ridePayload()
+	payload["routeId"] = routeID
+	payload["routeName"] = "Hbf → Königstuhl"
+	payload["timerMs"] = timerMS
+	payload["name"] = "Route ride"
+	samples := payload["samples"].([]map[string]any)
+	for i, s := range samples {
+		s["dist"] = dist * float64(i) / float64(len(samples)-1)
+		s["power"] = power
+	}
+	resp, body := postRide(t, srv, payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("save ride: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	var saved struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(body), &saved); err != nil {
+		t.Fatalf("save reply: %v\n%s", err, body)
+	}
+	return saved.ID
+}
+
+func TestRouteBestEfforts(t *testing.T) {
+	srv, _ := newTestApp(t)
+	routeID := createRoute(t, srv)
+
+	// A route without rides shows the honest empty state on card and row.
+	card := read(t, do(t, srv, http.MethodGet, "/routes/"+routeID, nil))
+	if !strings.Contains(card, "No best effort yet") || strings.Contains(card, "Best time") {
+		t.Errorf("fresh route card must show no best effort:\n%s", card)
+	}
+	list := read(t, do(t, srv, http.MethodGet, "/partials/routes", nil))
+	if !strings.Contains(list, "No best effort yet") || strings.Contains(list, "Best time") {
+		t.Errorf("fresh route list must show no best effort:\n%s", list)
+	}
+
+	// A ride that stopped well short of the route length is not an effort.
+	shortID := rideForRoute(t, srv, routeID, 100, 9000, 400)
+	list = read(t, do(t, srv, http.MethodGet, "/partials/routes", nil))
+	if strings.Contains(list, "Best time") || !strings.Contains(list, "No best effort yet") {
+		t.Errorf("short ride must not count as a best effort:\n%s", list)
+	}
+	if strings.Contains(list, "/rides/"+shortID+`"`) {
+		t.Errorf("short ride must not be linked as a best effort:\n%s", list)
+	}
+
+	// A fast ride and a slower, stronger ride set the best time and power.
+	fullID := rideForRoute(t, srv, routeID, 1000, 8000, 200)
+	powerID := rideForRoute(t, srv, routeID, 1000, 9000, 320)
+	list = read(t, do(t, srv, http.MethodGet, "/partials/routes", nil))
+	for _, want := range []string{
+		"Best time 0:08", "best power 320 W",
+		`href="/rides/` + fullID + `"`,
+	} {
+		if !strings.Contains(list, want) {
+			t.Errorf("route list lacks %q:\n%s", want, list)
+		}
+	}
+	if strings.Contains(list, "No best effort yet") {
+		t.Errorf("route list still claims no best effort:\n%s", list)
+	}
+	card = read(t, do(t, srv, http.MethodGet, "/routes/"+routeID, nil))
+	for _, want := range []string{
+		"Best time", "0:08", "320 W",
+		`href="/rides/` + fullID + `"`, `href="/rides/` + powerID + `"`,
+	} {
+		if !strings.Contains(card, want) {
+			t.Errorf("route card lacks %q:\n%s", want, card)
+		}
+	}
+
+	// Another route with only a short ride keeps its empty state.
+	otherID := createRoute(t, srv)
+	rideForRoute(t, srv, otherID, 50, 9000, 300)
+	card = read(t, do(t, srv, http.MethodGet, "/routes/"+otherID, nil))
+	if !strings.Contains(card, "No best effort yet") || strings.Contains(card, "Best time") {
+		t.Errorf("partly ridden route must show no best effort:\n%s", card)
+	}
+}
+
+func TestRouteBestEffortsHiddenWhenRidesUnreadable(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := newTestAppIn(t, dir)
+	routeID := createRoute(t, srv)
+
+	// Turn the ride store into a file so reading its directory fails.
+	ridesDir := filepath.Join(dir, "rides")
+	if err := os.RemoveAll(ridesDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ridesDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	card := read(t, do(t, srv, http.MethodGet, "/routes/"+routeID, nil))
+	if strings.Contains(card, "No best effort yet") || strings.Contains(card, "Best time") {
+		t.Errorf("unreadable rides must hide best efforts on the card:\n%s", card)
+	}
+	list := read(t, do(t, srv, http.MethodGet, "/partials/routes", nil))
+	if strings.Contains(list, "No best effort yet") || strings.Contains(list, "Best time") {
+		t.Errorf("unreadable rides must hide best efforts in the list:\n%s", list)
+	}
+	if !strings.Contains(list, routeID) {
+		t.Errorf("route list lost the route:\n%s", list)
+	}
+}

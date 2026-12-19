@@ -16,7 +16,7 @@
   const KEY = 'niemandsland.bleDebug';
   const STREAM_CAP = 60000;
   const EVENT_CAP = 10000;
-  const STREAM_KINDS = ['bike', 'hr', 'csc', 'status', 'training'];
+  const STREAM_KINDS = ['bike', 'hr', 'csc', 'power', 'status', 'training'];
   const HEX_KEYS = ['flags', 'op', 'result', 'requestOp'];
   const STREAM_GROUP = STREAM_KINDS.slice();
 

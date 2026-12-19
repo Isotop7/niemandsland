@@ -94,3 +94,34 @@ func TestRecentCapsAtTwelveWeeks(t *testing.T) {
 		t.Errorf("recent ends at %s, want the current week", rep.Recent[len(rep.Recent)-1].Key)
 	}
 }
+
+func TestTSSTotalsAndWeekly(t *testing.T) {
+	now := time.Date(2026, 1, 19, 12, 0, 0, 0, time.UTC)
+	jan5 := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
+	jan19 := time.Date(2026, 1, 19, 10, 0, 0, 0, time.UTC)
+	s := []ride.Summary{
+		{ID: "1", StartedAt: jan5, Load: &ride.Load{TSS: 60}},
+		{ID: "2", StartedAt: jan5.Add(time.Hour), Load: &ride.Load{TSS: 40}},
+		{ID: "3", StartedAt: jan19},
+	}
+	rep := Build(s, now, time.UTC)
+	if rep.Totals.TSS == nil || math.Abs(*rep.Totals.TSS-100) > 1e-9 {
+		t.Fatalf("total TSS = %v, want 100", rep.Totals.TSS)
+	}
+	// Weeks: 5 Jan (100), 12 Jan (0, no load), 19 Jan (no load).
+	if rep.Weeks[0].TSS == nil || math.Abs(*rep.Weeks[0].TSS-100) > 1e-9 {
+		t.Errorf("week 0 TSS = %v, want 100", rep.Weeks[0].TSS)
+	}
+	if rep.Weeks[1].TSS != nil {
+		t.Errorf("empty week TSS = %v, want nil", *rep.Weeks[1].TSS)
+	}
+	if rep.Weeks[2].TSS != nil {
+		t.Errorf("ride without load gave week TSS = %v, want nil", *rep.Weeks[2].TSS)
+	}
+
+	// No ride with load: both total and weekly stay nil.
+	plain := Build([]ride.Summary{{ID: "4", StartedAt: jan5}}, now, time.UTC)
+	if plain.Totals.TSS != nil || plain.Weeks[0].TSS != nil {
+		t.Errorf("no load: total=%v week=%v, want nil", plain.Totals.TSS, plain.Weeks[0].TSS)
+	}
+}

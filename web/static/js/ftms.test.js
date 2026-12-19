@@ -161,6 +161,56 @@ test('csc: crank only, wheel and crank', () => {
   assert.equal(FTMS.parseCSC(view([])), null);
 });
 
+test('cycling power: instantaneous power only', () => {
+  const d = FTMS.parseCyclingPower(view([0x00, 0x00, 0xfa, 0x00]));
+  assert.equal(d.flags, 0);
+  assert.equal(d.power, 250);
+  assert.equal(d.length, 4);
+  assert.equal(d.truncated, false);
+});
+
+test('cycling power: negative power and every optional field in flag order', () => {
+  const neg = FTMS.parseCyclingPower(view([0x00, 0x00, 0xce, 0xff]));
+  assert.equal(neg.power, -50);
+
+  // Flags 0x0001 | 0x0004 | 0x0010 | 0x0020 | 0x0040 | 0x0080 | 0x0100 | 0x0200 | 0x0400 | 0x0800.
+  const flags = 0x0FF5;
+  const bytes = [flags & 0xff, flags >> 8, 0x2c, 0x01] // power 300 W
+    .concat([0x32]) // pedal power balance
+    .concat([0x00, 0x10]) // accumulated torque
+    .concat([0x70, 0x11, 0x01, 0x00, 0x00, 0x04]) // wheel revs and event time
+    .concat([0x0a, 0x00, 0x00, 0x08]) // crank revs and event time
+    .concat([0xd0, 0x07, 0x00, 0x00]) // extreme force magnitudes
+    .concat([0x20, 0x00, 0x00, 0x00]) // extreme torque magnitudes
+    .concat([0x01, 0x20, 0x03]) // extreme angles
+    .concat([0x5a, 0x00]) // top dead spot angle
+    .concat([0x2c, 0x01]) // bottom dead spot angle
+    .concat([0x88, 0x13]); // accumulated energy
+  const d = FTMS.parseCyclingPower(view(bytes));
+  assert.equal(d.power, 300);
+  assert.equal(d.length, bytes.length);
+  assert.equal(d.truncated, false);
+
+  // A crank-only packet (the common pedal meter shape) skips nothing.
+  const crank = FTMS.parseCyclingPower(view([0x20, 0x00, 0xf4, 0x01, 0x0a, 0x00, 0x00, 0x08]));
+  assert.equal(crank.power, 500);
+  assert.equal(crank.length, 8);
+  assert.equal(crank.truncated, false);
+
+  // A packet with extra bytes no flag explains is reported, not consumed.
+  const extra = FTMS.parseCyclingPower(view([0x00, 0x00, 0xfa, 0x00, 0xff]));
+  assert.equal(extra.power, 250);
+  assert.equal(extra.truncated, true);
+
+  // Short packets have no power to read.
+  assert.equal(FTMS.parseCyclingPower(view([])), null);
+  assert.equal(FTMS.parseCyclingPower(view([0x00, 0x00, 0xfa])), null);
+  // Optional fields cut short still keep the power and the declared length.
+  const cut = FTMS.parseCyclingPower(view([0x10, 0x00, 0xfa, 0x00, 0x01]));
+  assert.equal(cut.power, 250);
+  assert.equal(cut.length, 5);
+});
+
 test('csc: cadence from crank revolutions', () => {
   // One revolution in 510/1024 s is 120.47 rpm.
   const rpm = FTMS.crankCadence({ crankRevs: 100, crankTime: 1000 }, { crankRevs: 101, crankTime: 1510 });
@@ -292,12 +342,14 @@ test('uuid constants', () => {
   assert.equal(FTMS.SERVICE.FTMS, 0x1826);
   assert.equal(FTMS.SERVICE.HEART_RATE, 0x180d);
   assert.equal(FTMS.SERVICE.CSC, 0x1816);
+  assert.equal(FTMS.SERVICE.POWER, 0x1818);
   assert.equal(FTMS.CHAR.INDOOR_BIKE_DATA, 0x2ad2);
   assert.equal(FTMS.CHAR.CONTROL_POINT, 0x2ad9);
   assert.equal(FTMS.CHAR.STATUS, 0x2ada);
   assert.equal(FTMS.CHAR.RESISTANCE_RANGE, 0x2ad6);
   assert.equal(FTMS.CHAR.HEART_RATE_MEASUREMENT, 0x2a37);
   assert.equal(FTMS.CHAR.CSC_MEASUREMENT, 0x2a5b);
+  assert.equal(FTMS.CHAR.POWER_MEASUREMENT, 0x2a63);
 });
 
 test('spin down control and status', () => {

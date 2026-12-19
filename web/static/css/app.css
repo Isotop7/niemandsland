@@ -1491,6 +1491,10 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   fill: var(--nl-surface-3);
 }
 
+.profile-strip .strip-seg.is-workout {
+  fill: color-mix(in srgb, var(--nl-blue) 45%, var(--nl-surface-3));
+}
+
 .profile-strip .strip-seg.is-current {
   fill: var(--nl-orange);
 }
@@ -1539,11 +1543,171 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   margin-top: 4px;
 }
 
+/* --- workout library ----------------------------------------------------- */
+
+.workout-library {
+  margin-top: 16px;
+}
+
+.workout-library > .label {
+  display: block;
+}
+
+.workouts-list {
+  display: grid;
+  gap: 8px;
+}
+
+.workout-items {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workout-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 4px 4px 8px;
+  background: var(--nl-surface-2);
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius);
+}
+
+.workout-item.is-picked {
+  border-color: var(--nl-accent);
+}
+
+.workout-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workout-pick:hover:not(:disabled) .workout-item-name {
+  color: var(--nl-blue);
+}
+
+.workout-pick:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.workout-item-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.workout-item-meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--nl-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.workout-upload {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.workout-upload .input[type="file"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.workout-upload .button {
+  flex: none;
+}
+
 .ride-actions {
   display: grid;
   grid-template-columns: 1.4fr 1fr 1fr;
   gap: 8px;
   margin-top: 16px;
+}
+
+/* Lap control: the button beside the readout of this lap and the last one.
+   Laps belong to a ride in progress; the idle desk has none to show. */
+body[data-ride="idle"] .lap-bar {
+  display: none;
+}
+
+.lap-bar {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.lap-bar .button {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.lap-readout {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.lap-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+}
+
+.lap-head .label {
+  margin: 0;
+}
+
+.lap-head kbd {
+  display: inline-block;
+  min-width: 20px;
+  padding: 1px 5px;
+  border: 1px solid var(--nl-border);
+  border-radius: 4px;
+  background: var(--nl-surface-2);
+  color: var(--nl-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+}
+
+.lap-line {
+  margin: 2px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--nl-text-muted);
+}
+
+.lap-line b {
+  font-weight: 600;
+  color: var(--nl-text);
 }
 
 .ride-actions .button {
@@ -1590,6 +1754,31 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   margin: 2px 0 0;
   font-size: 14px;
   color: var(--nl-text-muted);
+}
+
+.route-best {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--nl-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.route-best a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  color: var(--nl-blue);
+  font-weight: 600;
+}
+
+.route-best-sep {
+  margin: 0 10px;
+}
+
+.route-best.is-none {
+  opacity: 0.8;
 }
 
 .chart {
@@ -2068,6 +2257,15 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   font-size: 13px;
   color: var(--nl-text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+.route-item-best {
+  color: var(--nl-blue);
+}
+
+.route-item-best.is-none {
+  color: var(--nl-text-muted);
+  opacity: 0.8;
 }
 
 .ride-info {
@@ -3527,6 +3725,38 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 .history-values th:first-child,
 .history-values td:first-child {
   text-align: left;
+}
+
+.zone-table {
+  width: 100%;
+  margin-top: 12px;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.zone-table th,
+.zone-table td {
+  padding: 3px 6px;
+  text-align: right;
+  border-bottom: 1px solid var(--nl-border);
+}
+
+.zone-table th:nth-child(2),
+.zone-table td:nth-child(2) {
+  text-align: left;
+}
+
+.zone-table th:nth-child(3),
+.zone-table td:nth-child(3) {
+  text-align: left;
+}
+
+.zone-table th {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--nl-text-muted);
 }
 
 .history-rides .panel-title {

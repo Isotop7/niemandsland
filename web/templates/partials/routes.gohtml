@@ -5,6 +5,15 @@
       <h3 class="route-name">{{.Route.Name}}</h3>
       <p class="route-meta">{{km .Route.Length}} km · {{m .Route.Ascent}} m up · {{m .Route.Descent}} m down · steepest {{pct .Route.MaxGrade}} %</p>
       <p class="route-estimate">Estimated time <b data-route-estimate>–</b> <span>at <span data-route-power>–</span> W</span></p>
+      {{if .Best.Known}}
+      {{if .Best.Fastest}}
+      <p class="route-best">
+        Best time <a href="/rides/{{.Best.Fastest.RideID}}">{{duration .Best.Fastest.TimerMS}}</a>{{if .Best.Power}}<span class="route-best-sep" aria-hidden="true">·</span>best power <a href="/rides/{{.Best.Power.RideID}}">{{deref .Best.Power.AvgPower}} W</a>{{end}}
+      </p>
+      {{else}}
+      <p class="route-best is-none">No best effort yet</p>
+      {{end}}
+      {{end}}
     </div>
     <div class="route-actions">
       <div class="chart-mode" data-chart-switch hidden role="group" aria-label="Ride chart view">
@@ -142,7 +151,19 @@
   <button type="button" class="route-load" hx-get="/routes/{{.ID}}" hx-target="#route-result" hx-swap="innerHTML">
     <span class="route-item-name">{{.Name}}</span>
     <span class="route-item-meta">{{km .Length}} km · {{m .Ascent}} m up</span>
+    {{if .Best.Known}}
+    {{if .Best.Fastest}}
+    <span class="route-item-meta route-item-best">Best time {{duration .Best.Fastest.TimerMS}}{{if .Best.Power}} · best power {{deref .Best.Power.AvgPower}} W{{end}}</span>
+    {{else}}
+    <span class="route-item-meta route-item-best is-none">No best effort yet</span>
+    {{end}}
+    {{end}}
   </button>
+  {{if .Best.Fastest}}
+  <a class="icon-button" href="/rides/{{.Best.Fastest.RideID}}" aria-label="View the best ride of {{$.Name}}" title="Best ride">
+    <svg class="icon" aria-hidden="true"><use href="#i-timer"/></svg>
+  </a>
+  {{end}}
   <a class="icon-button" href="/routes/{{.ID}}/gpx" download aria-label="Download GPX of {{.Name}}">
     <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg>
   </a>

@@ -1018,6 +1018,7 @@ async function run() {
   check(await page.locator('#ble-log-ride').isVisible(), 'the Control panel offers the log while recording');
   check((await page.locator('#ble-log-ride').textContent()).indexOf('Logging') >= 0, 'the ride button says capture is on');
   check(await page.locator('#key-hints').isVisible(), 'the cockpit shows the keyboard shortcut line');
+  check((await page.locator('#key-hints').textContent()).indexOf('lap') >= 0, 'the shortcut line names the lap key');
   await page.click('#ble-log-ride');
   check(await page.locator('#raw').isVisible(), 'the Control panel opens the log drawer');
   await layoutAudit(page, 'desktop riding, log open');
@@ -1157,6 +1158,14 @@ async function run() {
   check(await page.locator('#route-result .route-card').getAttribute('data-route-id') === ridingRouteId, 'the route cannot change during a ride');
   check(await page.evaluate(function () { return document.body.dataset.ride; }) === 'running', 'the ride keeps running after a refused route swap');
 
+  await page.click('#btn-lap');
+  check(await page.locator('[data-metric="lapCount"]').textContent() === '2', 'the Lap button starts the next lap');
+  check(await page.locator('[data-metric="lastLapPower"]').textContent() !== '–', 'the last lap shows its averages');
+  await page.evaluate(function () {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  });
+  await page.keyboard.press('l');
+  check(await page.locator('[data-metric="lapCount"]').textContent() === '3', 'L starts a new lap from the keyboard');
   await page.click('#btn-pause');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
   check(await page.locator('#btn-start').textContent() === 'Resume', 'paused: Start becomes Resume');

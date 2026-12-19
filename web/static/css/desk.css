@@ -23,10 +23,11 @@
     min-height: 0;
   }
 
-  /* The desk is a planning screen, not a status board: the chips keep their
-     names but drop the long connection state. The two Click chips have to
-     share one row with the rest, so the chips are a little tighter here. */
-  body[data-ride="idle"] .device-state {
+  /* The desk is a planning screen, not a status board: the chips drop the
+     connection state and their names so six of them, the two Click pucks
+     included, stay on one row with the brand and the actions. */
+  body[data-ride="idle"] .device-state,
+  body[data-ride="idle"] .device-name {
     display: none;
   }
 
@@ -215,6 +216,11 @@
   }
 
   body[data-ride="idle"] .route-estimate {
+    margin: 0;
+    font-size: 13px;
+  }
+
+  body[data-ride="idle"] .route-best {
     margin: 0;
     font-size: 13px;
   }
@@ -555,20 +561,10 @@
 
   /* --- compact height steps ---------------------------------------------- */
 
-  @media (max-height: 820px) {
-    body[data-ride="idle"] .device-name {
-      display: none;
-    }
-  }
-
   /* At the narrowest desk the Plan button gives up its label rather than
      squeezing the From and Via inputs below a usable width. Its aria-label
      keeps it named. */
   @media (max-width: 1199px) {
-    body[data-ride="idle"] .device-name {
-      display: none;
-    }
-
     body[data-ride="idle"] #pane-plan > .form-actions .button {
       width: 44px;
       min-width: 44px;
@@ -582,6 +578,7 @@
 
   @media (max-height: 820px) {
     body[data-ride="idle"] .route-estimate,
+    body[data-ride="idle"] .route-best,
     body[data-ride="idle"] #pane-suggest > .hint {
       display: none;
     }
@@ -616,6 +613,7 @@
     }
 
     body[data-ride="idle"] .route-estimate,
+    body[data-ride="idle"] .route-best,
     body[data-ride="idle"] .profile-axis,
     body[data-ride="idle"] #trim-hint {
       display: none;

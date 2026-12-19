@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 
 const SIM = require('./sim.js');
 const PROFILES = require('./profiles.js');
+const WORKOUTS = require('./workouts.js');
 const RIDE_FILE = require.resolve('./ride.js');
 const AUTOSAVE_KEY = 'niemandsland.autosave.v1';
 
@@ -57,6 +58,7 @@ function loadRide(options) {
 
   globalThis.SIM = SIM;
   globalThis.PROFILES = PROFILES;
+  globalThis.WORKOUTS = WORKOUTS;
   globalThis.BLE = {
     on(evt, fn) {
       (handlers[evt] = handlers[evt] || []).push(fn);
@@ -175,6 +177,7 @@ function loadRide(options) {
       delete globalThis.BLE;
       delete globalThis.SIM;
       delete globalThis.PROFILES;
+      delete globalThis.WORKOUTS;
       delete globalThis.localStorage;
       delete globalThis.fetch;
       delete require.cache[RIDE_FILE];
@@ -1173,6 +1176,106 @@ test('autosave keeps the ERG target and manual resistance', () => {
   }
 });
 
+test('laps close on demand and count power, heart rate and time per lap', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(route(10000));
+    h.Ride.start();
+    // Lap 1: 200 W for three seconds.
+    h.emit('bike', { data: { present: { speed: true, power: true, heartRate: true }, speed: 30, power: 200, heartRate: 140 } });
+    h.advance(3000);
+    assert.equal(h.Ride.getState().lap.avgPower, 200);
+    assert.equal(h.Ride.getState().lap.avgHr, 140);
+    assert.equal(h.Ride.getState().laps, 0);
+    assert.equal(h.Ride.lap(), true);
+    let s = h.Ride.getState();
+    assert.equal(s.laps, 1);
+    assert.equal(s.lastLap.avgPower, 200);
+    assert.equal(s.lastLap.avgHr, 140);
+    assert.ok(s.lastLap.timerMs > 0 && s.lastLap.timerMs <= 3000, 'last lap time ' + s.lastLap.timerMs);
+    // The closing sample belongs to the lap that just ended (the FIT lap
+    // includes the sample at its mark), so the new lap starts empty.
+    assert.equal(s.lap.avgPower, null);
+    assert.equal(s.lap.timerMs, 0);
+
+    // Lap 2: 300 W for two seconds.
+    h.emit('bike', { data: { present: { power: true, heartRate: true }, power: 300, heartRate: 160 } });
+    h.advance(2000);
+    s = h.Ride.getState();
+    assert.equal(s.lap.avgPower, 300);
+    assert.equal(s.lap.avgHr, 160);
+    assert.ok(s.lap.timerMs >= 1000, 'this lap time ' + s.lap.timerMs);
+    assert.equal(s.lastLap.avgPower, 200, 'the last lap stays the previous one until the next mark');
+
+    assert.equal(h.Ride.lap(), true);
+    s = h.Ride.getState();
+    assert.equal(s.laps, 2);
+    assert.equal(s.lastLap.avgPower, 300);
+    assert.equal(s.lastLap.avgHr, 160);
+
+    // The marks reach the payload as lap events, inside the recorded span.
+    h.Ride.pause();
+    assert.equal(h.Ride.lap(), false, 'a paused ride cannot start a lap');
+    h.Ride.resume();
+    h.Ride.lap();
+    h.Ride.finish();
+    const payload = JSON.parse(h.Ride.saveJSON());
+    const marks = payload.events.filter(function (e) { return e.type === 'lap'; });
+    assert.equal(marks.length, 3);
+    const first = payload.samples[0].ts;
+    const last = payload.samples[payload.samples.length - 1].ts;
+    for (const mark of marks) {
+      assert.ok(mark.ts >= first && mark.ts <= last, 'lap mark outside the ride: ' + mark.ts);
+      assert.ok(payload.samples.some(function (smp) { return smp.ts === mark.ts; }), 'lap mark has no sample');
+    }
+    // Laps survive in the summary for the dialog.
+    assert.equal(h.Ride.getState().summary.laps, 3);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a lap needs a running ride and autosave keeps laps across restore', () => {
+  const first = loadRide({ trainer: true });
+  let saved;
+  try {
+    first.Ride.setRoute(route(10000));
+    assert.equal(first.Ride.lap(), false, 'idle ride has no lap');
+    first.Ride.start();
+    first.emit('bike', { data: { present: { power: true }, power: 250 } });
+    first.advance(3000);
+    first.Ride.lap();
+    first.emit('bike', { data: { present: { power: true }, power: 100 } });
+    first.advance(2000);
+    first.Ride.pause();
+    assert.equal(first.Ride.lap(), false, 'paused ride has no lap');
+    saved = JSON.parse(first.store.get(AUTOSAVE_KEY));
+    assert.equal(saved.laps.length, 1);
+  } finally {
+    first.cleanup();
+  }
+
+  const second = loadRide({ trainer: true, store: [[AUTOSAVE_KEY, JSON.stringify(saved)]] });
+  try {
+    assert.equal(second.Ride.restore(second.Ride.loadAutosave()), true);
+    const s = second.Ride.getState();
+    assert.equal(s.laps, 1);
+    assert.equal(s.lastLap.avgPower, 250);
+    // The lap in progress is the second one, counted from the closing sample.
+    assert.equal(s.lap.avgPower, 100);
+    second.Ride.setRoute(route(10000));
+    second.Ride.resume();
+    second.emit('bike', { data: { present: { power: true }, power: 100 } });
+    second.advance(1000);
+    second.Ride.lap();
+    assert.equal(second.Ride.getState().laps, 2);
+    const payload = JSON.parse(second.Ride.saveJSON());
+    assert.equal(payload.events.filter(function (e) { return e.type === 'lap'; }).length, 2);
+  } finally {
+    second.cleanup();
+  }
+});
+
 test('the mode is locked while paused', () => {
   const h = loadRide();
   try {
@@ -1203,6 +1306,92 @@ test('start and resume need trainer control and report its loss once', () => {
     assert.equal(errors.length, 1, 'the missing control is reported once');
     h.Ride.pause();
     assert.throws(function () { h.Ride.resume(); }, /not granted control/i);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a connected power meter is the recorded power source and the trainer stays in control', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(route(3000));
+    h.Ride.start();
+    h.emit('bike', { data: { present: { speed: true, power: true }, speed: 36, power: 200 } });
+    h.emit('power', { power: 260 });
+    h.advance(1000);
+    let last = h.Ride.getState();
+    assert.equal(last.live.power, 260);
+    assert.equal(h.Ride.getSamples()[1].power, 260);
+    // The grade is still driven by the trainer.
+    assert.ok(h.controls.some(function (c) { return c.kind === 'sim'; }), 'the trainer still receives the grade');
+
+    // A power meter drop falls back to the trainer reading.
+    h.emit('device', { kind: 'power', state: 'off' });
+    assert.equal(h.Ride.getState().live.power, 200);
+    h.advance(1000);
+    last = h.Ride.getState();
+    assert.equal(h.Ride.getSamples()[2].power, 200);
+
+    // A power meter that goes quiet is stale too: the trainer wins again.
+    h.emit('power', { power: 300 });
+    h.advance(1000);
+    assert.equal(h.Ride.getSamples()[3].power, 300);
+    for (let i = 0; i < 5; i++) {
+      h.emit('bike', { data: { present: { speed: true, power: true }, speed: 36, power: 210 } });
+      h.advance(1000);
+    }
+    assert.equal(h.Ride.getSamples()[h.Ride.getSamples().length - 1].power, 210);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a power meter does not change a reference ride', () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(1000));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    h.emit('power', { power: 400 });
+    h.advance(2000);
+    const s = h.Ride.getState();
+    assert.equal(s.live.power, 150);
+    assert.equal(h.Ride.getSamples()[1].power, 150);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('RR intervals from the HR strap are carried into the recorded sample', () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(1000));
+    h.Ride.setSource('reference');
+    // Beats before the ride is running are not recorded.
+    h.emit('hr', { data: { heartRate: 120, rr: [0.5] } });
+    h.Ride.start();
+    h.advance(1000);
+    assert.equal(h.Ride.getSamples()[1].rr, undefined);
+
+    // 0.8 s and 0.859375 s become 800 ms and 859 ms; an implausible beat is
+    // dropped and a burst is bounded to sixteen intervals.
+    h.emit('hr', { data: { heartRate: 140, rr: [0.8, 0.859375, 0.05, 4] } });
+    h.advance(1000);
+    assert.deepEqual(h.Ride.getSamples()[2].rr, [800, 859]);
+
+    const burst = [];
+    for (let i = 0; i < 20; i++) burst.push(0.85);
+    h.emit('hr', { data: { heartRate: 141, rr: burst } });
+    h.advance(1000);
+    assert.equal(h.Ride.getSamples()[3].rr.length, 16);
+
+    // The next sample without a beat carries no rr field; the autosave keeps
+    // the recorded intervals.
+    h.advance(1000);
+    assert.equal(h.Ride.getSamples()[4].rr, undefined);
+    h.Ride.pause();
+    const saved = JSON.parse(h.store.get(AUTOSAVE_KEY));
+    assert.deepEqual(saved.samples[2].rr, [800, 859]);
   } finally {
     h.cleanup();
   }
@@ -1239,5 +1428,278 @@ test('a response body that never arrives times out', async () => {
     assert.match(errors[0], /timed out/);
   } finally {
     h.cleanup();
+  }
+});
+
+// --- structured workouts --------------------------------------------------
+
+// A small library workout: a 60 s ramp 100 -> 150 W, then a 60 s 200 W step
+// and a 60 s flat FreeRide grade step.
+function workout() {
+  return {
+    id: '20260101-120000-abcd',
+    name: 'Test workout',
+    ftpW: 200,
+    blocks: [
+      { repeat: 1, steps: [{ name: 'Warm-up', seconds: 60, target: 'watt', from: 100, to: 150 }] },
+      { repeat: 2, steps: [
+        { name: 'On', seconds: 60, target: 'watt', from: 200, to: 200 },
+        { name: 'Off', seconds: 30, target: 'watt', from: 100, to: 100 },
+      ] },
+      { repeat: 1, steps: [{ name: 'Free ride', seconds: 60, target: 'grade', from: 0, to: 0 }] },
+    ],
+  };
+}
+
+function lastPower(h) {
+  const list = h.controls.filter(function (c) { return c.kind === 'power'; });
+  return list.length ? list[list.length - 1].args[0] : null;
+}
+
+// Advance in one-second steps with the microtask queue drained after each,
+// so the control queue can answer between trainer writes.
+async function settle(h, ms) {
+  const end = h.now() + ms;
+  while (h.now() < end) {
+    h.advance(Math.min(1000, end - h.now()));
+    await flush();
+  }
+}
+
+test('a workout runs in free mode and steps its ERG target', async () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setMode('free');
+    assert.equal(h.Ride.setWorkout(workout()), true);
+    let s = h.Ride.getState();
+    assert.equal(s.workout.name, 'Test workout');
+    assert.equal(s.workout.stepName, 'Warm-up');
+    assert.equal(s.workout.left, 60);
+    // The first step's target is ready before Start.
+    assert.equal(s.ergTarget, 100);
+
+    h.Ride.start();
+    await flush();
+    assert.equal(lastPower(h), 100);
+    assert.equal(h.Ride.getState().workout.stepName, 'Warm-up');
+
+    // Halfway through the ramp the target is 125 W.
+    await settle(h, 30000);
+    s = h.Ride.getState();
+    assert.equal(s.ergTarget, 125);
+    assert.equal(s.workout.target, 'watt');
+    assert.equal(Math.round(s.workout.value), 125);
+    assert.ok(lastPower(h) >= 123 && lastPower(h) <= 127, 'ramp power ' + lastPower(h));
+
+    // The next step is 200 W over two rounds of On/Off.
+    await settle(h, 31000);
+    s = h.Ride.getState();
+    assert.equal(s.workout.stepName, 'On');
+    assert.equal(s.workout.round, 1);
+    assert.equal(s.workout.rounds, 2);
+    assert.equal(s.ergTarget, 200);
+    await settle(h, 1000);
+    assert.equal(lastPower(h), 200);
+
+    // The Off step drops to 100 W, and round 2 returns to 200 W.
+    await settle(h, 59000);
+    assert.equal(h.Ride.getState().workout.stepName, 'Off');
+    assert.equal(h.Ride.getState().ergTarget, 100);
+    await settle(h, 1000);
+    assert.equal(lastPower(h), 100);
+    await settle(h, 30000);
+    assert.equal(h.Ride.getState().workout.stepName, 'On');
+    assert.equal(h.Ride.getState().workout.round, 2);
+    assert.equal(h.Ride.getState().ergTarget, 200);
+
+    // A watt step in the samples keeps its prescribed target.
+    const samples = h.Ride.getSamples();
+    const onSample = samples.find(function (x) { return x.targetW != null; });
+    assert.ok(onSample && onSample.targetW >= 100 && onSample.targetW <= 200, 'sample targetW ' + (onSample && onSample.targetW));
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a free-ride grade step in a workout drives the simulation', async () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setMode('free');
+    h.Ride.setWorkout({ id: 'w', name: 'Mixed', blocks: [
+      { repeat: 1, steps: [
+        { name: 'Climb', seconds: 30, target: 'grade', from: 6, to: 6 },
+        { name: 'Flat', seconds: 30, target: 'grade', from: 0, to: 0 },
+      ] },
+    ] });
+    h.Ride.start();
+    await flush();
+    // The grade step sends a simulation command, not an ERG target.
+    assert.equal(h.controls.filter(function (c) { return c.kind === 'power'; }).length, 0);
+    // The first write eases from 0 %, the way a free profile starts.
+    assert.ok(Number(lastSim(h)[1]) > 0 && Number(lastSim(h)[1]) < 5.5,
+      'first climb target eases, got ' + lastSim(h)[1]);
+    await settle(h, 6000);
+    assert.ok(h.controls.some(function (c) { return c.kind === 'sim' && c.args[1] > 0; }),
+      'grade step sent ' + JSON.stringify(h.controls));
+    assert.equal(h.Ride.getState().workout.target, 'grade');
+    assert.ok(Math.abs(Number(lastSim(h)[1]) - 6) < 0.5, 'the climb eases to 6 %, got ' + lastSim(h)[1]);
+
+    await settle(h, 25000);
+    assert.equal(h.Ride.getState().workout.stepName, 'Flat');
+    for (let i = 0; i < 8; i++) await settle(h, 1000);
+    assert.ok(Math.abs(Number(lastSim(h)[1])) < 0.5, 'the flat step eases to 0 %, got ' + lastSim(h)[1]);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a finished workout ends through the existing finish path', async () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setMode('free');
+    h.Ride.setWorkout(workout());
+    h.Ride.start();
+    h.Ride.adjustPower(10);
+    const total = 60 + 2 * (60 + 30) + 60; // 300 s
+    h.advance((total + 2) * 1000);
+    const s = h.Ride.getState();
+    assert.equal(s.status, 'finished');
+    assert.equal(s.finishReason, 'workout');
+    assert.equal(s.summary.name, 'Test workout');
+    assert.equal(s.summary.reason, 'workout');
+    assert.equal(s.workout.finished, true);
+    assert.equal(h.Ride.keepRiding(), false);
+    // Nothing posted until Save, and Save uses the existing ride payload.
+    assert.equal(h.requests.length, 0);
+    assert.equal(await h.Ride.save(), true);
+    await flush();
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].name, 'Test workout');
+    assert.equal(h.Ride.getState().status, 'idle');
+    // The chosen workout stays loaded for a repeat, its offset cleared and
+    // the idle target back on the first step.
+    assert.equal(h.Ride.getState().workout.id, '20260101-120000-abcd');
+    assert.equal(h.Ride.getState().workout.seconds, 0);
+    assert.equal(h.Ride.getState().workoutOffsetW, 0);
+    assert.equal(h.Ride.getState().ergTarget, 100);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('the rider offset moves the workout ERG target and carries across steps', async () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setMode('free');
+    h.Ride.setWorkout(workout());
+    h.Ride.start();
+    await settle(h, 61000); // into the 200 W On step
+    assert.equal(h.Ride.getState().ergTarget, 200);
+
+    assert.equal(h.Ride.adjustPower(10), true);
+    assert.equal(h.Ride.getState().ergTarget, 210);
+    assert.equal(h.Ride.getState().workoutOffsetW, 10);
+    await settle(h, 1000);
+    assert.equal(lastPower(h), 210);
+
+    // Reset returns the step's prescribed target.
+    assert.equal(h.Ride.resetPower(), true);
+    assert.equal(h.Ride.getState().ergTarget, 200);
+    assert.equal(h.Ride.getState().workoutOffsetW, 0);
+
+    // A +20 W offset carries into the next step: 100 + 20 = 120 W.
+    h.Ride.adjustPower(10);
+    h.Ride.adjustPower(10);
+    await settle(h, 59000); // into Off
+    assert.equal(h.Ride.getState().workout.stepName, 'Off');
+    assert.equal(h.Ride.getState().ergTarget, 120);
+
+    // Without an offset reset does nothing.
+    h.Ride.resetPower();
+    assert.equal(h.Ride.resetPower(), false);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('setWorkout is refused while riding and replaces a profile', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setMode('free');
+    h.Ride.setProfile('hills', { duration: 300 });
+    assert.ok(h.Ride.getState().profile);
+    assert.equal(h.Ride.setWorkout(workout()), true);
+    assert.equal(h.Ride.getState().profile, null);
+    assert.ok(h.Ride.getState().workout);
+
+    // Choosing a profile again drops the workout.
+    assert.equal(h.Ride.setProfile('intervals', { rounds: 1, on: 30, off: 30 }), true);
+    assert.equal(h.Ride.getState().workout, null);
+    assert.ok(h.Ride.getState().profile);
+
+    // A ride locks the choice.
+    h.Ride.setWorkout(workout());
+    h.Ride.start();
+    assert.equal(h.Ride.setWorkout(null), false);
+    assert.ok(h.Ride.getState().workout);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a workout autosaves and restores with its step clock', () => {
+  const first = loadRide({ trainer: true });
+  let saved;
+  try {
+    first.Ride.setMode('free');
+    first.Ride.setWorkout(workout());
+    first.Ride.start();
+    first.advance(61000);
+    first.Ride.adjustPower(10);
+    first.Ride.pause();
+    saved = JSON.parse(first.store.get(AUTOSAVE_KEY));
+    assert.equal(saved.workout.name, 'Test workout');
+    assert.ok(saved.workoutSeconds >= 60);
+    assert.equal(saved.workoutOffsetW, 10);
+  } finally {
+    first.cleanup();
+  }
+  const restored = loadRide({ trainer: true, store: [[AUTOSAVE_KEY, JSON.stringify(saved)]] });
+  try {
+    assert.equal(restored.Ride.restore(restored.Ride.loadAutosave()), true);
+    const s = restored.Ride.getState();
+    assert.equal(s.status, 'paused');
+    assert.equal(s.mode, 'free');
+    assert.equal(s.workout.name, 'Test workout');
+    assert.ok(s.workout.seconds >= 60);
+    assert.equal(s.workoutOffsetW, 10);
+    assert.equal(s.ergTarget, 210);
+  } finally {
+    restored.cleanup();
+  }
+});
+
+test('a finished workout restored from autosave keeps its reason', async () => {
+  const h = loadRide({ trainer: true });
+  let saved;
+  try {
+    h.Ride.setMode('free');
+    h.Ride.setWorkout(workout());
+    h.Ride.start();
+    h.advance(302000);
+    assert.equal(h.Ride.getState().status, 'finished');
+    saved = JSON.parse(h.store.get(AUTOSAVE_KEY));
+    assert.equal(saved.finishReason, 'workout');
+  } finally {
+    h.cleanup();
+  }
+  const second = loadRide({ trainer: true, store: [[AUTOSAVE_KEY, JSON.stringify(saved)]] });
+  try {
+    assert.equal(second.Ride.restore(second.Ride.loadAutosave()), true);
+    assert.equal(second.Ride.getState().status, 'finished');
+    assert.equal(second.Ride.getState().finishReason, 'workout');
+    assert.equal(second.Ride.keepRiding(), false);
+  } finally {
+    second.cleanup();
   }
 });

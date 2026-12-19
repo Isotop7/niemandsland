@@ -16,11 +16,19 @@ import (
 const (
 	MaxSamples = 200_000
 	MaxSpanMS  = 7 * 24 * 3600 * 1000
+	// RR intervals are inter-beat times: 200 ms to 3000 ms admits every
+	// plausible heart rate, and a sample carries at most this many.
+	MinRRMS     = 200
+	MaxRRMS     = 3000
+	MaxRRSample = 16
 	// minStartMS is 2020-01-01T00:00:00Z; anything older is a broken clock.
 	minStartMS = 1577836800000
 	// maxStartMS keeps a ride inside the 32-bit FIT timestamp range: a later
 	// start would wrap around to a date near the FIT epoch in every record.
 	maxStartMS = 4102444800000 // 2100-01-01T00:00:00Z
+	// MaxLaps bounds the lap marks of one ride. A lap needs at least one
+	// sample between marks, and the FIT session counts laps in a uint16.
+	MaxLaps = 1000
 )
 
 // Sample is one recorded second of a ride. Pointer fields are nil when
@@ -35,14 +43,18 @@ type Sample struct {
 	Power   *int     `json:"power,omitempty"`   // watts
 	Cadence *int     `json:"cadence,omitempty"` // revolutions per minute
 	HR      *int     `json:"hr,omitempty"`      // beats per minute
+	RR      []int    `json:"rr,omitempty"`      // RR intervals in milliseconds
 	Grade   *float64 `json:"grade,omitempty"`   // percent
 	Energy  *int     `json:"energy,omitempty"`  // kilocalories, cumulative
+	// TargetW is the prescribed watt target of a workout step at this
+	// sample; absent outside structured workouts.
+	TargetW *int `json:"targetW,omitempty"`
 }
 
-// Event marks the timer starting or stopping.
+// Event marks the timer starting or stopping, or the rider starting a lap.
 type Event struct {
 	TS   int64  `json:"ts"`
-	Type string `json:"type"` // "start" or "stop"
+	Type string `json:"type"` // "start", "stop" or "lap"
 }
 
 // Ride is the payload the browser sends when a ride ends.
@@ -76,6 +88,7 @@ type Trace struct {
 	Cadence []int16   `json:"cadence,omitempty"`
 	Speed   []float32 `json:"speed,omitempty"`
 	Grade   []float32 `json:"grade,omitempty"`
+	TargetW []int16   `json:"targetW,omitempty"`
 }
 
 // Summary is the stored description of a ride.
@@ -102,6 +115,9 @@ type Summary struct {
 	RouteName  string    `json:"routeName,omitempty"`
 	Samples    int       `json:"samples"`
 	FITFile    string    `json:"fitFile"`
+	// Load is the training load of the ride. It is nil when the ride
+	// recorded too little power data to say anything.
+	Load *Load `json:"load,omitempty"`
 	// Trace is loaded by Get and Summarize; listings leave it nil so they
 	// never decode sample arrays for rides they only show as rows.
 	Trace *Trace `json:"-"`
@@ -189,12 +205,31 @@ func Validate(r *Ride) error {
 		if s.HR != nil && (*s.HR < 0 || *s.HR > 300) {
 			return fmt.Errorf("%s: heart rate out of range", where)
 		}
+		if len(s.RR) > MaxRRSample {
+			return fmt.Errorf("%s: %d RR intervals, the limit is %d", where, len(s.RR), MaxRRSample)
+		}
+		for _, rr := range s.RR {
+			if rr < MinRRMS || rr > MaxRRMS {
+				return fmt.Errorf("%s: RR interval out of range", where)
+			}
+		}
 		if s.Energy != nil && (*s.Energy < 0 || *s.Energy > 100000) {
 			return fmt.Errorf("%s: energy out of range", where)
 		}
+		if s.TargetW != nil && (*s.TargetW < 0 || *s.TargetW > 5000) {
+			return fmt.Errorf("%s: target power out of range", where)
+		}
 	}
+	laps := 0
 	for i, ev := range r.Events {
-		if ev.Type != "start" && ev.Type != "stop" {
+		switch ev.Type {
+		case "start", "stop":
+		case "lap":
+			laps++
+			if laps > MaxLaps {
+				return fmt.Errorf("ride has more than %d lap marks", MaxLaps)
+			}
+		default:
 			return fmt.Errorf("event %d: unknown type %q", i, ev.Type)
 		}
 		if ev.TS < first.TS || ev.TS > last.TS {
@@ -225,6 +260,12 @@ func inRange(v, lo, hi float64) bool {
 
 // Summarize validates the ride and derives its statistics.
 func Summarize(r *Ride, id string) (Summary, error) {
+	return SummarizeWithFTP(r, id, 0)
+}
+
+// SummarizeWithFTP is Summarize with the rider's FTP, which adds the
+// training load. An FTP of zero leaves the load nil.
+func SummarizeWithFTP(r *Ride, id string, ftpW float64) (Summary, error) {
 	if err := Validate(r); err != nil {
 		return Summary{}, err
 	}
@@ -283,6 +324,7 @@ func Summarize(r *Ride, id string) (Summary, error) {
 		s.Calories = int(math.Round(float64(*s.AvgPower) * float64(timer) / 3600000))
 	}
 	s.Trace = buildTrace(samples)
+	s.Load = computeLoad(samples, ftpW)
 	return s, nil
 }
 
@@ -326,6 +368,12 @@ func buildTrace(samples []Sample) *Trace {
 				tr.Grade = missingFloats(len(samples))
 			}
 			tr.Grade[i] = float32(*smp.Grade)
+		}
+		if smp.TargetW != nil {
+			if tr.TargetW == nil {
+				tr.TargetW = missingInts(len(samples))
+			}
+			tr.TargetW[i] = int16(*smp.TargetW) //nolint:gosec // ride.Validate bounds target power to 0..5000.
 		}
 	}
 	return tr

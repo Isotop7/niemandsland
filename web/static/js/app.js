@@ -11,6 +11,7 @@
   const Chart = window.Chart;
   const LiveChart = window.LiveChart;
   const LoopLength = window.LoopLength;
+  const WORKOUTS = window.WORKOUTS;
   const ACTIVE_ROUTE_KEY = 'niemandsland.activeRoute';
   const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
   const REFRESH_MS = 250;
@@ -157,6 +158,7 @@
     trainer: function () { return BLE.connectTrainer(false); },
     hr: function () { return BLE.connectHR(); },
     csc: function () { return BLE.connectCSC(); },
+    power: function () { return BLE.connectPower(); },
     click: function () { return BLE.connectClick('click'); },
     'click-2': function () { return BLE.connectClick('click-2'); },
   };
@@ -513,6 +515,7 @@
   const startButton = $('#btn-start');
   const startLabel = $('span', startButton);
   const pauseButton = $('#btn-pause');
+  const lapButton = $('#btn-lap');
   const finishButton = $('#btn-finish');
   const hint = $('#control-hint');
 
@@ -532,6 +535,7 @@
     startLabel.textContent = paused ? 'Resume' : 'Start';
     startButton.disabled = ended || !(idle || paused) || !canStart;
     pauseButton.disabled = !running;
+    lapButton.disabled = !running;
     finishButton.disabled = idle || ended;
 
     // The status line already says that no trainer is connected; only
@@ -607,6 +611,16 @@
   pauseButton.addEventListener('click', function () {
     Ride.pause();
     render();
+  });
+
+  function takeLap() {
+    if (!Ride.lap()) return false;
+    render();
+    return true;
+  }
+
+  lapButton.addEventListener('click', function () {
+    takeLap();
   });
 
   finishButton.addEventListener('click', function () {
@@ -690,7 +704,8 @@
   });
 
   function renderPower(s) {
-    const erg = s.mode === 'erg';
+    const workoutWatt = !!(s.workout && s.workout.target === 'watt');
+    const erg = s.mode === 'erg' || workoutWatt;
     const reference = s.mode === 'route' && s.source === 'reference';
     // Manual resistance has no grade and no honest watt figure.
     const manual = !erg && !reference && s.targetGrade == null;
@@ -709,8 +724,10 @@
     });
     ergRange.disabled = frozen;
     resRange.disabled = frozen;
-    powerReset.hidden = erg;
-    powerReset.disabled = locked || (reference ? s.refPowerW === s.estPowerW : s.powerTrim === 0);
+    // ERG has nothing to reset; a workout's watt step resets its ±10 W offset.
+    powerReset.hidden = s.mode === 'erg';
+    powerReset.disabled = locked || (workoutWatt ? !s.workoutOffsetW
+      : reference ? s.refPowerW === s.estPowerW : s.powerTrim === 0);
     $$('#power-value [data-metric]').forEach(function (el) {
       const name = el.dataset.metric;
       el.hidden = name === 'ergTarget' ? !erg : name === 'refPowerW' ? !reference : erg || reference;
@@ -807,16 +824,18 @@
     Object.keys(free.values).forEach(function (preset) {
       free.values[preset] = PROFILES.clampParams(preset, free.values[preset], maxGrade);
     });
+    const workoutOn = !!workoutSource;
     profileButtons.forEach(function (b) {
-      b.setAttribute('aria-pressed', b.dataset.profile === free.preset ? 'true' : 'false');
+      const pressed = !workoutOn && b.dataset.profile === free.preset;
+      b.setAttribute('aria-pressed', pressed ? 'true' : 'false');
     });
     const shape = free.values.intervals.shape;
     shapeButtons.forEach(function (b) {
       b.setAttribute('aria-pressed', b.dataset.shape === shape ? 'true' : 'false');
     });
-    hillsKnobs.hidden = free.preset !== 'hills';
-    intervalsKnobs.hidden = free.preset !== 'intervals';
-    manualKnobs.hidden = free.preset !== 'manual';
+    hillsKnobs.hidden = workoutOn || free.preset !== 'hills';
+    intervalsKnobs.hidden = workoutOn || free.preset !== 'intervals';
+    manualKnobs.hidden = workoutOn || free.preset !== 'manual';
     stepKnob.hidden = shape === 'flat';
     knobInputs.forEach(syncKnob);
   }
@@ -824,8 +843,123 @@
   function pushProfile() {
     const preset = free.preset === 'manual' ? null : free.preset;
     const params = preset ? free.values[preset] : null;
+    workoutSource = null;
     Ride.setProfile(preset, params);
     renderPreview(preset ? PROFILES.build(preset, params, maxGrade) : null);
+    syncWorkoutButtons();
+  }
+
+  // --- structured workouts -------------------------------------------------
+
+  // The chosen library workout, kept here so the preview strip and the
+  // cockpit line can render it without a second parse.
+  let workoutSource = null;
+  const workoutFile = $('#workout-file');
+
+  function syncWorkoutButtons() {
+    const id = workoutSource && workoutSource.id ? workoutSource.id : '';
+    $$('[data-action="pick-workout"]').forEach(function (button) {
+      const pressed = !!id && button.dataset.workoutId === id;
+      button.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+      const row = button.closest('[data-workout-row]');
+      if (row) row.classList.toggle('is-picked', pressed);
+    });
+  }
+
+  function pickWorkout(button) {
+    if (Ride.getState().status !== 'idle') return;
+    let raw;
+    try {
+      raw = JSON.parse(button.dataset.workout || 'null');
+    } catch (err) {
+      toast('The workout data could not be read.', 'danger');
+      return;
+    }
+    if (!raw) return;
+    if (workoutSource && raw.id && workoutSource.id === raw.id) {
+      // Picking the chosen workout again returns to the profile choice; the
+      // engine's workout event puts the strip and buttons back.
+      Ride.setWorkout(null);
+      return;
+    }
+    if (!Ride.setWorkout(raw)) return;
+    workoutSource = raw;
+    syncFree();
+    syncWorkoutButtons();
+    renderPreview(WORKOUTS.build(raw));
+    render();
+  }
+
+  function workoutTargetText(w) {
+    if (w.target === 'grade') return w.value.toFixed(1) + ' %';
+    if (w.ramp) return Math.round(w.from) + '–' + Math.round(w.to) + ' W';
+    return Math.round(w.value) + ' W';
+  }
+
+  function updateWorkout(s) {
+    const w = s.workout;
+    if (w) {
+      previewBox.hidden = false;
+      let text = w.stepName + ' · ' + workoutTargetText(w) + ' · '
+        + SIM.formatDuration(Math.max(0, w.left) * 1000) + ' left';
+      if (w.round && w.rounds > 1) text += ' · Round ' + w.round + ' of ' + w.rounds;
+      if (w.target === 'watt' && w.offsetW) {
+        text += ' · ' + (w.offsetW > 0 ? '+' : '') + Math.round(w.offsetW) + ' W';
+      }
+      const line = $('#profile-line');
+      if (line.textContent !== text) line.textContent = text;
+      setStripIndex(w.finished ? -1 : w.index);
+    }
+  }
+
+  // Delegated: the list is swapped by htmx, so its buttons come and go.
+  document.addEventListener('click', function (event) {
+    const pick = event.target.closest ? event.target.closest('[data-action="pick-workout"]') : null;
+    if (pick) pickWorkout(pick);
+  });
+
+  // A list swap replaces the buttons; keep the chosen workout's pressed
+  // state and clear the file input only after a successful import.
+  document.body.addEventListener('htmx:afterSwap', function (event) {
+    const target = event.detail.target;
+    if (!target || target.id !== 'workouts-list') return;
+    const list = $('#workouts-list');
+    if (workoutFile && list && list.querySelector('.hint[role="status"]')) workoutFile.value = '';
+    const chosenId = workoutSource && workoutSource.id ? workoutSource.id : '';
+    if (!chosenId) {
+      syncWorkoutButtons();
+      return;
+    }
+    const chosen = $('#workouts-list [data-workout-id="' + chosenId + '"]');
+    if (!chosen) {
+      // The chosen workout was deleted from the library.
+      if (Ride.getState().status === 'idle') Ride.setWorkout(null);
+      return;
+    }
+    syncWorkoutButtons();
+  });
+
+  // A 200 answer with an error notice is a rejected import, not a save.
+  document.body.addEventListener('htmx:afterRequest', function (event) {
+    const source = event.detail.requestConfig && event.detail.requestConfig.elt;
+    if (!event.detail.successful || !source || (source.id !== 'workout-import' && source.id !== 'workout-upload')) return;
+    const list = $('#workouts-list');
+    const note = list && list.querySelector('.notice.is-danger');
+    if (note) {
+      toast(note.textContent.trim(), 'danger');
+      return;
+    }
+    const ok = list && list.querySelector('.hint[role="status"]');
+    if (ok) toast(ok.textContent.trim());
+  });
+
+  function setWorkoutIdle(editable) {
+    $$('[data-action="pick-workout"]').forEach(function (button) { button.disabled = !editable; });
+    $$('.workout-delete').forEach(function (button) { button.disabled = !editable; });
+    const importButton = $('#workout-import');
+    if (importButton) importButton.disabled = !editable;
+    const file = $('#workout-file');
+    if (file) file.disabled = !editable;
   }
 
   // A time step that gives the axis about five labels.
@@ -837,24 +971,26 @@
     return 3600;
   }
 
-  // Grade over time: one block per segment, height by grade, width by time.
+  // The preview strip takes the current programme: a profile (grade) or a
+  // library workout (target). Either is drawn from the same segment list.
   function buildStrip(profile) {
     const H = 120;
     const pad = 6;
     const total = profile.total > 0 ? profile.total : 1;
-    const cap = maxGrade > 0 ? maxGrade : 1;
+    const cap = profile.isWorkout ? 1 : (maxGrade > 0 ? maxGrade : 1);
     const frag = document.createDocumentFragment();
     stripSegs = [];
     profile.segments.forEach(function (seg, i) {
       const x = profile.starts[i] / total * 1000;
       const w = Math.max(seg.seconds / total * 1000, 1);
-      const h = Math.max(3, Math.min(1, seg.grade / cap) * (H - pad * 2));
+      const share = profile.isWorkout ? (seg.height != null ? seg.height : 0.5) : seg.grade / cap;
+      const h = Math.max(3, Math.min(1, share) * (H - pad * 2));
       const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
       rect.setAttribute('x', x.toFixed(1));
       rect.setAttribute('y', (H - pad - h).toFixed(1));
       rect.setAttribute('width', Math.max(w - 0.5, 0.5).toFixed(1));
       rect.setAttribute('height', h.toFixed(1));
-      rect.setAttribute('class', 'strip-seg');
+      rect.setAttribute('class', 'strip-seg' + (profile.isWorkout ? ' is-workout' : ''));
       frag.appendChild(rect);
       stripSegs.push(rect);
     });
@@ -913,9 +1049,12 @@
     }
     buildStrip(profile);
     buildAxis(profile);
-    const noun = profile.segments.length === 1 ? 'segment' : 'segments';
-    $('#profile-total').textContent = 'Total ' + SIM.formatDuration(profile.total * 1000)
-      + ' · ' + profile.segments.length + ' ' + noun;
+    const steps = profile.segments.length;
+    const noun = profile.isWorkout
+      ? (steps === 1 ? 'step' : 'steps')
+      : (steps === 1 ? 'segment' : 'segments');
+    $('#profile-total').textContent = (profile.isWorkout ? 'Workout · ' : 'Total ')
+      + SIM.formatDuration(profile.total * 1000) + ' · ' + steps + ' ' + noun;
   }
 
   function updateProfile(s) {
@@ -928,6 +1067,8 @@
       if (p.round) text += ' · Round ' + p.round + ' of ' + p.rounds;
       if (line.textContent !== text) line.textContent = text;
       setStripIndex(p.finished ? -1 : p.index);
+    } else if (s.workout) {
+      updateWorkout(s);
     } else {
       if (line.textContent !== '–') line.textContent = '–';
       setStripIndex(-1);
@@ -937,15 +1078,16 @@
     profileButtons.forEach(function (b) { b.disabled = !editable; });
     shapeButtons.forEach(function (b) { b.disabled = !editable; });
     knobInputs.forEach(function (el) { el.disabled = !editable; });
+    setWorkoutIdle(editable);
   }
 
   profileButtons.forEach(function (button) {
     button.addEventListener('click', function () {
-      if (free.preset === button.dataset.profile) return;
+      if (free.preset === button.dataset.profile && !workoutSource) return;
       free.preset = button.dataset.profile;
       saveFree();
-      syncFree();
       pushProfile();
+      syncFree();
     });
   });
 
@@ -1071,6 +1213,14 @@
       climbLeft: int(s.climbLeft),
       ergTarget: s.ergTarget,
       resTarget: one(s.resistance),
+      // Laps: the lap in progress and, once one is closed, the last one.
+      lapCount: s.laps + 1,
+      lapPower: int(s.lap.avgPower),
+      lapHr: int(s.lap.avgHr),
+      lapTime: SIM.formatDuration(s.lap.timerMs),
+      lastLapPower: s.lastLap ? int(s.lastLap.avgPower) : null,
+      lastLapHr: s.lastLap ? int(s.lastLap.avgHr) : null,
+      lastLapTime: s.lastLap ? SIM.formatDuration(s.lastLap.timerMs) : null,
     };
     Object.keys(metrics).forEach(function (name) { setMetric(name, metrics[name]); });
     renderPowerZone(s);
@@ -1149,7 +1299,8 @@
     const d = BLE.devices;
     return BLE.capabilities().connected
       || (d.hr && d.hr.state === 'on')
-      || (d.csc && d.csc.state === 'on');
+      || (d.csc && d.csc.state === 'on')
+      || (d.power && d.power.state === 'on');
   }
   setInterval(function () {
     if (liveValues()) render();
@@ -1193,6 +1344,17 @@
   Ride.on('source', render);
   Ride.on('target', render);
   Ride.on('route', render);
+  Ride.on('profile', render);
+  // The engine drops a workout on its own when Free mode is left; the
+  // library buttons, the strip and the stored profile follow it.
+  Ride.on('workout', function (w) {
+    if (!w && workoutSource) {
+      workoutSource = null;
+      pushProfile();
+      return;
+    }
+    render();
+  });
   Ride.on('autosave-error', function () {
     toast('This browser cannot store the unfinished ride. Reloading now would lose it.', 'danger');
   });
@@ -1811,7 +1973,9 @@
       if (!Number.isFinite(maxGrade)) maxGrade = 10;
       gradeInputs.forEach(function (el) { el.max = String(maxGrade); });
       syncFree();
-      pushProfile();
+      // A selected workout replaces the profile; saving Settings must not
+      // drop it.
+      if (!workoutSource) pushProfile();
     } catch (err) {
       // Defaults stay in place.
     }
@@ -2193,18 +2357,21 @@
     summaryOpener = document.activeElement;
     closeSettings();
     summaryTitle.textContent = sum.reason === 'route' ? 'Route complete'
-      : sum.reason === 'profile' ? 'Workout complete' : 'Ride finished';
+      : sum.reason === 'profile' || sum.reason === 'workout' ? 'Workout complete' : 'Ride finished';
     summaryName.textContent = sum.name;
     setSummaryValue('time', SIM.formatDuration(sum.timerMs));
     setSummaryValue('distance', two(sum.dist / 1000));
     setSummaryValue('ascent', int(sum.ascent));
+    setSummaryValue('laps', sum.laps || 0);
     setSummaryValue('avgSpeed', one(sum.avgSpeed == null ? null : sum.avgSpeed * 3.6));
     setSummaryValue('avgPower', int(sum.avgPower));
     setSummaryValue('maxPower', int(sum.maxPower));
     setSummaryValue('avgHr', int(sum.avgHr));
     setSummaryValue('avgCadence', int(sum.avgCadence));
-    // A ride without a track has no climb to report.
+    // A ride without a track has no climb to report; without lap marks it
+    // has no laps to show either.
     setSummaryRow('ride-summary-ascent', sum.hasElevation);
+    setSummaryRow('ride-summary-laps', !!sum.laps);
     summaryKeep.hidden = sum.reason !== 'manual';
     summaryActions.classList.toggle('is-single', summaryKeep.hidden);
     resetSummary();
@@ -2364,7 +2531,8 @@
     const isDown = key === 'ArrowDown';
     const isF = key === 'f' || key === 'F';
     const isE = key === 'e' || key === 'E';
-    if (!isSpace && !isUp && !isDown && !isF && !isE) return;
+    const isL = key === 'l' || key === 'L';
+    if (!isSpace && !isUp && !isDown && !isF && !isE && !isL) return;
     if (!shortcutsLiveRide()) return;
     if (modalLayerOpen() || rideToolsOpen()) return;
     if (typingTarget(event.target) || typingTarget(document.activeElement)) return;
@@ -2384,6 +2552,11 @@
     if (isF) {
       event.preventDefault();
       toggleFullscreen();
+      return;
+    }
+    if (isL) {
+      event.preventDefault();
+      takeLap();
       return;
     }
     if (isE) {
@@ -2427,6 +2600,13 @@
     if (discardLabel) discardLabel.textContent = 'Discard';
     if (saved.routeId) {
       window.htmx.ajax('GET', '/routes/' + encodeURIComponent(saved.routeId), { target: '#route-result', swap: 'innerHTML' });
+    }
+    if (saved.workout && saved.mode === 'free') {
+      // The restored ride continues a library workout; rebuild its strip.
+      workoutSource = saved.workout;
+      syncFree();
+      renderPreview(WORKOUTS.build(saved.workout));
+      syncWorkoutButtons();
     }
     if (saved.status === 'finished' || saved.status === 'saving') {
       toast('Finished ride restored. Save or discard it.');
