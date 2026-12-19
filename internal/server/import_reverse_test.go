@@ -46,7 +46,7 @@ func uploadRequest(t *testing.T, srv *httptest.Server, content string) *http.Res
 	return resp
 }
 
-// gpxTrack builds a simple two-segment GPX track climbing eastwards.
+// gpxTrack builds a simple one-segment GPX track climbing eastwards.
 func gpxTrack(name string, n int) string {
 	var b strings.Builder
 	b.WriteString(`<?xml version="1.0" encoding="UTF-8"?>` + "\n")
@@ -72,6 +72,7 @@ func TestRouteImportGPX(t *testing.T) {
 		"Imported loop",
 		`data-route-id="`,
 		`hx-swap-oob="true"`,
+		`id="route-import" hx-swap-oob="innerHTML"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("import response lacks %q:\n%s", want, body)
