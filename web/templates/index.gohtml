@@ -450,9 +450,21 @@
         <div class="sheet-body">
           <div class="sheet-tools">
             <a class="button is-small" href="/rides/export.zip">
-              <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Export all rides</span>
+              <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Export backup</span>
             </a>
+            <form class="backup-form" id="backup-form"
+                  hx-post="/backup/import"
+                  hx-encoding="multipart/form-data"
+                  hx-target="#backup-report"
+                  hx-swap="outerHTML"
+                  hx-indicator="#backup-spinner">
+              <label class="backup-label" for="backup-file">Backup ZIP</label>
+              <input class="backup-file" id="backup-file" name="file" type="file" accept=".zip,application/zip" required>
+              <button type="submit" class="button is-small">Import</button>
+              <span id="backup-spinner" class="htmx-indicator spinner" aria-hidden="true"></span>
+            </form>
           </div>
+          <div id="backup-report"></div>
           <div id="ride-result"></div>
           {{template "rides_list" .RidesList}}
         </div>

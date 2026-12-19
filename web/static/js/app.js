@@ -1490,6 +1490,22 @@
     if (target.id && target.id.slice(-8) === '-suggest') {
       setSuggestExpanded(target.id.slice(0, -8), target.children.length > 0);
     }
+    if (target.id === 'backup-report') {
+      localTime();
+      // A successful restore swaps the routes and rides lists out of band
+      // and may replace the settings; pick the new boot values up here.
+      // A rejected archive leaves the data alone, so nothing to apply.
+      if ($('.notice.is-success', target)) {
+        const boot = $('#boot');
+        if (boot && boot.dataset.boot) {
+          applyBoot(boot);
+          updateEstimate();
+          render();
+        }
+        const file = $('#backup-file');
+        if (file) file.value = '';
+      }
+    }
     if (target.id === 'rides-list' || target.id === 'ride-result') localTime();
     if (target.id === 'ride-result') {
       updateSheetCounts();
