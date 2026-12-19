@@ -17,6 +17,16 @@ A bike trainer controller for the browser. Plan a route, ride its gradient on a 
 - Your rides, routes and settings stay in a local `data` directory on your own machine.
 - Built for the Van Rysel D100, but it speaks the standard Bluetooth Fitness Machine Service, so any FTMS trainer works.
 
+## Try the demo
+
+No trainer at hand? Start the demo instance; it serves a simulated trainer, heart rate strap and Click, plus a sample route, all inside the page:
+
+```sh
+go run ./cmd/niemandsland --demo
+```
+
+Then open <https://127.0.0.1:8443> and press *Connect*. Demo mode uses its own `data-demo` directory and refuses a `--data` directory that holds real rides, routes or settings, so it never touches your data. Route planning and place search are off — pick the saved sample route to ride. A hosted demo URL will be linked here once it is deployed.
+
 ## Screenshots
 
 [![Niemandsland cockpit in the dark and light themes, blended diagonally](docs/screenshots/hero.png)](docs/screenshots/hero.png)

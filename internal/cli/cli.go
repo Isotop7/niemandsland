@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"niemandsland/internal/demo"
 	"niemandsland/internal/geo"
 )
 
@@ -23,6 +24,7 @@ type Options struct {
 	CertInfo            bool
 	AllowedHosts        []string
 	AllowPrivateBRouter bool
+	Demo                bool
 }
 
 type kind int
@@ -50,6 +52,7 @@ var options = []option{
 	{flag: "cert-info", env: "NL_CERT_INFO", kind: boolValue, def: "false", meaning: "ensure the certificate, print its fingerprint and exit"},
 	{flag: "allowed-hosts", env: "NL_ALLOWED_HOSTS", kind: listValue, meaning: "comma-separated Host names (optionally host:port) the app answers; default loopback only"},
 	{flag: "allow-private-brouter", env: "NL_ALLOW_PRIVATE_BROUTER", kind: boolValue, def: "false", meaning: "allow BRouter URLs on localhost or private networks"},
+	{flag: "demo", env: "NL_DEMO", kind: boolValue, def: "false", meaning: "serve the demo: simulated trainer and a sample route, no hardware; uses its own data directory and refuses one that already holds rides or a settings file"},
 }
 
 // Parse resolves the options. An explicit flag beats a non-empty environment
@@ -103,6 +106,20 @@ func Parse(args []string, getenv func(string) string) (Options, []string, error)
 	}
 	if (opts.CertFile == "") != (opts.KeyFile == "") {
 		return Options{}, nil, errors.New("--cert and --key must be given together")
+	}
+	if opts.Demo {
+		// Demo mode never touches real rider data: it gets its own data
+		// directory by default and refuses one that holds real data.
+		_, explicitData := flags["data"]
+		if getenv("NL_DATA") != "" {
+			explicitData = true
+		}
+		if !explicitData {
+			opts.DataDir = "data-demo"
+		}
+		if err := demo.CheckDataDir(opts.DataDir); err != nil {
+			return Options{}, nil, err
+		}
 	}
 	return opts, warnings, nil
 }
@@ -172,6 +189,8 @@ func assign(opts *Options, o option, value string) error {
 		opts.AllowedHosts = splitList(converted)
 	case "allow-private-brouter":
 		opts.AllowPrivateBRouter = converted == "true"
+	case "demo":
+		opts.Demo = converted == "true"
 	}
 	return nil
 }
