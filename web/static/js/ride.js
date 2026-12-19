@@ -878,8 +878,9 @@
     // The reference power is whatever the plan screen shows; setSettings()
     // leaves it alone once the ride is no longer idle, so a later settings
     // change cannot rewrite the recorded watts.
-    // The first block of a profile starts gently: the easing ramps from 0 %.
-    if (state.mode === 'free' && state.profile) state.sentGrade = 0;
+    // The first block of a profile or grade step starts gently: the easing
+    // ramps from 0 %.
+    if (state.mode === 'free' && (state.profile || state.workout)) state.sentGrade = 0;
     const now = Date.now();
     state.status = 'running';
     state.startedAt = now;
@@ -1111,6 +1112,7 @@
       discardAutosave();
       resetRide();
       resetTrim();
+      if (workoutActive()) syncWorkoutWatts();
       state.status = 'idle';
       emit('saved', data);
       // Back to the trainer: the next simulated ride is picked deliberately.
@@ -1149,6 +1151,7 @@
     discardAutosave();
     resetRide();
     resetTrim();
+    if (workoutActive()) syncWorkoutWatts();
     state.status = 'idle';
     emit('discarded');
     if (state.source !== 'trainer') {

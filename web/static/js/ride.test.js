@@ -1535,6 +1535,9 @@ test('a free-ride grade step in a workout drives the simulation', async () => {
     await flush();
     // The grade step sends a simulation command, not an ERG target.
     assert.equal(h.controls.filter(function (c) { return c.kind === 'power'; }).length, 0);
+    // The first write eases from 0 %, the way a free profile starts.
+    assert.ok(Number(lastSim(h)[1]) > 0 && Number(lastSim(h)[1]) < 5.5,
+      'first climb target eases, got ' + lastSim(h)[1]);
     await settle(h, 6000);
     assert.ok(h.controls.some(function (c) { return c.kind === 'sim' && c.args[1] > 0; }),
       'grade step sent ' + JSON.stringify(h.controls));
@@ -1556,6 +1559,7 @@ test('a finished workout ends through the existing finish path', async () => {
     h.Ride.setMode('free');
     h.Ride.setWorkout(workout());
     h.Ride.start();
+    h.Ride.adjustPower(10);
     const total = 60 + 2 * (60 + 30) + 60; // 300 s
     h.advance((total + 2) * 1000);
     const s = h.Ride.getState();
@@ -1572,15 +1576,18 @@ test('a finished workout ends through the existing finish path', async () => {
     assert.equal(h.requests.length, 1);
     assert.equal(h.requests[0].name, 'Test workout');
     assert.equal(h.Ride.getState().status, 'idle');
-    // The chosen workout stays loaded for a repeat.
+    // The chosen workout stays loaded for a repeat, its offset cleared and
+    // the idle target back on the first step.
     assert.equal(h.Ride.getState().workout.id, '20260101-120000-abcd');
     assert.equal(h.Ride.getState().workout.seconds, 0);
+    assert.equal(h.Ride.getState().workoutOffsetW, 0);
+    assert.equal(h.Ride.getState().ergTarget, 100);
   } finally {
     h.cleanup();
   }
 });
 
-test('the rider offset moves the workout ERG target and resets per step', async () => {
+test('the rider offset moves the workout ERG target and carries across steps', async () => {
   const h = loadRide({ trainer: true });
   try {
     h.Ride.setMode('free');

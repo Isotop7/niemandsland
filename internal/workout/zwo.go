@@ -330,9 +330,12 @@ func (p *zwoParser) intervalsBlock(se *xml.StartElement) (Block, error) {
 	if err != nil {
 		return Block{}, err
 	}
-	offPower, err := p.watts(a, tag, "OffPower")
-	if err != nil {
-		return Block{}, err
+	offPower := 0.0
+	if offSec > 0 {
+		offPower, err = p.watts(a, tag, "OffPower")
+		if err != nil {
+			return Block{}, err
+		}
 	}
 	if err := p.dec.Skip(); err != nil {
 		return Block{}, fmt.Errorf("the XML could not be read: %w", err)
