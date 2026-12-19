@@ -1,6 +1,8 @@
 {{define "content"}}
 <div class="page">
 
+  {{if .Demo}}{{template "demo_notice"}}{{end}}
+
   <div id="ble-warning" class="notice is-warning" role="alert" hidden>
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
     <p><strong>This browser has no Web Bluetooth.</strong> Connect the trainer in Chrome, Edge or Opera on a computer or Android phone. On Linux, Chrome needs <code>chrome://flags/#enable-experimental-web-platform-features</code>. Planning routes, browsing rides and riding a route at reference power still work here.</p>

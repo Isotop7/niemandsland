@@ -26,6 +26,7 @@ import (
 
 	"niemandsland/internal/chart"
 	"niemandsland/internal/climbs"
+	"niemandsland/internal/demo"
 	"niemandsland/internal/favourites"
 	"niemandsland/internal/fsutil"
 	"niemandsland/internal/geo"
@@ -58,6 +59,8 @@ type Config struct {
 	// AllowPrivateBRouter permits a BRouter URL on loopback or a private
 	// network. Off by default.
 	AllowPrivateBRouter bool
+	// Demo marks the page as a demo and loads the mock Bluetooth stack.
+	Demo bool
 }
 
 // Server wires the stores, the upstream services and the templates.
@@ -92,6 +95,11 @@ func New(cfg Config) (*Server, error) {
 	routeStore, err := routes.NewStore(filepath.Join(cfg.DataDir, "routes"))
 	if err != nil {
 		return nil, err
+	}
+	if cfg.Demo {
+		if err := demo.EnsureSample(routeStore); err != nil {
+			return nil, fmt.Errorf("demo route: %w", err)
+		}
 	}
 	rideStore, err := ride.NewStore(filepath.Join(cfg.DataDir, "rides"))
 	if err != nil {
@@ -273,6 +281,8 @@ type ridePageData struct {
 type pageData struct {
 	Boot            string
 	Theme           string
+	Demo            bool
+	DemoRoute       string
 	Profiles        []profileOption
 	RoutesList      routesListData
 	RidesList       ridesListData
@@ -488,6 +498,15 @@ func (s *Server) loadSettings() (settings.Settings, error) {
 	return set, err
 }
 
+// demoRoute returns the sample route ID in demo mode, so the page loads it
+// on its first visit, and an empty string otherwise.
+func (s *Server) demoRoute() string {
+	if !s.cfg.Demo {
+		return ""
+	}
+	return demo.SampleID
+}
+
 // --- page ------------------------------------------------------------------
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -502,6 +521,8 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "layout", pageData{
 		Boot:            bootJSON(set),
 		Theme:           themeFor(r),
+		Demo:            s.cfg.Demo,
+		DemoRoute:       s.demoRoute(),
 		Profiles:        profileOptions,
 		RoutesList:      s.routesList(false),
 		RidesList:       s.ridesList(false),
@@ -616,13 +637,26 @@ func (s *Server) handleRouteEmpty(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "route_empty", nil)
 }
 
+// routeError reports a failed plan. In demo mode the deployment has no
+// outbound services, so the message names the sample route instead of
+// blaming the network.
 func (s *Server) routeError(w http.ResponseWriter, err error) {
 	s.log.Printf("plan route: %s", errorChain(err))
-	s.render(w, "route_error", errorData{Message: "The route could not be planned. " + sentence(err.Error())})
+	message := "The route could not be planned. " + sentence(err.Error())
+	if s.cfg.Demo {
+		message = "Route planning is not available in the demo. Pick the sample route from the saved routes."
+	}
+	s.render(w, "route_error", errorData{Message: message})
 }
 
+// handleRouteCreate plans a route. In demo mode the deployment has no
+// outbound routing or geocoding, so planning is refused up front.
 func (s *Server) handleRouteCreate(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
+		return
+	}
+	if s.cfg.Demo {
+		s.routeError(w, errors.New("route planning is not available in the demo"))
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
@@ -718,6 +752,10 @@ func (s *Server) suggestError(w http.ResponseWriter, message string) {
 // of them on the map at once.
 func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
+		return
+	}
+	if s.cfg.Demo {
+		s.suggestError(w, "Loop suggestions are not available in the demo. Pick the saved sample route instead.")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
@@ -850,6 +888,9 @@ func (s *Server) resolvePlace(ctx context.Context, r *http.Request, field string
 	if errLat == nil && errLon == nil && geo.ValidateCoord(lat, lon) == nil {
 		return geo.Place{Label: label, Lat: lat, Lon: lon}, nil
 	}
+	if s.cfg.Demo {
+		return geo.Place{}, errors.New("place search is not available in the demo")
+	}
 
 	lang := geo.LangFromAcceptLanguage(r.Header.Get("Accept-Language"))
 	results, err := s.photon.Search(ctx, label, lang, 1)
@@ -980,6 +1021,11 @@ func (s *Server) handleGeocode(w http.ResponseWriter, r *http.Request) {
 	}
 	query := strings.TrimSpace(r.URL.Query().Get(field + "_label"))
 	data := suggestionsData{Field: field}
+	if s.cfg.Demo {
+		data.Note = "Place search is not available in the demo."
+		s.render(w, "suggestions", data)
+		return
+	}
 	if utf8.RuneCountInString(query) < 2 {
 		s.render(w, "suggestions", data)
 		return
@@ -1299,6 +1345,7 @@ func (s *Server) handleRidePage(w http.ResponseWriter, r *http.Request) {
 	s.renderTpl(w, s.rideTpl, "layout", pageData{
 		Boot:            bootJSON(set),
 		Theme:           themeFor(r),
+		Demo:            s.cfg.Demo,
 		Profiles:        profileOptions,
 		RoutesList:      routesListData{},
 		RidesList:       ridesListData{},
@@ -1439,6 +1486,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	s.renderTpl(w, s.historyTpl, "layout", pageData{
 		Boot:            bootJSON(set),
 		Theme:           themeFor(r),
+		Demo:            s.cfg.Demo,
 		Profiles:        profileOptions,
 		RoutesList:      routesListData{},
 		RidesList:       ridesList,
