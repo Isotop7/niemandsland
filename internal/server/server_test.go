@@ -997,6 +997,9 @@ func TestRideSavesLoadFromSettingsFTP(t *testing.T) {
 	if sum.Load.FTPW != 200 {
 		t.Errorf("FTP = %v, want 200 from settings", sum.Load.FTPW)
 	}
+	if !strings.Contains(got, "1.00") {
+		t.Errorf("ride page lacks a two-decimal intensity factor:\\n%s", got)
+	}
 	if math.Abs(sum.Load.NP-200) > 0.01 || math.Abs(sum.Load.IF-1) > 0.001 {
 		t.Errorf("NP = %v IF = %v, want 200 and 1", sum.Load.NP, sum.Load.IF)
 	}

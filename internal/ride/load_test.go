@@ -65,6 +65,54 @@ func TestComputeLoadNilWithoutFTPOrPower(t *testing.T) {
 	}
 }
 
+func TestComputeLoadRejectsNonFiniteFTP(t *testing.T) {
+	for _, ftp := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -100} {
+		if got := computeLoad(twoRunSamples(), 40_000, ftp); got != nil {
+			t.Errorf("FTP %v: load = %+v, want nil", ftp, got)
+		}
+	}
+}
+
+// A reading that stands for half a second weighs half as much as a one
+// second reading, both in the rolling average and in the mean over the ride.
+func TestNormalisedPowerWeightsBySampleTime(t *testing.T) {
+	samples := []Sample{
+		{TS: baseMS, Power: iptr(100)},
+		{TS: baseMS + 1_000, Power: iptr(300)},
+		{TS: baseMS + 1_500, Power: iptr(300)}, // covers 500 ms
+		{TS: baseMS + 2_500, Power: iptr(300)},
+	}
+	np, ok := normalisedPower(powerRuns(samples))
+	if !ok {
+		t.Fatal("np not ok")
+	}
+	avgs := []float64{
+		100,
+		(100*1000 + 300*500) / 1500.0,
+		(100*1000 + 300*500 + 300*1000) / 2500.0,
+		(100*1000 + 300*500 + 300*1000 + 300*1000) / 3500.0,
+	}
+	ms := []float64{1000, 500, 1000, 1000}
+	var sum, weight float64
+	for i, avg := range avgs {
+		sum += math.Pow(avg, 4) * ms[i]
+		weight += ms[i]
+	}
+	want := math.Pow(sum/weight, 0.25)
+	if math.Abs(np-want) > 1e-6 {
+		t.Errorf("NP = %.6f, want %.6f", np, want)
+	}
+	// Two samples sharing a timestamp carry no time and are dropped.
+	dup := []Sample{
+		{TS: baseMS, Power: iptr(100)},
+		{TS: baseMS, Power: iptr(100)},
+		{TS: baseMS + 1_000, Power: iptr(100)},
+	}
+	if got := powerCoverage(powerRuns(dup)); got != 2_000 {
+		t.Errorf("coverage = %d, want 2000", got)
+	}
+}
+
 func TestZoneBoundaries(t *testing.T) {
 	const ftp = 200.0
 	// Bounds are lower-inclusive: exactly 55 % of FTP is zone 2.

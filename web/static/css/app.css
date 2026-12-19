@@ -3628,10 +3628,6 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   text-align: left;
 }
 
-.ride-load-card {
-  margin-bottom: 12px;
-}
-
 .zone-table {
   width: 100%;
   margin-top: 12px;
