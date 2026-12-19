@@ -1,0 +1,7 @@
+<workout_file>
+  <name>Ramp test</name>
+  <workout>
+    <Ramp Duration="120" PowerLow="0.40" PowerHigh="0.80"/>
+    <SteadyState Duration="60" Power="0.80"/>
+  </workout>
+</workout_file>

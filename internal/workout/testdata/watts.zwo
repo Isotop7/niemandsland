@@ -1,0 +1,6 @@
+<workout_file>
+  <name>Watts confusion</name>
+  <workout>
+    <SteadyState Duration="60" Power="200"/>
+  </workout>
+</workout_file>

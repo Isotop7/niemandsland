@@ -1,0 +1,7 @@
+<!DOCTYPE workout_file [<!ENTITY x "y">]>
+<workout_file>
+  <name>Entity</name>
+  <workout>
+    <FreeRide Duration="60"/>
+  </workout>
+</workout_file>

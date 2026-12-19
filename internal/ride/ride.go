@@ -46,6 +46,9 @@ type Sample struct {
 	RR      []int    `json:"rr,omitempty"`      // RR intervals in milliseconds
 	Grade   *float64 `json:"grade,omitempty"`   // percent
 	Energy  *int     `json:"energy,omitempty"`  // kilocalories, cumulative
+	// TargetW is the prescribed watt target of a workout step at this
+	// sample; absent outside structured workouts.
+	TargetW *int `json:"targetW,omitempty"`
 }
 
 // Event marks the timer starting or stopping, or the rider starting a lap.
@@ -85,6 +88,7 @@ type Trace struct {
 	Cadence []int16   `json:"cadence,omitempty"`
 	Speed   []float32 `json:"speed,omitempty"`
 	Grade   []float32 `json:"grade,omitempty"`
+	TargetW []int16   `json:"targetW,omitempty"`
 }
 
 // Summary is the stored description of a ride.
@@ -211,6 +215,9 @@ func Validate(r *Ride) error {
 		}
 		if s.Energy != nil && (*s.Energy < 0 || *s.Energy > 100000) {
 			return fmt.Errorf("%s: energy out of range", where)
+		}
+		if s.TargetW != nil && (*s.TargetW < 0 || *s.TargetW > 5000) {
+			return fmt.Errorf("%s: target power out of range", where)
 		}
 	}
 	laps := 0
@@ -361,6 +368,12 @@ func buildTrace(samples []Sample) *Trace {
 				tr.Grade = missingFloats(len(samples))
 			}
 			tr.Grade[i] = float32(*smp.Grade)
+		}
+		if smp.TargetW != nil {
+			if tr.TargetW == nil {
+				tr.TargetW = missingInts(len(samples))
+			}
+			tr.TargetW[i] = int16(*smp.TargetW) //nolint:gosec // ride.Validate bounds target power to 0..5000.
 		}
 	}
 	return tr

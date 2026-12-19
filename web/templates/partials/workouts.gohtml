@@ -1,0 +1,39 @@
+{{define "workouts_list"}}
+<div id="workouts-list" class="workouts-list">
+  {{if .Error}}
+  <div class="notice is-danger" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.Error}}</p>
+  </div>
+  {{end}}
+  {{with .Warning}}
+  <div class="notice is-warning" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.}}</p>
+  </div>
+  {{end}}
+  {{if .Workouts}}
+  <ul class="workout-items" role="list" aria-label="Saved workouts">
+    {{range .Workouts}}
+    <li class="workout-item" data-workout-row data-id="{{.ID}}" data-name="{{.Name}}">
+      <button type="button" class="workout-pick" data-action="pick-workout" data-workout-id="{{.ID}}" data-workout="{{.JSON}}" aria-pressed="false">
+        <span class="workout-item-name">{{.Name}}</span>
+        <span class="workout-item-meta">{{duration .TotalMS}} · {{.Meta}}</span>
+      </button>
+      <button type="button" class="icon-button workout-delete"
+              hx-delete="/workouts/{{.ID}}"
+              hx-target="#workouts-list"
+              hx-swap="outerHTML"
+              hx-confirm="Delete this workout?"
+              aria-label="Delete workout {{.Name}}" title="Delete workout">
+        <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
+      </button>
+    </li>
+    {{end}}
+  </ul>
+  {{else if not .Error}}
+  <p class="hint">No workouts yet. Import a .zwo file to ride it from the Free pane.</p>
+  {{end}}
+  {{with .Note}}<p class="hint" role="status">{{.}}</p>{{end}}
+</div>
+{{end}}
