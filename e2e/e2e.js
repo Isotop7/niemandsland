@@ -575,6 +575,24 @@ async function run() {
   check(await page.locator('#key-hints').isHidden(), 'no keyboard shortcut line while idle');
   check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug') === null; }), 'no stored logging choice on first load');
   check(await page.locator('#ble-debug-log').textContent() === 'Logging is off.', 'the debug log says it is off');
+
+  console.log('== web app manifest');
+  check(await page.locator('link[rel="manifest"]').count() === 1, 'the page links a manifest');
+  const manifestResp = await page.request.get(BASE + '/manifest.webmanifest');
+  const manifestBody = await manifestResp.text();
+  check(manifestResp.status() === 200, 'the manifest is served');
+  check((manifestResp.headers()['content-type'] || '').indexOf('application/manifest+json') >= 0, 'the manifest has the manifest content type');
+  let manifest = null;
+  try {
+    manifest = JSON.parse(manifestBody);
+  } catch (err) {
+    check(false, 'the manifest is valid JSON: ' + err.message);
+  }
+  if (manifest) {
+    check(manifest.display === 'standalone', 'the manifest asks for a standalone window');
+    check(manifest.start_url === '/' && manifest.scope === '/', 'the manifest covers the whole app');
+    check(Array.isArray(manifest.icons) && manifest.icons.length >= 2, 'the manifest names icons');
+  }
   await page.screenshot({ path: path.join(SHOTS, '01-desktop-empty.png'), fullPage: true });
   await layoutAudit(page, 'desktop empty');
   await deskFit(page, 'desktop empty', {});

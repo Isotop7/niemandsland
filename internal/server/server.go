@@ -15,6 +15,7 @@ import (
 	"log"
 	"math"
 	"math/rand"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -127,6 +128,10 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("static files: %w", err)
 	}
+	// The system mime table does not know the manifest extension everywhere.
+	if err := mime.AddExtensionType(".webmanifest", "application/manifest+json"); err != nil {
+		return nil, fmt.Errorf("manifest mime type: %w", err)
+	}
 
 	bearing := cfg.SuggestBearing
 	if bearing == nil {
@@ -155,6 +160,7 @@ func New(cfg Config) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.Handle("GET /static/", cacheStatic(http.StripPrefix("/static/", http.FileServerFS(static))))
+	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
@@ -1596,6 +1602,23 @@ func (s *Server) handleSettingsReset(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: bootJSON(set)})
+}
+
+// handleManifest serves the web app manifest. The file lives in the static
+// tree, but it is answered from the root, so the scope and the start URL
+// match the app. The content type is set by hand: the Go mime table does
+// not know the extension on every system.
+func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	data, err := web.FS.ReadFile("static/manifest.webmanifest")
+	if err != nil {
+		writeErrorPage(w, http.StatusNotFound, "manifest not found")
+		return
+	}
+	w.Header().Set("Content-Type", "application/manifest+json")
+	w.Header().Set("Cache-Control", "no-cache")
+	if _, err := w.Write(data); err != nil {
+		s.log.Printf("write manifest: %v", err)
+	}
 }
 
 // --- middleware ------------------------------------------------------------
