@@ -45,11 +45,17 @@ type Best struct {
 	Power *Record
 	// Rides counts the rides recorded on the route, finished or not.
 	Rides int
+	// Known is true when the ride summaries were available. Build sets it
+	// for every route it returns; the zero value means the summaries could
+	// not be read, so a view hides the best efforts instead of claiming the
+	// route has none.
+	Known bool
 }
 
 // Build groups the ride summaries by route and keeps the best effort of
 // every route in routes. A ride counts as finished when it covered its
-// route; summaries that cannot describe a ride are skipped.
+// route; summaries that cannot describe a ride are skipped. Every route
+// with a positive length gets an entry with Known set, even without rides.
 func Build(summaries []ride.Summary, routes []Route) map[string]Best {
 	lengths := make(map[string]float64, len(routes))
 	for _, r := range routes {
@@ -57,7 +63,10 @@ func Build(summaries []ride.Summary, routes []Route) map[string]Best {
 			lengths[r.ID] = r.Length
 		}
 	}
-	out := make(map[string]Best, len(routes))
+	out := make(map[string]Best, len(lengths))
+	for id := range lengths {
+		out[id] = Best{Known: true}
+	}
 	for _, sum := range summaries {
 		if sum.RouteID == "" {
 			continue

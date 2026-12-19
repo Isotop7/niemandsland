@@ -37,8 +37,15 @@ func TestBuildSkipsRidesWithoutRoute(t *testing.T) {
 		{ID: "a", StartedAt: at(0), TimerMS: 120000, Distance: 1000, AvgPower: intPtr(300)},
 	}
 	best := Build(summaries, routes)
-	if len(best) != 0 {
-		t.Fatalf("best = %+v, want no route", best)
+	if len(best) != 1 {
+		t.Fatalf("best = %+v, want only route r1", best)
+	}
+	got := best["r1"]
+	if !got.Known {
+		t.Errorf("r1 = %+v, want Known", got)
+	}
+	if got.Fastest != nil || got.Power != nil || got.Rides != 0 {
+		t.Errorf("r1 = %+v, want no ride counted", got)
 	}
 }
 
@@ -125,7 +132,11 @@ func TestBuildSkipsUnknownRoutes(t *testing.T) {
 		{ID: "a", RouteID: "gone", StartedAt: at(0), TimerMS: 240000, Distance: 5000, AvgPower: intPtr(300)},
 	}
 	best := Build(summaries, routes)
-	if len(best) != 0 {
-		t.Fatalf("best = %+v, want no route", best)
+	if _, ok := best["gone"]; ok {
+		t.Fatalf("best[gone] = %+v, want unknown route skipped", best["gone"])
+	}
+	got := best["r1"]
+	if !got.Known || got.Fastest != nil || got.Power != nil || got.Rides != 0 {
+		t.Errorf("r1 = %+v, want known route without rides", got)
 	}
 }
