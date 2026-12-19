@@ -27,6 +27,9 @@ const MaxGPXBytes = 8 << 20
 // ErrNotGPX is returned when an upload is not a GPX document at all.
 var ErrNotGPX = errors.New("the file is not a GPX track")
 
+// ErrTooLarge is returned when an upload exceeds MaxGPXBytes.
+var ErrTooLarge = errors.New("the GPX file is too large")
+
 // gpxDocument is the small GPX 1.1 subset a planned route needs: one track
 // segment with position and elevation, and no invented timestamps.
 type gpxDocument struct {
@@ -99,8 +102,10 @@ func ParseGPX(r io.Reader) (ImportedGPX, error) {
 		return ImportedGPX{}, fmt.Errorf("read GPX: %w", err)
 	}
 	if len(raw) > MaxGPXBytes {
-		return ImportedGPX{}, errors.New("the GPX file is too large")
+		return ImportedGPX{}, ErrTooLarge
 	}
+	// A UTF-8 BOM before the XML declaration is common in GPX exports.
+	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
 	// encoding/xml never fetches external entities. Rejecting a DTD or
 	// entity declaration outright keeps such files from doing extra work
 	// and gives the rider a clear answer.
@@ -110,8 +115,10 @@ func ParseGPX(r io.Reader) (ImportedGPX, error) {
 	}
 
 	dec := xml.NewDecoder(bytes.NewReader(raw))
+	dec.CharsetReader = gpxCharsetReader
 	var out ImportedGPX
 	haveRoot := false
+	rootClosed := false
 	trackName, metadataName := "", ""
 	var stack []string
 	points := 0
@@ -125,6 +132,9 @@ func ParseGPX(r io.Reader) (ImportedGPX, error) {
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			if rootClosed {
+				return ImportedGPX{}, errors.New("malformed GPX: content after the root element")
+			}
 			if !haveRoot {
 				haveRoot = true
 				if t.Name.Local != "gpx" {
@@ -139,14 +149,15 @@ func ParseGPX(r io.Reader) (ImportedGPX, error) {
 					return ImportedGPX{}, fmt.Errorf("malformed GPX: %w", err)
 				}
 				stack = stack[:len(stack)-1]
+				s = strings.TrimSpace(s)
 				parent := ""
 				if len(stack) > 0 {
 					parent = stack[len(stack)-1]
 				}
-				if parent == "trk" && trackName == "" {
+				if parent == "trk" && trackName == "" && s != "" {
 					trackName = s
 				}
-				if (parent == "metadata" || parent == "gpx") && metadataName == "" {
+				if (parent == "metadata" || parent == "gpx") && metadataName == "" && s != "" {
 					metadataName = s
 				}
 			case "trkpt":
@@ -179,6 +190,9 @@ func ParseGPX(r io.Reader) (ImportedGPX, error) {
 			if len(stack) > 0 {
 				stack = stack[:len(stack)-1]
 			}
+			if haveRoot && len(stack) == 0 {
+				rootClosed = true
+			}
 		}
 	}
 	if !haveRoot {
@@ -193,6 +207,28 @@ func ParseGPX(r io.Reader) (ImportedGPX, error) {
 	}
 	out.Name = sanitiseGPXName(name)
 	return out, nil
+}
+
+// gpxCharsetReader accepts UTF-8 and ASCII declarations (the decoder handles
+// them natively) and decodes the single-byte Latin-1 family, common in
+// older GPX 1.0 exports. Other charsets get a readable error.
+func gpxCharsetReader(label string, input io.Reader) (io.Reader, error) {
+	switch strings.ToUpper(strings.TrimSpace(label)) {
+	case "UTF-8", "UTF8", "US-ASCII", "ASCII":
+		return input, nil
+	case "ISO-8859-1", "ISO8859-1", "LATIN1", "LATIN-1":
+		src, err := io.ReadAll(input)
+		if err != nil {
+			return nil, err
+		}
+		var buf bytes.Buffer
+		buf.Grow(len(src))
+		for _, b := range src {
+			buf.WriteRune(rune(b))
+		}
+		return &buf, nil
+	}
+	return nil, fmt.Errorf("unsupported text encoding %q", label)
 }
 
 // sanitiseGPXName bounds a GPX name to the route name limit, collapses

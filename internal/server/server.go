@@ -294,12 +294,14 @@ type pageData struct {
 }
 
 type routeCardData struct {
-	Route      *routes.Route
-	Chart      chart.Chart
-	Climbs     []climbs.Climb
-	JSON       string
-	OOB        bool
-	RoutesList routesListData
+	Route       *routes.Route
+	Chart       chart.Chart
+	Climbs      []climbs.Climb
+	JSON        string
+	OOB         bool
+	RoutesList  routesListData
+	ImportOOB   bool
+	RouteImport routeImportData
 }
 
 // routeCardData builds the card for a saved route: the profile feeds both
@@ -1017,6 +1019,10 @@ func (s *Server) handleRouteImport(w http.ResponseWriter, r *http.Request) {
 			reject("That file is not a GPX track.")
 			return
 		}
+		if errors.Is(err, routes.ErrTooLarge) {
+			reject("The GPX file is too large.")
+			return
+		}
 		reject("The GPX file could not be used. " + sentence(err.Error()))
 		return
 	}
@@ -1040,7 +1046,9 @@ func (s *Server) handleRouteImport(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Printf("save imported route: installed without durable sync: %v", err)
 	}
-	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, s.routesList(true)))
+	card := newRouteCardData(route, route.ClientJSON(), true, s.routesList(true))
+	card.ImportOOB = true
+	s.render(w, "route_card", card)
 }
 
 // handleRouteReverse saves a reversed copy of a stored route and returns

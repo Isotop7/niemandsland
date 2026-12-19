@@ -13,19 +13,35 @@ import (
 const ReverseSuffix = " (reverse)"
 
 // Reversed returns a new route with the point order flipped, named
-// "<name> (reverse)". The profile, ascent and descent are rebuilt from the
-// reversed geometry; the original route is left alone.
+// "<name> (reverse)". The stored profile is flipped exactly: points in
+// reverse order, grades negated and ascent and descent swapped, so the
+// smoothing is not applied a second time. The original route is left alone.
 func (r *Route) Reversed() (*Route, error) {
 	if r == nil || len(r.Points) < 2 {
 		return nil, errors.New("route has no geometry to reverse")
 	}
-	coords := make([]geo.Coord, len(r.Points))
-	for i, p := range r.Points {
-		coords[len(r.Points)-1-i] = geo.Coord{Lat: p.Lat, Lon: p.Lon, Ele: p.Ele}
+	src := r.GeoProfile()
+	n := len(src.Points)
+	prof := geo.Profile{
+		Length:   src.Length,
+		Step:     src.Step,
+		Ascent:   src.Descent,
+		Descent:  src.Ascent,
+		MinEle:   src.MinEle,
+		MaxEle:   src.MaxEle,
+		MaxGrade: -src.MinGrade,
+		MinGrade: -src.MaxGrade,
+		Points:   make([]geo.Point, n),
 	}
-	prof, err := geo.BuildProfile(coords)
-	if err != nil {
-		return nil, err
+	for i := 0; i < n; i++ {
+		p := src.Points[n-1-i]
+		prof.Points[i] = geo.Point{
+			Lat:   p.Lat,
+			Lon:   p.Lon,
+			Ele:   p.Ele,
+			Dist:  src.Length - p.Dist,
+			Grade: -p.Grade,
+		}
 	}
 	via := make([]geo.Place, len(r.Via))
 	for i := range r.Via {

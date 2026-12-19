@@ -92,6 +92,7 @@
   </ul>
 </div>
 {{if .OOB}}{{template "routes_list" .RoutesList}}{{end}}
+{{if .ImportOOB}}<div id="route-import" hx-swap-oob="innerHTML">{{template "route_import" .RouteImport}}</div>{{end}}
 {{end}}
 
 {{define "route_empty"}}
