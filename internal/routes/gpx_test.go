@@ -150,6 +150,27 @@ func TestParseGPXNameFallbacksAndSanitise(t *testing.T) {
 	}
 }
 
+func TestParseGPXElevationFallback(t *testing.T) {
+	// Blank, non-numeric, NaN and huge elevations become 0 instead of
+	// rejecting the whole track.
+	const doc = `<gpx><trk><trkseg>
+  <trkpt lat="49.4" lon="8.6"><ele> </ele></trkpt>
+  <trkpt lat="49.4005" lon="8.6005"><ele>N/A</ele></trkpt>
+  <trkpt lat="49.401" lon="8.601"><ele>NaN</ele></trkpt>
+  <trkpt lat="49.4015" lon="8.6015"><ele>250.5</ele></trkpt>
+</trkseg></trk></gpx>`
+	got, err := ParseGPX(strings.NewReader(doc))
+	if err != nil {
+		t.Fatalf("elevation fallback failed: %v", err)
+	}
+	if len(got.Coords) != 4 {
+		t.Fatalf("coords = %d, want 4", len(got.Coords))
+	}
+	if got.Coords[0].Ele != 0 || got.Coords[1].Ele != 0 || got.Coords[2].Ele != 0 || got.Coords[3].Ele != 250.5 {
+		t.Errorf("elevations = %v", []float64{got.Coords[0].Ele, got.Coords[1].Ele, got.Coords[2].Ele, got.Coords[3].Ele})
+	}
+}
+
 func TestParseGPXEncodingAndBOM(t *testing.T) {
 	// UTF-8 BOM before the XML declaration must not break the root check.
 	bom := "\xef\xbb\xbf<?xml version=\"1.0\" encoding=\"UTF-8\"?><gpx><trk><trkseg>" +
