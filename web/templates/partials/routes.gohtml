@@ -3,7 +3,7 @@
   <header class="route-head">
     <div>
       <h3 class="route-name">{{.Route.Name}}</h3>
-      <p class="route-meta">{{km .Route.Length}} km · {{m .Route.Ascent}} m up · {{m .Route.Descent}} m down · steepest {{pct .Route.MaxGrade}} %</p>
+      <p class="route-meta">{{km .Route.Length .Units}} {{distUnit .Units}} · {{m .Route.Ascent .Units}} {{eleUnit .Units}} up · {{m .Route.Descent .Units}} {{eleUnit .Units}} down · steepest {{pct .Route.MaxGrade}} %</p>
       <p class="route-estimate">Estimated time <b data-route-estimate>–</b> <span>at <span data-route-power>–</span> W</span></p>
       {{if .Best.Known}}
       {{if .Best.Fastest}}
@@ -32,7 +32,7 @@
          data-x0="56" data-x1="944" data-y0="18" data-y1="226"
          data-lo="{{.Chart.EleLo}}" data-hi="{{.Chart.EleHi}}" data-length="{{.Chart.Length}}">
       <title id="chart-title">Elevation profile of {{.Route.Name}}</title>
-      <desc id="chart-desc">{{km .Route.Length}} km with {{m .Route.Ascent}} m of climbing. Highest point {{m .Route.MaxEle}} m, steepest gradient {{pct .Route.MaxGrade}} %. Use the arrow keys to read values along the route.</desc>
+      <desc id="chart-desc">{{km .Route.Length .Units}} {{distUnit .Units}} with {{m .Route.Ascent .Units}} {{eleUnit .Units}} of climbing. Highest point {{m .Route.MaxEle .Units}} {{eleUnit .Units}}, steepest gradient {{pct .Route.MaxGrade}} %. Use the arrow keys to read values along the route.</desc>
       <defs>
         <clipPath id="chart-progress"><rect id="chart-progress-rect" x="56" y="0" width="0" height="300"/></clipPath>
       </defs>
@@ -81,10 +81,10 @@
         <ol class="climb-items">
           {{range .Climbs}}
           <li class="climb-item">
-            <span class="climb-where">At {{km .Start}} km</span>
-            <span class="climb-length">{{km .Length}} km</span>
+            <span class="climb-where">At {{km .Start $.Units}} {{distUnit $.Units}}</span>
+            <span class="climb-length">{{km .Length $.Units}} {{distUnit $.Units}}</span>
             <span class="climb-grade">avg {{pct .AvgGrade}} % · max {{pct .MaxGrade}} %</span>
-            <span class="climb-ascent">{{m .Ascent}} m up</span>
+            <span class="climb-ascent">{{m .Ascent $.Units}} {{eleUnit $.Units}} up</span>
           </li>
           {{end}}
         </ol>
@@ -165,7 +165,7 @@
   {{else}}
   <button type="button" class="route-load" hx-get="/routes/{{.ID}}" hx-target="#route-result" hx-swap="innerHTML">
     <span class="route-item-name">{{.Name}}</span>
-    <span class="route-item-meta">{{km .Length}} km · {{m .Ascent}} m up</span>
+    <span class="route-item-meta">{{km .Length .Units}} {{distUnit .Units}} · {{m .Ascent .Units}} {{eleUnit .Units}} up</span>
     {{if .Best.Known}}
     {{if .Best.Fastest}}
     <span class="route-item-meta route-item-best">Best time {{duration .Best.Fastest.TimerMS}}{{if .Best.Power}} · best power {{deref .Best.Power.AvgPower}} W{{end}}</span>

@@ -3,7 +3,7 @@
   <div class="suggestions-head">
     <div>
       <h3 class="panel-subtitle">Suggested loops</h3>
-      <p class="hint">{{.LengthKM}} km loops near {{.StartLabel}}, aimed at {{.RequestedLabel}}. Each card shows the intensity the loop actually has.</p>
+      <p class="hint">{{.LengthText}} loops near {{.StartLabel}}, aimed at {{.RequestedLabel}}. Each card shows the intensity the loop actually has.</p>
     </div>
     <button type="button" class="button is-small" data-action="dismiss-suggestions">Dismiss</button>
   </div>
@@ -15,7 +15,7 @@
                 hx-post="/suggestions/{{$.Token}}/pick/{{.Index}}"
                 hx-target="#route-result"
                 hx-swap="innerHTML"
-                aria-label="Load this {{.LevelLabel}} loop of {{km .Route.Length}} kilometres">
+                aria-label="Load this {{.LevelLabel}} loop of {{km .Route.Length $.Units}} {{distWord $.Units}}">
           <span class="suggestion-top">
             <span class="suggestion-label">
               <span class="suggestion-swatch is-color-{{.ColorIndex}}" aria-hidden="true"></span>
@@ -23,7 +23,7 @@
             </span>
             <span class="level-badge is-{{.LevelClass}}">{{.LevelLabel}}</span>
           </span>
-          <span class="suggestion-meta">{{km .Route.Length}} km · {{m .Route.Ascent}} m up · steepest {{pct .Route.MaxGrade}} %</span>
+          <span class="suggestion-meta">{{km .Route.Length $.Units}} {{distUnit $.Units}} · {{m .Route.Ascent $.Units}} {{eleUnit $.Units}} up · steepest {{pct .Route.MaxGrade}} %</span>
           <span class="suggestion-est">Estimated <b data-route-estimate>–</b> at the settings' power</span>
           <svg class="mini-chart" viewBox="0 0 200 60" preserveAspectRatio="none" aria-hidden="true">
             <path class="mini-area" d="{{.Chart.Area}}"/>
