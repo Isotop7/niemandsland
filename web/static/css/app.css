@@ -1491,6 +1491,10 @@ input[type="range"]:focus-visible::-moz-range-thumb {
   fill: var(--nl-surface-3);
 }
 
+.profile-strip .strip-seg.is-workout {
+  fill: color-mix(in srgb, var(--nl-blue) 45%, var(--nl-surface-3));
+}
+
 .profile-strip .strip-seg.is-current {
   fill: var(--nl-orange);
 }
@@ -1537,6 +1541,101 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 
 #profile-total {
   margin-top: 4px;
+}
+
+/* --- workout library ----------------------------------------------------- */
+
+.workout-library {
+  margin-top: 16px;
+}
+
+.workout-library > .label {
+  display: block;
+}
+
+.workouts-list {
+  display: grid;
+  gap: 8px;
+}
+
+.workout-items {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workout-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px 4px 4px 8px;
+  background: var(--nl-surface-2);
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius);
+}
+
+.workout-item.is-picked {
+  border-color: var(--nl-accent);
+}
+
+.workout-pick {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workout-pick:hover:not(:disabled) .workout-item-name {
+  color: var(--nl-blue);
+}
+
+.workout-pick:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.workout-item-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.workout-item-meta {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  color: var(--nl-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.workout-upload {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.workout-upload .input[type="file"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.workout-upload .button {
+  flex: none;
 }
 
 .ride-actions {

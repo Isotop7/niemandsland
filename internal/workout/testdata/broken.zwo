@@ -1,0 +1,6 @@
+<workout_file>
+  <name>Broken</name>
+  <workout>
+    <SteadyState Duration="60" Power="1.5">
+  </workout>
+</workout_file>

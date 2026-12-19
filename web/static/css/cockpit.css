@@ -705,7 +705,8 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #pane-free > .seg-picker,
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #shape-picker,
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #hills-knobs,
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #intervals-knobs {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #intervals-knobs,
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #workout-library {
     display: none;
   }
 

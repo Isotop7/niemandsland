@@ -9,6 +9,7 @@
   const BLE = root.BLE;
   const SIM = root.SIM;
   const PROFILES = root.PROFILES;
+  const WORKOUTS = root.WORKOUTS;
 
   const AUTOSAVE_KEY = 'niemandsland.autosave.v1';
   const TICK_MS = 250;
@@ -127,6 +128,14 @@
     profileParams: null,
     profile: null,
     profileSeconds: 0,
+    // A structured workout from the library, free-mode only. Its steps
+    // drive the trainer: a watt step steers the ERG target, a grade step
+    // the simulation. The clock runs with moving time, like the profile's.
+    workout: null,
+    workoutSource: null,
+    workoutSeconds: 0,
+    // The rider's ±10 W offset against the current step's watt target.
+    workoutOffsetW: 0,
     simUnsupported: false,
     controlError: '',
     controlMissing: false,
@@ -233,9 +242,52 @@
 
   // Target grade of a free-mode profile while it is driving the trainer.
   function profileTarget() {
-    if (state.mode !== 'free' || !state.profile) return null;
+    if (state.mode !== 'free') return null;
+    if (state.workout) {
+      const wt = workoutTarget();
+      return wt && wt.target.target === 'grade' ? wt.target.value : null;
+    }
+    if (!state.profile) return null;
     const at = PROFILES.at(state.profile, state.profileSeconds);
     return at ? at.segment.grade : null;
+  }
+
+  function workoutActive() {
+    return state.mode === 'free' && !!state.workout;
+  }
+
+  // The current step of the active workout and its interpolated target.
+  function workoutTarget() {
+    if (!workoutActive()) return null;
+    const at = WORKOUTS.at(state.workout, state.workoutSeconds);
+    if (!at) return null;
+    return { at: at, target: WORKOUTS.targetAt(at.segment, at.offset) };
+  }
+
+  // Whether the trainer is steered by a watt target right now: ERG mode, or
+  // a workout step with a watt target.
+  function ergMode() {
+    if (state.mode === 'erg') return true;
+    const wt = workoutTarget();
+    return !!(wt && wt.target.target === 'watt');
+  }
+
+  // The ERG target the current workout step asks for, or null.
+  function workoutWatt() {
+    const wt = workoutTarget();
+    if (!wt || wt.target.target !== 'watt') return null;
+    const range = powerRange(BLE.capabilities());
+    return SIM.clamp(Math.round(wt.target.value + state.workoutOffsetW), range.lo, range.hi);
+  }
+
+  // Keep the live ERG target on the step's watt target as a ramp moves it.
+  function syncWorkoutWatts() {
+    const watts = workoutWatt();
+    if (watts == null) return;
+    if (state.ergTarget !== watts) {
+      state.ergTarget = watts;
+      emit('target', watts);
+    }
   }
 
   function targetGrade() {
@@ -301,6 +353,9 @@
       // A profile has no geography; the grade it asked for is the record.
       const grade = profileTarget();
       if (grade != null) s.grade = round(grade, 2);
+      // A workout watt step keeps its prescribed target beside the reading.
+      const wt = workoutTarget();
+      if (wt && wt.target.target === 'watt') s.targetW = Math.round(wt.target.value);
     }
     if (isReference()) {
       // The simulation is the record: one fixed power, the speed it allows.
@@ -391,7 +446,7 @@
             return BLE.control.setResistance(level);
           });
         }
-      } else if (state.mode === 'erg') {
+      } else if (ergMode()) {
         if (!cap.power) throw new Error('This trainer has no power target.');
         const range = powerRange(cap);
         const watts = SIM.clamp(state.ergTarget, range.lo, range.hi);
@@ -499,6 +554,10 @@
     // The workout clock is moving time in free mode: a pause freezes it and
     // another mode suspends it.
     if (state.mode === 'free' && state.profile) state.profileSeconds += dt;
+    if (workoutActive()) {
+      state.workoutSeconds += dt;
+      syncWorkoutWatts();
+    }
 
     if (now - state.lastSampleAt >= SAMPLE_MS) recordSample();
     if (!isReference() && now - state.lastControlAt >= CONTROL_MS) applyControl();
@@ -512,6 +571,11 @@
     if (state.mode === 'free' && state.profile && state.profileSeconds >= state.profile.total) {
       emit('profile-complete', { profile: state.profile });
       finish('profile');
+      return;
+    }
+    if (workoutActive() && state.workoutSeconds >= state.workout.total) {
+      emit('workout-complete', { workout: state.workout });
+      finish('workout');
     }
   }
 
@@ -546,6 +610,9 @@
     state.mode = mode;
     // A profile ramps up from the flat once it starts driving.
     state.sentGrade = mode === 'free' && state.profile ? 0 : null;
+    // A workout only belongs to free mode; leaving it returns to manual
+    // resistance, so the chosen library entry no longer applies.
+    if (mode !== 'free') clearWorkout();
     emit('mode', mode);
     return true;
   }
@@ -577,8 +644,63 @@
     state.profile = preset ? PROFILES.build(preset, params, settings.maxGrade) : null;
     state.profileSeconds = 0;
     state.sentGrade = null;
+    // A profile and a workout are both free-mode programmes: choosing a
+    // profile drops the workout, including the return to manual resistance.
+    clearWorkout();
     resetTrim();
     emit('profile', state.profile);
+    return true;
+  }
+
+  function clearWorkout() {
+    state.workout = null;
+    state.workoutSource = null;
+    state.workoutSeconds = 0;
+    state.workoutOffsetW = 0;
+    emit('workout', null);
+  }
+
+  /*
+   * Choose a structured workout from the library for a free-mode ride. Only
+   * while idle, so a workout cannot change under the rider. The workout
+   * replaces a free-mode profile; manual resistance goes too, because the
+   * steps drive the trainer. A watt target starts in ERG at its first step.
+   */
+  function setWorkout(raw) {
+    if (state.status !== 'idle') return false;
+    const built = raw && WORKOUTS ? WORKOUTS.build(raw) : null;
+    if (!built) {
+      if (state.workout) {
+        clearWorkout();
+        state.sentGrade = null;
+        emit('profile', state.profile);
+      }
+      return !raw;
+    }
+    // A workout is a free-mode programme; picking one moves the ride there.
+    if (state.mode !== 'free') setMode('free');
+    state.workout = built;
+    state.workoutSource = raw;
+    state.workoutSeconds = 0;
+    state.workoutOffsetW = 0;
+    state.profilePreset = null;
+    state.profileParams = null;
+    state.profile = null;
+    state.sentGrade = null;
+    resetTrim();
+    // The first step sets the initial target right away, so the cockpit
+    // shows it before the ride starts.
+    const wTarget = workoutTarget();
+    if (wTarget && wTarget.target.target === 'watt') {
+      const range = powerRange(BLE.capabilities());
+      const watts = SIM.clamp(Math.round(wTarget.target.value), range.lo, range.hi);
+      if (state.ergTarget !== watts) {
+        state.ergTarget = watts;
+        emit('target', state.ergTarget);
+      }
+    }
+    emit('profile', state.profile);
+    emit('workout', state.workout);
     return true;
   }
 
@@ -586,6 +708,16 @@
     // The trainer's own range decides what is accepted; a target above its
     // maximum would be refused every second.
     const range = powerRange(BLE.capabilities());
+    if (workoutActive() && workoutWatt() != null) {
+      // A workout step owns the ERG target; the rider's ±10 W steps move an
+      // offset against the step, which later steps keep until Reset or a new
+      // ride.
+      const step = Math.round(watts) - (workoutWatt() - state.workoutOffsetW);
+      state.workoutOffsetW = SIM.clamp(step, -TRIM_MAX_W, TRIM_MAX_W);
+      syncWorkoutWatts();
+      emit('target', state.ergTarget);
+      return;
+    }
     state.ergTarget = SIM.clamp(Math.round(watts), range.lo, range.hi);
     if (state.status === 'running' && state.mode === 'erg') applyControl();
     emit('target', state.ergTarget);
@@ -610,10 +742,21 @@
    * trims the grade so the trainer asks for that many watts more or less at
    * the current speed. Manual resistance has no grade to trim, so it is left
    * alone and returns false.
+   *
+   * In a workout the ERG step moves the rider's offset against the step, so
+   * Reset returns the prescribed target and the offset carries into later
+   * steps until a new ride starts.
    */
   function adjustPower(deltaW) {
     const step = Math.round(Number(deltaW));
     if (!Number.isFinite(step) || step === 0 || locked()) return false;
+    if (workoutActive() && workoutWatt() != null) {
+      state.workoutOffsetW = SIM.clamp(state.workoutOffsetW + step, -TRIM_MAX_W, TRIM_MAX_W);
+      syncWorkoutWatts();
+      if (state.status === 'running') applyControl();
+      emit('target', state.ergTarget);
+      return true;
+    }
     if (state.mode === 'erg') {
       setErgTarget(state.ergTarget + step);
       return true;
@@ -631,7 +774,16 @@
   }
 
   function resetPower() {
-    if (state.mode === 'erg' || locked()) return false;
+    if (locked()) return false;
+    if (workoutActive() && workoutWatt() != null) {
+      if (!state.workoutOffsetW) return false;
+      state.workoutOffsetW = 0;
+      syncWorkoutWatts();
+      if (state.status === 'running') applyControl();
+      emit('target', state.ergTarget);
+      return true;
+    }
+    if (state.mode === 'erg') return false;
     if (isReference()) {
       if (state.refPowerW === settings.estPowerW) return false;
       state.refPowerW = settings.estPowerW;
@@ -677,6 +829,8 @@
   function resetRide() {
     state.dist = 0;
     state.profileSeconds = 0;
+    state.workoutSeconds = 0;
+    state.workoutOffsetW = 0;
     state.elapsedMs = 0;
     state.timerMs = 0;
     state.startedAt = 0;
@@ -718,11 +872,15 @@
       }
     }
     resetRide();
+    // A workout starts on its first step's target, whatever the rider last
+    // set by hand.
+    if (workoutActive()) syncWorkoutWatts();
     // The reference power is whatever the plan screen shows; setSettings()
     // leaves it alone once the ride is no longer idle, so a later settings
     // change cannot rewrite the recorded watts.
-    // The first block of a profile starts gently: the easing ramps from 0 %.
-    if (state.mode === 'free' && state.profile) state.sentGrade = 0;
+    // The first block of a profile or grade step starts gently: the easing
+    // ramps from 0 %.
+    if (state.mode === 'free' && (state.profile || state.workout)) state.sentGrade = 0;
     const now = Date.now();
     state.status = 'running';
     state.startedAt = now;
@@ -743,7 +901,7 @@
     pushEvent('stop', recordSample());
     if (!isReference()) {
       BLE.control.pause().catch(reportControlError);
-      if (state.mode === 'route' || (state.mode === 'free' && state.profile)) applyNeutral();
+      if (state.mode === 'route' || (state.mode === 'free' && (state.profile || state.workout))) applyNeutral();
     }
     autosave();
     emit('change', state.status);
@@ -763,6 +921,7 @@
     state.status = 'running';
     // After a pause the trainer is at the flat again, so ramp back up.
     if (state.mode === 'free' && state.profile) state.sentGrade = 0;
+    if (state.mode === 'free' && state.workout) state.sentGrade = 0;
     const now = Date.now();
     state.lastWall = now;
     state.lastSampleAt = now;
@@ -770,6 +929,7 @@
     // The trainer was neutralised for the pause; the first target after the
     // resume must go out even if it matches the pre-pause one.
     state.lastControlKey = null;
+    syncWorkoutWatts();
     pushEvent('start', now);
     if (!isReference()) {
       BLE.control.start().catch(function () {});
@@ -815,6 +975,7 @@
   function rideName() {
     let name;
     if (state.mode === 'route' && state.route) name = state.route.name;
+    else if (state.mode === 'free' && state.workout) name = state.workout.name;
     else if (state.mode === 'free' && state.profile) name = state.profile.name;
     else if (isReference()) name = 'Reference power ride';
     else name = state.mode === 'erg' ? 'ERG ride' : 'Free ride';
@@ -882,9 +1043,9 @@
     pushEvent('stop', recordSample());
     if (!isReference()) {
       BLE.control.pause().catch(reportControlError);
-      if (state.mode === 'route' || (state.mode === 'free' && state.profile)) applyNeutral();
+      if (state.mode === 'route' || (state.mode === 'free' && (state.profile || state.workout))) applyNeutral();
     }
-    state.finishReason = reason === 'route' || reason === 'profile' ? reason : 'manual';
+    state.finishReason = reason === 'route' || reason === 'profile' || reason === 'workout' ? reason : 'manual';
     state.summary = summarize(state.finishReason);
     // One ID per ride, kept across retries of the save.
     state.summary.id = newRideID(state.startedAt || Date.now());
@@ -951,6 +1112,7 @@
       discardAutosave();
       resetRide();
       resetTrim();
+      if (workoutActive()) syncWorkoutWatts();
       state.status = 'idle';
       emit('saved', data);
       // Back to the trainer: the next simulated ride is picked deliberately.
@@ -989,6 +1151,7 @@
     discardAutosave();
     resetRide();
     resetTrim();
+    if (workoutActive()) syncWorkoutWatts();
     state.status = 'idle';
     emit('discarded');
     if (state.source !== 'trainer') {
@@ -1023,6 +1186,9 @@
         profilePreset: state.profilePreset,
         profileParams: state.profileParams,
         profileSeconds: state.profileSeconds,
+        workout: state.workoutSource,
+        workoutSeconds: state.workoutSeconds,
+        workoutOffsetW: state.workoutOffsetW,
         powerTrim: state.powerTrim,
         ergTarget: state.ergTarget,
         resistance: state.resistance,
@@ -1078,13 +1244,25 @@
     state.refPowerW = refPower(saved.refPowerW);
     state.route = null;
     state.resumeRouteId = saved.routeId || null;
-    // The workout continues at the segment it had reached.
+    // The workout continues at the step it had reached.
     state.profilePreset = saved.profilePreset === 'hills' || saved.profilePreset === 'intervals'
       ? saved.profilePreset : null;
     state.profileParams = state.profilePreset ? saved.profileParams || {} : null;
     state.profile = state.profilePreset
       ? PROFILES.build(state.profilePreset, state.profileParams, settings.maxGrade) : null;
     state.profileSeconds = Number(saved.profileSeconds) || 0;
+    state.workout = null;
+    state.workoutSource = null;
+    state.workoutSeconds = 0;
+    state.workoutOffsetW = 0;
+    if (state.mode === 'free' && saved.workout && WORKOUTS) {
+      state.workout = WORKOUTS.build(saved.workout);
+      if (state.workout) {
+        state.workoutSource = saved.workout;
+        state.workoutSeconds = Number(saved.workoutSeconds) || 0;
+        state.workoutOffsetW = SIM.clamp(Math.round(Number(saved.workoutOffsetW) || 0), -TRIM_MAX_W, TRIM_MAX_W);
+      }
+    }
     // Older autosaves carry no trim; the speed reference starts afresh.
     state.powerTrim = SIM.clamp(Math.round(Number(saved.powerTrim) || 0), -TRIM_MAX_W, TRIM_MAX_W);
     state.trimSpeed = null;
@@ -1130,6 +1308,37 @@
     emit('source', state.source);
     emit('change', state.status);
     return true;
+  }
+
+  // What the UI needs of the running free-mode workout.
+  function workoutView() {
+    if (!workoutActive()) return null;
+    const w = state.workout;
+    const at = WORKOUTS.at(w, state.workoutSeconds);
+    if (!at) return null;
+    const target = WORKOUTS.targetAt(at.segment, at.offset);
+    return {
+      id: w.id,
+      name: w.name,
+      workoutName: w.name,
+      total: w.total,
+      steps: w.steps,
+      seconds: Math.min(state.workoutSeconds, w.total),
+      index: at.index,
+      stepName: at.segment.name,
+      label: WORKOUTS.label(at.segment),
+      target: target.target,
+      value: target.value,
+      from: at.segment.from,
+      to: at.segment.to,
+      ramp: at.segment.from !== at.segment.to,
+      grade: target.target === 'grade' ? target.value : null,
+      left: at.left,
+      round: at.segment.round,
+      rounds: at.segment.rounds,
+      offsetW: state.workoutOffsetW,
+      finished: state.workoutSeconds >= w.total,
+    };
   }
 
   // What the UI needs of the running free-mode profile.
@@ -1234,6 +1443,8 @@
       sentGrade: state.sentGrade,
       resistance: state.resistance,
       profile: profileView(),
+      workout: workoutView(),
+      workoutOffsetW: state.workoutOffsetW,
       controlError: state.controlError,
       hasControl: BLE.control.hasControl(),
       samples: state.samples.length,
@@ -1339,6 +1550,7 @@
     adjustPower: adjustPower,
     resetPower: resetPower,
     setProfile: setProfile,
+    setWorkout: setWorkout,
     setSettings: setSettings,
     start: start,
     pause: pause,
