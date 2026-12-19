@@ -466,3 +466,30 @@ func TestRouteBestEfforts(t *testing.T) {
 		t.Errorf("partly ridden route must show no best effort:\n%s", card)
 	}
 }
+
+func TestRouteBestEffortsHiddenWhenRidesUnreadable(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := newTestAppIn(t, dir)
+	routeID := createRoute(t, srv)
+
+	// Turn the ride store into a file so reading its directory fails.
+	ridesDir := filepath.Join(dir, "rides")
+	if err := os.RemoveAll(ridesDir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(ridesDir, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	card := read(t, do(t, srv, http.MethodGet, "/routes/"+routeID, nil))
+	if strings.Contains(card, "No best effort yet") || strings.Contains(card, "Best time") {
+		t.Errorf("unreadable rides must hide best efforts on the card:\n%s", card)
+	}
+	list := read(t, do(t, srv, http.MethodGet, "/partials/routes", nil))
+	if strings.Contains(list, "No best effort yet") || strings.Contains(list, "Best time") {
+		t.Errorf("unreadable rides must hide best efforts in the list:\n%s", list)
+	}
+	if !strings.Contains(list, routeID) {
+		t.Errorf("route list lost the route:\n%s", list)
+	}
+}
