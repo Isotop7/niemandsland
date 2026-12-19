@@ -362,6 +362,7 @@ var templateFuncs = template.FuncMap{
 	"km":      func(m float64) string { return strconv.FormatFloat(m/1000, 'f', 1, 64) },
 	"m":       func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) },
 	"pct":     func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
+	"ratio":   func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) },
 	"speed":   func(v float64) string { return strconv.FormatFloat(v*3.6, 'f', 1, 64) },
 	"duration": func(ms int64) string {
 		total := ms / 1000
@@ -1196,7 +1197,8 @@ func (s *Server) handleRideCreate(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, sentence(err.Error()))
 		return
 	}
-	sum, err := s.rides.Save(&payload)
+	set, _ := s.loadSettings()
+	sum, err := s.rides.SaveWithFTP(&payload, set.FTPW)
 	if errors.Is(err, ride.ErrExists) {
 		// The browser chose the ID and is retrying a save that already
 		// succeeded. Answer with the stored ride, so a lost response costs
@@ -1208,7 +1210,7 @@ func (s *Server) handleRideCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		payload.ID = ""
-		sum, err = s.rides.Save(&payload)
+		sum, err = s.rides.SaveWithFTP(&payload, set.FTPW)
 	}
 	if err != nil {
 		if fsutil.Installed(err) {

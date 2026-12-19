@@ -61,6 +61,33 @@
     </article>
   </section>
 
+  {{with .Summary.Load}}
+  <section class="history-chart-card" aria-labelledby="ride-load-title">
+    <h2 id="ride-load-title">Training load</h2>
+    <div class="history-totals">
+      <article class="history-total">
+        <p class="history-total-label">Normalised power</p>
+        <p class="history-total-value">{{m .NP}} <span class="history-total-unit">W</span></p>
+      </article>
+      <article class="history-total">
+        <p class="history-total-label">Intensity factor</p>
+        <p class="history-total-value">{{ratio .IF}}</p>
+      </article>
+      <article class="history-total">
+        <p class="history-total-label">Training stress</p>
+        <p class="history-total-value">{{m .TSS}}</p>
+      </article>
+    </div>
+    <table class="zone-table">
+      <thead><tr><th scope="col">Zone</th><th scope="col">Name</th><th scope="col">Range</th><th scope="col">Time</th></tr></thead>
+      <tbody>
+        {{range .Zones}}<tr><td>{{.Zone}}</td><td>{{.Name}}</td><td>{{.Range}}</td><td>{{duration .MS}}</td></tr>
+        {{end}}
+      </tbody>
+    </table>
+  </section>
+  {{end}}
+
   <section class="history-chart-card ride-trace-card" aria-labelledby="ride-trace-title">
     <h2 id="ride-trace-title">Ride trace</h2>
     <p class="hint">Recorded power, heart rate, cadence, speed and grade over moving time. Pauses are compressed; gaps mark missing sensor readings.</p>

@@ -64,6 +64,12 @@ func NewID(start time.Time) string { return fsutil.NewID(start) }
 // ride is stored and must not be reported as failed. Any other error means
 // nothing usable was stored under the ID.
 func (s *Store) Save(r *Ride) (Summary, error) {
+	return s.SaveWithFTP(r, 0)
+}
+
+// SaveWithFTP is Save with the rider's FTP, so the stored summary carries a
+// training load. An FTP of zero stores a ride without load.
+func (s *Store) SaveWithFTP(r *Ride, ftpW float64) (Summary, error) {
 	if len(r.Samples) == 0 {
 		return Summary{}, fmt.Errorf("ride has no samples")
 	}
@@ -71,7 +77,7 @@ func (s *Store) Save(r *Ride) (Summary, error) {
 	if id == "" {
 		id = NewID(time.UnixMilli(r.Samples[0].TS))
 	}
-	sum, err := Summarize(r, id)
+	sum, err := SummarizeWithFTP(r, id, ftpW)
 	if err != nil {
 		return Summary{}, err
 	}
