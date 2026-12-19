@@ -31,6 +31,7 @@ task build
 | `--cert-info` | `NL_CERT_INFO` | off | Ensure the certificate, print its fingerprint and exit |
 | `--allowed-hosts` | `NL_ALLOWED_HOSTS` | loopback only | Comma-separated Host names (optionally `host:port`) the app answers |
 | `--allow-private-brouter` | `NL_ALLOW_PRIVATE_BROUTER` | off | Allow BRouter URLs on localhost or private networks |
+| `--demo` | `NL_DEMO` | off | Serve the demo: simulated trainer and a sample route, no hardware. Uses `data-demo` unless `--data` is given, and refuses a directory that is not empty and not a demo directory |
 
 A flag wins over an environment variable, which wins over the default. An empty variable counts as unset. Booleans accept `true/false`, `1/0`, `yes/no` and `on/off`; lists are comma-separated. Flags use two dashes and accept `--name value` or `--name=value`; single-dash flags are rejected. `--help` prints the same reference. `NIEMANDSLAND_ALLOW_PRIVATE_BROUTER` still works as a deprecated fallback when `NL_ALLOW_PRIVATE_BROUTER` is unset.
 

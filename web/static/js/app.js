@@ -2592,6 +2592,9 @@
     } catch (err) {
       active = null;
     }
+    // A demo instance has nothing in storage yet; give it the sample route.
+    const bootEl = $('#boot');
+    if (!active && bootEl && bootEl.dataset.demoRoute) active = bootEl.dataset.demoRoute;
     if (active) {
       window.htmx.ajax('GET', '/routes/' + encodeURIComponent(active), { target: '#route-result', swap: 'innerHTML' });
     }
