@@ -315,6 +315,102 @@ func TestStaticFiles(t *testing.T) {
 	}
 }
 
+func TestManifest(t *testing.T) {
+	srv, _ := newTestApp(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/manifest.webmanifest", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body := read(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/manifest+json") {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	var manifest struct {
+		Name            string `json:"name"`
+		ShortName       string `json:"short_name"`
+		StartURL        string `json:"start_url"`
+		Scope           string `json:"scope"`
+		Display         string `json:"display"`
+		BackgroundColor string `json:"background_color"`
+		ThemeColor      string `json:"theme_color"`
+		Icons           []struct {
+			Src     string `json:"src"`
+			Sizes   string `json:"sizes"`
+			Type    string `json:"type"`
+			Purpose string `json:"purpose"`
+		} `json:"icons"`
+	}
+	if err := json.Unmarshal([]byte(body), &manifest); err != nil {
+		t.Fatalf("manifest is not valid JSON: %v\n%s", err, body)
+	}
+	if manifest.Name == "" || manifest.ShortName == "" {
+		t.Errorf("manifest name = %q, short name = %q", manifest.Name, manifest.ShortName)
+	}
+	if manifest.StartURL != "/" || manifest.Scope != "/" {
+		t.Errorf("start_url = %q, scope = %q, want / and /", manifest.StartURL, manifest.Scope)
+	}
+	if manifest.Display != "standalone" {
+		t.Errorf("display = %q, want standalone", manifest.Display)
+	}
+	if manifest.BackgroundColor == "" || manifest.ThemeColor == "" {
+		t.Errorf("background_color = %q, theme_color = %q", manifest.BackgroundColor, manifest.ThemeColor)
+	}
+	sizes := map[string]bool{}
+	for _, icon := range manifest.Icons {
+		if !strings.HasSuffix(icon.Sizes, "x192") && !strings.HasSuffix(icon.Sizes, "x512") {
+			t.Errorf("icon %q has sizes %q", icon.Src, icon.Sizes)
+		}
+		if icon.Type != "image/png" || icon.Purpose == "" {
+			t.Errorf("icon %q has type %q and purpose %q", icon.Src, icon.Type, icon.Purpose)
+		}
+		sizes[icon.Sizes] = true
+	}
+	if !sizes["192x192"] || !sizes["512x512"] {
+		t.Errorf("manifest lacks a 192x192 or a 512x512 icon: %v", sizes)
+	}
+	// Every icon the manifest names must be served.
+	for _, icon := range manifest.Icons {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+icon.Src, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		iconResp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read(t, iconResp)
+		_ = iconResp.Body.Close()
+		if iconResp.StatusCode != http.StatusOK {
+			t.Errorf("icon %s: HTTP %d", icon.Src, iconResp.StatusCode)
+		}
+		if ct := iconResp.Header.Get("Content-Type"); !strings.Contains(ct, "image/png") {
+			t.Errorf("icon %s: Content-Type %q", icon.Src, ct)
+		}
+	}
+}
+
+func TestIndexLinksManifest(t *testing.T) {
+	srv, _ := newTestApp(t)
+	resp := do(t, srv, http.MethodGet, "/", nil)
+	body := read(t, resp)
+	for _, want := range []string{
+		`<link rel="manifest" href="/manifest.webmanifest">`,
+		`<link rel="apple-touch-icon" href="/static/icons/icon-180.png">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("index lacks %q", want)
+		}
+	}
+}
+
 func TestPlanRouteWithCoordinates(t *testing.T) {
 	srv, up := newTestApp(t)
 	resp := do(t, srv, http.MethodPost, "/routes", planForm())
