@@ -184,6 +184,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /partials/rides", s.handleRidesList)
 	mux.HandleFunc("POST /api/rides", s.handleRideCreate)
 	mux.HandleFunc("GET /rides/export.zip", s.handleRidesExport)
+	mux.HandleFunc("POST /backup/import", s.handleBackupImport)
 	mux.HandleFunc("GET /rides/{id}", s.handleRidePage)
 	mux.HandleFunc("GET /rides/{id}/card", s.handleRideCard)
 	mux.HandleFunc("GET /rides/{id}/fit", s.handleRideFIT)
@@ -1463,8 +1464,10 @@ func writeRideSaved(w http.ResponseWriter, status int, sum ride.Summary) {
 	})
 }
 
-// handleRidesExport streams every stored ride as a ZIP of its FIT file and
-// summary JSON, the two files a backup needs.
+// handleRidesExport streams a backup of all data as a ZIP: every ride's FIT
+// file, summary and trace at the root, every route under routes/, the
+// favourites list and the settings file. The original ride-only layout is
+// still there, so an archive from an earlier version still imports.
 func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 	listing, err := s.rides.ListDetailed()
 	if err != nil {
@@ -1472,14 +1475,29 @@ func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "rides could not be listed", http.StatusInternalServerError)
 		return
 	}
+	manifest, err := json.Marshal(backupManifest{
+		Format:     backupFormat,
+		Version:    backupVersion,
+		App:        version.Version,
+		ExportedAt: time.Now().UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		s.log.Printf("export backup: manifest: %v", err)
+		http.Error(w, "the backup could not be written", http.StatusInternalServerError)
+		return
+	}
 	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", `attachment; filename="niemandsland-rides.zip"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="niemandsland-backup.zip"`)
 	zw := zip.NewWriter(w)
 	defer func() {
 		if err := zw.Close(); err != nil {
-			s.log.Printf("export rides: close: %v", err)
+			s.log.Printf("export backup: close: %v", err)
 		}
 	}()
+	if err := s.writeZipEntry(zw, manifestName, manifest); err != nil {
+		s.log.Printf("export %s: %v", manifestName, err)
+		return
+	}
 	if len(listing.Skipped) > 0 {
 		buf := &strings.Builder{}
 		buf.WriteString("These summary files were skipped because they could not be read:\n")
@@ -1503,10 +1521,14 @@ func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 		}{
 			{".fit", s.rides.FITPath},
 			{".json", s.rides.MetaPath},
+			{".trace.json", s.rides.TracePath},
 		} {
 			name := sum.ID + f.ext
 			path, err := f.path(sum.ID)
 			if err != nil {
+				if errors.Is(err, ride.ErrNotFound) {
+					continue // Older rides have no trace sidecar.
+				}
 				s.log.Printf("export %s: %v", name, err)
 				continue
 			}
@@ -1518,6 +1540,55 @@ func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// Routes, favourites and settings: the files that complete a backup so
+	// moving machines does not lose the saved places and the profile.
+	routeListing, err := s.routes.ListDetailed()
+	if err != nil {
+		s.log.Printf("export backup: list routes: %v", err)
+	}
+	for _, sum := range routeListing.Routes {
+		path, err := s.routes.Path(sum.ID)
+		if err != nil {
+			s.log.Printf("export routes/%s.json: %v", sum.ID, err)
+			continue
+		}
+		if err := zipFile(zw, "routes/"+sum.ID+".json", path); err != nil {
+			s.log.Printf("export routes/%s.json: %v", sum.ID, err)
+			return
+		}
+	}
+	if data, err := s.readBackupFile("favourites.json"); err == nil {
+		if err := s.writeZipEntry(zw, "favourites.json", data); err != nil {
+			s.log.Printf("export favourites.json: %v", err)
+			return
+		}
+	} else if !os.IsNotExist(err) {
+		s.log.Printf("export backup: favourites: %v", err)
+	}
+	if data, err := s.readBackupFile("settings.json"); err == nil {
+		if err := s.writeZipEntry(zw, "settings.json", data); err != nil {
+			s.log.Printf("export settings.json: %v", err)
+			return
+		}
+	} else if !os.IsNotExist(err) {
+		s.log.Printf("export backup: settings: %v", err)
+	}
+}
+
+// readBackupFile reads a file directly under the data directory.
+func (s *Server) readBackupFile(name string) ([]byte, error) {
+	//nolint:gosec // name is one of the fixed backup file names.
+	return os.ReadFile(filepath.Join(s.cfg.DataDir, name))
+}
+
+// writeZipEntry adds name with contents data to zw.
+func (s *Server) writeZipEntry(zw *zip.Writer, name string, data []byte) error {
+	dst, err := zw.Create(name)
+	if err != nil {
+		return err
+	}
+	_, err = dst.Write(data)
+	return err
 }
 
 func zipFile(zw *zip.Writer, name, path string) error {
