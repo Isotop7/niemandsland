@@ -100,13 +100,16 @@ type powerPoint struct {
 }
 
 // computeLoad returns the training load of a ride, or nil when the ride
-// recorded too little power data or the rider has no FTP.
-func computeLoad(samples []Sample, timerMS int64, ftpW float64) *Load {
+// recorded too little power data or the rider has no FTP. TSS is scaled by
+// the power-covered time, not the moving time, so a dropped power reading
+// does not count as time ridden at the normalised power.
+func computeLoad(samples []Sample, ftpW float64) *Load {
 	if math.IsNaN(ftpW) || math.IsInf(ftpW, 0) || ftpW <= 0 {
 		return nil
 	}
 	runs := powerRuns(samples)
-	if powerCoverage(runs) < npMinDataMS {
+	coverage := powerCoverage(runs)
+	if coverage < npMinDataMS {
 		return nil
 	}
 	np, ok := normalisedPower(runs)
@@ -117,7 +120,7 @@ func computeLoad(samples []Sample, timerMS int64, ftpW float64) *Load {
 	return &Load{
 		NP:    np,
 		IF:    intensity,
-		TSS:   (float64(timerMS) / 1000) * np * intensity / (ftpW * 3600) * 100,
+		TSS:   (float64(coverage) / 1000) * np * intensity / (ftpW * 3600) * 100,
 		FTPW:  ftpW,
 		Zones: zoneTimes(runs, ftpW),
 	}

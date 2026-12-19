@@ -24,7 +24,7 @@ func twoRunSamples() []Sample {
 
 func TestComputeLoad(t *testing.T) {
 	const ftp = 250.0
-	load := computeLoad(twoRunSamples(), 40_000, ftp)
+	load := computeLoad(twoRunSamples(), ftp)
 	if load == nil {
 		t.Fatal("load is nil")
 	}
@@ -49,25 +49,25 @@ func TestComputeLoad(t *testing.T) {
 }
 
 func TestComputeLoadNilWithoutFTPOrPower(t *testing.T) {
-	if got := computeLoad(twoRunSamples(), 40_000, 0); got != nil {
+	if got := computeLoad(twoRunSamples(), 0); got != nil {
 		t.Errorf("FTP 0: load = %+v, want nil", got)
 	}
 	short := twoRunSamples()[:29]
-	if got := computeLoad(short, 29_000, 250); got != nil {
+	if got := computeLoad(short, 250); got != nil {
 		t.Errorf("under 30 s of power: load = %+v, want nil", got)
 	}
 	var noPower []Sample
 	for i := 0; i < 40; i++ {
 		noPower = append(noPower, Sample{TS: baseMS + int64(i)*1000})
 	}
-	if got := computeLoad(noPower, 40_000, 250); got != nil {
+	if got := computeLoad(noPower, 250); got != nil {
 		t.Errorf("no power: load = %+v, want nil", got)
 	}
 }
 
 func TestComputeLoadRejectsNonFiniteFTP(t *testing.T) {
 	for _, ftp := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), -100} {
-		if got := computeLoad(twoRunSamples(), 40_000, ftp); got != nil {
+		if got := computeLoad(twoRunSamples(), ftp); got != nil {
 			t.Errorf("FTP %v: load = %+v, want nil", ftp, got)
 		}
 	}
@@ -110,6 +110,35 @@ func TestNormalisedPowerWeightsBySampleTime(t *testing.T) {
 	}
 	if got := powerCoverage(powerRuns(dup)); got != 2_000 {
 		t.Errorf("coverage = %d, want 2000", got)
+	}
+}
+
+// A power gap keeps TSS and zone time on the power-covered seconds, not the
+// ride's moving time, so a dropped sensor does not inflate the load.
+func TestComputeLoadUsesPowerCoveredTime(t *testing.T) {
+	const ftp = 200.0
+	samples := make([]Sample, 0, 40)
+	for i := 0; i < 40; i++ {
+		var power *int
+		if i != 20 {
+			power = iptr(200)
+		}
+		samples = append(samples, Sample{TS: baseMS + int64(i)*1000, Power: power})
+	}
+	r := &Ride{Name: "Gap ride", TimerMS: 40_000, Samples: samples}
+	s, err := SummarizeWithFTP(r, "id", ftp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Load == nil {
+		t.Fatal("load is nil")
+	}
+	wantTSS := 39 * 200 * 1 / (ftp * 3600) * 100
+	if math.Abs(s.Load.TSS-wantTSS) > 1e-9 {
+		t.Errorf("TSS = %.6f, want %.6f", s.Load.TSS, wantTSS)
+	}
+	if s.Load.TotalMS() != 39_000 {
+		t.Errorf("zone total = %d ms, want 39000", s.Load.TotalMS())
 	}
 }
 

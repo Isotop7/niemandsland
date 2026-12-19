@@ -317,7 +317,7 @@ func SummarizeWithFTP(r *Ride, id string, ftpW float64) (Summary, error) {
 		s.Calories = int(math.Round(float64(*s.AvgPower) * float64(timer) / 3600000))
 	}
 	s.Trace = buildTrace(samples)
-	s.Load = computeLoad(samples, timer, ftpW)
+	s.Load = computeLoad(samples, ftpW)
 	return s, nil
 }
 
