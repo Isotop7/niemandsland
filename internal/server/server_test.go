@@ -21,6 +21,7 @@ import (
 	"niemandsland/internal/fit"
 	"niemandsland/internal/fittest"
 	"niemandsland/internal/geo"
+	"niemandsland/internal/ride"
 	"niemandsland/internal/settings"
 	"niemandsland/internal/version"
 )
@@ -942,6 +943,67 @@ func postRide(t *testing.T, srv *httptest.Server, payload any) (*http.Response, 
 	}
 	t.Cleanup(func() { _ = resp.Body.Close() })
 	return resp, read(t, resp)
+}
+
+func TestRideSavesLoadFromSettingsFTP(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := newTestAppIn(t, dir)
+	set := settings.Defaults()
+	set.FTPW = 200
+	if body := read(t, do(t, srv, http.MethodPost, "/settings", url.Values{
+		"riderKg": {"75"}, "bikeKg": {"10"}, "maxGrade": {"10"},
+		"crr": {"0.004"}, "estPowerW": {"150"}, "ftpW": {"200"},
+		"brouterUrl": {set.BRouterURL},
+	})); !strings.Contains(body, "Settings saved.") {
+		t.Fatalf("settings save failed: %s", body)
+	}
+
+	// A ride long enough to clear the 30 s power minimum, all at 200 W.
+	payload := ridePayload()
+	var samples []map[string]any
+	for i := 0; i < 40; i++ {
+		samples = append(samples, map[string]any{
+			"ts": 1765560000000 + i*1000, "dist": i * 8.0, "power": 200,
+		})
+	}
+	payload["samples"] = samples
+	payload["events"] = []map[string]any{
+		{"ts": 1765560000000, "type": "start"},
+		{"ts": 1765560039000, "type": "stop"},
+	}
+	payload["timerMs"] = 39_000
+	payload["id"] = "20251212-172000-10ad"
+
+	resp, body := postRide(t, srv, payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("save: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	got := read(t, do(t, srv, http.MethodGet, "/rides/20251212-172000-10ad", nil))
+	if !strings.Contains(got, "Training load") || !strings.Contains(got, "Normalised power") || !strings.Contains(got, "Zone") {
+		t.Errorf("ride page lacks load section:\n%s", got)
+	}
+	// Read the persisted summary from the store directly.
+	st, err := ride.NewStore(filepath.Join(dir, "rides"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := st.GetSummary("20251212-172000-10ad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Load == nil {
+		t.Fatal("stored summary has no load")
+	}
+	if sum.Load.FTPW != 200 {
+		t.Errorf("FTP = %v, want 200 from settings", sum.Load.FTPW)
+	}
+	if math.Abs(sum.Load.NP-200) > 0.01 || math.Abs(sum.Load.IF-1) > 0.001 {
+		t.Errorf("NP = %v IF = %v, want 200 and 1", sum.Load.NP, sum.Load.IF)
+	}
+	hist := read(t, do(t, srv, http.MethodGet, "/history", nil))
+	if !strings.Contains(hist, "Training stress") || !strings.Contains(hist, `>TSS<`) {
+		t.Errorf("history page lacks TSS total or weekly column:\n%s", hist)
+	}
 }
 
 func TestRideLifecycle(t *testing.T) {
