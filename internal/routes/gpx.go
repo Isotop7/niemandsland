@@ -54,6 +54,15 @@ type gpxPoint struct {
 	Ele float64 `xml:"ele"`
 }
 
+// gpxReadPoint is the read side of a track point. Elevation is kept as text
+// so a blank or non-numeric <ele> from a consumer device becomes 0 instead
+// of failing the whole import.
+type gpxReadPoint struct {
+	Lat string `xml:"lat,attr"`
+	Lon string `xml:"lon,attr"`
+	Ele string `xml:"ele"`
+}
+
 // GPX renders the route as a GPX 1.1 track. The points keep their order and
 // carry latitude, longitude and elevation; the route name is XML-escaped.
 func (r *Route) GPX() ([]byte, error) {
@@ -165,7 +174,7 @@ func ParseGPX(r io.Reader) (ImportedGPX, error) {
 				if points > MaxGPXPoints {
 					return ImportedGPX{}, fmt.Errorf("the GPX file has more than %d points", MaxGPXPoints)
 				}
-				var pt gpxPoint
+				var pt gpxReadPoint
 				if err := dec.DecodeElement(&pt, &t); err != nil {
 					return ImportedGPX{}, fmt.Errorf("malformed GPX: %w", err)
 				}
@@ -178,13 +187,14 @@ func ParseGPX(r io.Reader) (ImportedGPX, error) {
 				if err != nil {
 					return ImportedGPX{}, fmt.Errorf("point %d has no valid longitude", points)
 				}
-				if math.IsNaN(pt.Ele) || math.IsInf(pt.Ele, 0) {
-					pt.Ele = 0
+				ele, err := strconv.ParseFloat(strings.TrimSpace(pt.Ele), 64)
+				if err != nil || math.IsNaN(ele) || math.IsInf(ele, 0) {
+					ele = 0
 				}
 				if err := geo.ValidateCoord(lat, lon); err != nil {
 					return ImportedGPX{}, fmt.Errorf("point %d: %w", points, err)
 				}
-				out.Coords = append(out.Coords, geo.Coord{Lat: lat, Lon: lon, Ele: pt.Ele})
+				out.Coords = append(out.Coords, geo.Coord{Lat: lat, Lon: lon, Ele: ele})
 			}
 		case xml.EndElement:
 			if len(stack) > 0 {
