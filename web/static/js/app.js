@@ -157,6 +157,7 @@
     trainer: function () { return BLE.connectTrainer(false); },
     hr: function () { return BLE.connectHR(); },
     csc: function () { return BLE.connectCSC(); },
+    power: function () { return BLE.connectPower(); },
     click: function () { return BLE.connectClick('click'); },
     'click-2': function () { return BLE.connectClick('click-2'); },
   };
@@ -1149,7 +1150,8 @@
     const d = BLE.devices;
     return BLE.capabilities().connected
       || (d.hr && d.hr.state === 'on')
-      || (d.csc && d.csc.state === 'on');
+      || (d.csc && d.csc.state === 'on')
+      || (d.power && d.power.state === 'on');
   }
   setInterval(function () {
     if (liveValues()) render();

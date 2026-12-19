@@ -63,7 +63,7 @@ Dark left to light right: the desktop ride view in both themes.
   - *ERG*: hold target power.
   - *Free*: hold resistance level, or follow one of two time-based grade profiles: *Rolling hills* (flat and climb blocks for set duration) and *Staged intervals* (flat, rising or pyramid, with optional warm-up and cool-down). Workout end by itself and is saved.
 - **Calibration**: spin down calibration in a collapsed Control section, only when the trainer advertises it (FTMS Spin Down Control 0x13, status 0x14). Last result is remembered per trainer in the browser.
-- **Sensors**: heart rate strap (Bluetooth HRS), optional cadence sensor (CSC). Every field the trainer sends is shown in the *Bluetooth data* panel, with raw packets under *Older packet views*.
+- **Sensors**: heart rate strap (Bluetooth HRS), optional cadence sensor (CSC), optional power meter (Cycling Power Service, 0x1818): when connected it is the recorded power source while the trainer still controls resistance. Heart rate RR intervals are recorded with the samples (200–3000 ms, up to 16 per second). Every field the trainer sends is shown in the *Bluetooth data* panel, with raw packets under *Older packet views*.
 - **Recording**: one sample per second. Ride end → server write FIT file; download it, upload to Strava.
 - **Map**: route on OpenStreetMap tiles, with start, finish, your position. The dark theme inverts the tile pane. Zoom set in metres (100 m up to 50 km, or whole route), stay there while map follow you.
 - **Time estimate**: route card show how long route take at power set in settings. Same power play the route at reference power.
@@ -74,7 +74,7 @@ Dark left to light right: the desktop ride view in both themes.
 
 - Go 1.27.5 or newer, or Docker. The server uses only the standard library.
 - Chromium-based browser on a computer or an Android phone: Chrome, Edge or Opera. Web Bluetooth does not exist in Firefox or Safari. On Linux it is still experimental: enable `chrome://flags/#enable-experimental-web-platform-features`.
-- Trainer with Bluetooth FTMS, plus a Bluetooth heart rate strap if you want heart rate in the recording.
+- Trainer with Bluetooth FTMS, plus a Bluetooth heart rate strap if you want heart rate in the recording. An optional Bluetooth power meter (Cycling Power Service) can supply the recorded power instead of the trainer.
 
 Go development tools (Node 22, ESLint, Playwright) are only needed for tests and the browser test; see [Development](docs/development.md).
 
