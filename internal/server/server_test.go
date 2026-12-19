@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"image/png"
 	"io"
 	"math"
 	"net/http"
@@ -288,6 +289,8 @@ func TestStaticFiles(t *testing.T) {
 		{"/static/vendor/bulma.min.css", 200, "text/css", "public, max-age=86400"},
 		{"/static/vendor/fonts/fira-sans-latin-400-normal.woff2", 200, "font", "public, max-age=86400"},
 		{"/static/favicon.svg", 200, "image/svg+xml", "no-cache"},
+		{"/static/manifest.webmanifest", 200, "application/manifest+json", "no-cache"},
+		{"/static/icons/icon-180.png", 200, "image/png", "no-cache"},
 		{"/static/../templates/layout.gohtml", 404, "", ""},
 		{"/static/nope.js", 404, "", ""},
 	}
@@ -332,7 +335,11 @@ func TestManifest(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/manifest+json") {
 		t.Errorf("Content-Type = %q", ct)
 	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("Cache-Control = %q, want no-cache", cc)
+	}
 	var manifest struct {
+		ID              string `json:"id"`
 		Name            string `json:"name"`
 		ShortName       string `json:"short_name"`
 		StartURL        string `json:"start_url"`
@@ -349,6 +356,9 @@ func TestManifest(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(body), &manifest); err != nil {
 		t.Fatalf("manifest is not valid JSON: %v\n%s", err, body)
+	}
+	if manifest.ID != "/" {
+		t.Errorf("id = %q, want /", manifest.ID)
 	}
 	if manifest.Name == "" || manifest.ShortName == "" {
 		t.Errorf("manifest name = %q, short name = %q", manifest.Name, manifest.ShortName)
@@ -367,7 +377,7 @@ func TestManifest(t *testing.T) {
 		if !strings.HasSuffix(icon.Sizes, "x192") && !strings.HasSuffix(icon.Sizes, "x512") {
 			t.Errorf("icon %q has sizes %q", icon.Src, icon.Sizes)
 		}
-		if icon.Type != "image/png" || icon.Purpose == "" {
+		if icon.Type != "image/png" || (icon.Purpose != "any" && icon.Purpose != "maskable") {
 			t.Errorf("icon %q has type %q and purpose %q", icon.Src, icon.Type, icon.Purpose)
 		}
 		sizes[icon.Sizes] = true
@@ -375,7 +385,10 @@ func TestManifest(t *testing.T) {
 	if !sizes["192x192"] || !sizes["512x512"] {
 		t.Errorf("manifest lacks a 192x192 or a 512x512 icon: %v", sizes)
 	}
-	// Every icon the manifest names must be served.
+	// Every icon the manifest names must be served as a PNG whose pixels match
+	// the declared size, and the manifest must offer an installable `any` icon
+	// plus a maskable one.
+	hasAny, hasMaskable := false, false
 	for _, icon := range manifest.Icons {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+icon.Src, nil)
 		if err != nil {
@@ -385,14 +398,32 @@ func TestManifest(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		read(t, iconResp)
+		iconBody := read(t, iconResp)
 		_ = iconResp.Body.Close()
 		if iconResp.StatusCode != http.StatusOK {
 			t.Errorf("icon %s: HTTP %d", icon.Src, iconResp.StatusCode)
+			continue
 		}
 		if ct := iconResp.Header.Get("Content-Type"); !strings.Contains(ct, "image/png") {
 			t.Errorf("icon %s: Content-Type %q", icon.Src, ct)
 		}
+		cfg, err := png.DecodeConfig(strings.NewReader(iconBody))
+		if err != nil {
+			t.Errorf("icon %s is not a PNG: %v", icon.Src, err)
+			continue
+		}
+		if want := fmt.Sprintf("%dx%d", cfg.Width, cfg.Height); want != icon.Sizes {
+			t.Errorf("icon %s is %s, manifest says %q", icon.Src, want, icon.Sizes)
+		}
+		if icon.Purpose == "any" && (icon.Sizes == "192x192" || icon.Sizes == "512x512") {
+			hasAny = true
+		}
+		if icon.Purpose == "maskable" && icon.Sizes == "512x512" {
+			hasMaskable = true
+		}
+	}
+	if !hasAny || !hasMaskable {
+		t.Errorf("manifest needs an `any` 192/512 icon and a maskable 512 icon: any=%v maskable=%v", hasAny, hasMaskable)
 	}
 }
 
