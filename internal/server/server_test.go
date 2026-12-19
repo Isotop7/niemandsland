@@ -1126,7 +1126,7 @@ func TestRidesExportZip(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/zip" {
 		t.Fatalf("HTTP %d, %q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-	if got := resp.Header.Get("Content-Disposition"); got != `attachment; filename="niemandsland-rides.zip"` {
+	if got := resp.Header.Get("Content-Disposition"); got != `attachment; filename="niemandsland-backup.zip"` {
 		t.Errorf("Content-Disposition = %q", got)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -1145,8 +1145,15 @@ func TestRidesExportZip(t *testing.T) {
 		}
 		files[f.Name] = b
 	}
-	if len(files) != 4 {
-		t.Fatalf("zip holds %d files, want 4: %v", len(files), files)
+	if len(files) != 8 {
+		t.Fatalf("zip holds %d entries, want 8 (manifest, 2 rides x FIT/summary/trace, settings)", len(files))
+	}
+	var manifest struct {
+		Format  string `json:"format"`
+		Version int    `json:"version"`
+	}
+	if err := json.Unmarshal(files["manifest.json"], &manifest); err != nil || manifest.Format != "niemandsland-backup" || manifest.Version != 1 {
+		t.Errorf("manifest.json = %s, %v", files["manifest.json"], err)
 	}
 	for i := 0; i < 2; i++ {
 		id := fmt.Sprintf("20251212-17200%d-abc1", i)
