@@ -167,8 +167,10 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /partials/routes", s.handleRoutesList)
 	mux.HandleFunc("GET /partials/route-empty", s.handleRouteEmpty)
 	mux.HandleFunc("POST /routes", s.handleRouteCreate)
+	mux.HandleFunc("POST /routes/import", s.handleRouteImport)
 	mux.HandleFunc("GET /routes/{id}", s.handleRouteGet)
 	mux.HandleFunc("PATCH /routes/{id}", s.handleRouteRename)
+	mux.HandleFunc("POST /routes/{id}/reverse", s.handleRouteReverse)
 	mux.HandleFunc("GET /routes/{id}/gpx", s.handleRouteGPX)
 	mux.HandleFunc("DELETE /routes/{id}", s.handleRouteDelete)
 
@@ -232,6 +234,12 @@ type routeRow struct {
 	Error    string
 }
 
+// routeImportData is the GPX import form with the error of a rejected
+// upload; the form is rendered again so the rider can pick another file.
+type routeImportData struct {
+	Error string
+}
+
 type rideRow struct {
 	ride.Summary
 	Editing  bool
@@ -290,6 +298,7 @@ type pageData struct {
 	Theme           string
 	Profiles        []profileOption
 	RoutesList      routesListData
+	RouteImport     routeImportData
 	RidesList       ridesListData
 	WorkoutsList    workoutsListData
 	SettingsForm    settingsFormData
@@ -1027,6 +1036,103 @@ func (s *Server) handleRouteDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.render(w, "routes_list", s.routesList(false))
+}
+
+// handleRouteImport accepts a GPX upload, resamples it locally (no routing
+// service is contacted) and saves the result as a new route. A rejected
+// upload re-renders the import form in place with a message, so the file
+// picker stays usable.
+func (s *Server) handleRouteImport(w http.ResponseWriter, r *http.Request) {
+	if !requireHTMX(w, r) {
+		return
+	}
+	reject := func(message string) {
+		w.Header().Set("HX-Retarget", "#route-import")
+		s.render(w, "route_import", routeImportData{Error: message})
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, routes.MaxGPXBytes+64<<10)
+	//nolint:gosec // G120: the body is capped by MaxBytesReader above and the memory limit is set.
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			reject("The GPX file is too large.")
+			return
+		}
+		reject("The upload could not be read. Pick a GPX file and try again.")
+		return
+	}
+	defer func() { _ = r.MultipartForm.RemoveAll() }()
+
+	file, _, err := r.FormFile("gpx")
+	if err != nil {
+		reject("Pick a GPX file to import.")
+		return
+	}
+	defer func() { _ = file.Close() }()
+
+	parsed, err := routes.ParseGPX(file)
+	if err != nil {
+		s.log.Printf("import GPX: %v", err)
+		if errors.Is(err, routes.ErrNotGPX) {
+			reject("That file is not a GPX track.")
+			return
+		}
+		reject("The GPX file could not be used. " + sentence(err.Error()))
+		return
+	}
+	prof, err := geo.BuildProfile(parsed.Coords)
+	if err != nil {
+		s.log.Printf("import GPX: build profile: %v", err)
+		reject("The GPX track is too short to ride.")
+		return
+	}
+	first := parsed.Coords[0]
+	last := parsed.Coords[len(parsed.Coords)-1]
+	route := routes.New(parsed.Name, "trekking",
+		geo.Place{Label: "Start", Lat: first.Lat, Lon: first.Lon},
+		geo.Place{Label: "Finish", Lat: last.Lat, Lon: last.Lon},
+		nil, prof)
+	if err := s.routes.Save(route); err != nil {
+		if !fsutil.Installed(err) {
+			s.log.Printf("save imported route: %v", err)
+			reject("The route could not be saved.")
+			return
+		}
+		s.log.Printf("save imported route: installed without durable sync: %v", err)
+	}
+	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, s.routesList(true)))
+}
+
+// handleRouteReverse saves a reversed copy of a stored route and returns
+// it as the active card. The original route is not touched.
+func (s *Server) handleRouteReverse(w http.ResponseWriter, r *http.Request) {
+	if !requireHTMX(w, r) {
+		return
+	}
+	route, err := s.routes.Get(r.PathValue("id"))
+	if err != nil {
+		if !errors.Is(err, routes.ErrNotFound) {
+			s.log.Printf("reverse route: %v", err)
+		}
+		w.WriteHeader(http.StatusNotFound)
+		s.render(w, "route_error", errorData{Message: "That route no longer exists."})
+		return
+	}
+	rev, err := route.Reversed()
+	if err != nil {
+		s.log.Printf("reverse route %s: %v", route.ID, err)
+		s.render(w, "route_error", errorData{Message: "The route could not be reversed."})
+		return
+	}
+	if err := s.routes.Save(rev); err != nil {
+		if !fsutil.Installed(err) {
+			s.log.Printf("save reversed route: %v", err)
+			s.render(w, "route_error", errorData{Message: "The reversed route could not be saved."})
+			return
+		}
+		s.log.Printf("save reversed route: installed without durable sync: %v", err)
+	}
+	s.render(w, "route_card", newRouteCardData(rev, rev.ClientJSON(), true, s.routesList(true)))
 }
 
 func (s *Server) handleGeocode(w http.ResponseWriter, r *http.Request) {

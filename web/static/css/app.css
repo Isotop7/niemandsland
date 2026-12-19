@@ -2392,6 +2392,33 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   margin-bottom: 8px;
 }
 
+/* GPX import sits above the saved-routes list in the routes sheet. */
+.import-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.import-form .label {
+  margin: 0;
+  font-size: 13px;
+}
+
+.import-form input[type="file"] {
+  flex: 1 1 160px;
+  min-width: 44px;
+  min-height: 44px;
+  padding-block: 8px;
+  font-size: 13px;
+}
+
+.import-form .help {
+  flex-basis: 100%;
+  margin: 0;
+}
+
 /* --- raw Bluetooth view --------------------------------------------------- */
 
 .raw summary {
