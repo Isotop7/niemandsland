@@ -1196,7 +1196,8 @@ func (s *Server) handleRideCreate(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, sentence(err.Error()))
 		return
 	}
-	sum, err := s.rides.Save(&payload)
+	set, _ := s.loadSettings()
+	sum, err := s.rides.SaveWithFTP(&payload, set.FTPW)
 	if errors.Is(err, ride.ErrExists) {
 		// The browser chose the ID and is retrying a save that already
 		// succeeded. Answer with the stored ride, so a lost response costs
@@ -1208,7 +1209,7 @@ func (s *Server) handleRideCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		payload.ID = ""
-		sum, err = s.rides.Save(&payload)
+		sum, err = s.rides.SaveWithFTP(&payload, set.FTPW)
 	}
 	if err != nil {
 		if fsutil.Installed(err) {

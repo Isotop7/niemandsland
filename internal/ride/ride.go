@@ -111,6 +111,9 @@ type Summary struct {
 	RouteName  string    `json:"routeName,omitempty"`
 	Samples    int       `json:"samples"`
 	FITFile    string    `json:"fitFile"`
+	// Load is the training load of the ride. It is nil when the ride
+	// recorded too little power data to say anything.
+	Load *Load `json:"load,omitempty"`
 	// Trace is loaded by Get and Summarize; listings leave it nil so they
 	// never decode sample arrays for rides they only show as rows.
 	Trace *Trace `json:"-"`
@@ -250,6 +253,12 @@ func inRange(v, lo, hi float64) bool {
 
 // Summarize validates the ride and derives its statistics.
 func Summarize(r *Ride, id string) (Summary, error) {
+	return SummarizeWithFTP(r, id, 0)
+}
+
+// SummarizeWithFTP is Summarize with the rider's FTP, which adds the
+// training load. An FTP of zero leaves the load nil.
+func SummarizeWithFTP(r *Ride, id string, ftpW float64) (Summary, error) {
 	if err := Validate(r); err != nil {
 		return Summary{}, err
 	}
@@ -308,6 +317,7 @@ func Summarize(r *Ride, id string) (Summary, error) {
 		s.Calories = int(math.Round(float64(*s.AvgPower) * float64(timer) / 3600000))
 	}
 	s.Trace = buildTrace(samples)
+	s.Load = computeLoad(samples, timer, ftpW)
 	return s, nil
 }
 
