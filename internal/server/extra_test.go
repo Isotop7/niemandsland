@@ -436,11 +436,13 @@ func TestRouteBestEfforts(t *testing.T) {
 		t.Errorf("short ride must not be linked as a best effort:\n%s", list)
 	}
 
-	// A ride covering the route length sets the best time and power.
-	fullID := rideForRoute(t, srv, routeID, 1000, 9000, 200)
+	// A fast ride and a slower, stronger ride set the best time and power.
+	fullID := rideForRoute(t, srv, routeID, 1000, 8000, 200)
+	powerID := rideForRoute(t, srv, routeID, 1000, 9000, 320)
 	list = read(t, do(t, srv, http.MethodGet, "/partials/routes", nil))
 	for _, want := range []string{
-		"Best time 0:09", "best power 200 W", `href="/rides/` + fullID + `"`,
+		"Best time 0:08", "best power 320 W",
+		`href="/rides/` + fullID + `"`,
 	} {
 		if !strings.Contains(list, want) {
 			t.Errorf("route list lacks %q:\n%s", want, list)
@@ -451,7 +453,8 @@ func TestRouteBestEfforts(t *testing.T) {
 	}
 	card = read(t, do(t, srv, http.MethodGet, "/routes/"+routeID, nil))
 	for _, want := range []string{
-		"Best time", "0:09", "200 W", `href="/rides/` + fullID + `"`,
+		"Best time", "0:08", "320 W",
+		`href="/rides/` + fullID + `"`, `href="/rides/` + powerID + `"`,
 	} {
 		if !strings.Contains(card, want) {
 			t.Errorf("route card lacks %q:\n%s", want, card)
