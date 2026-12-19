@@ -127,11 +127,13 @@ function fakeTrainer() {
 // Load ble.js against a fake navigator. The control code reads FTMS,
 // navigator.bluetooth and the timers from globalThis at call time. A list
 // of fakes hands out one device per chooser open, in order.
+let lastRequest = null;
 function loadBLE(fake) {
   delete require.cache[BLE_FILE];
   delete globalThis.BLE;
   globalThis.FTMS = FTMS;
   globalThis.Click = Click;
+  lastRequest = null;
   const queue = Array.isArray(fake) ? fake.slice() : [fake];
   const next = function () {
     const f = queue.length > 1 ? queue.shift() : queue[0];
@@ -143,7 +145,10 @@ function loadBLE(fake) {
     configurable: true,
     value: {
       bluetooth: {
-        requestDevice() { return Promise.resolve(next()); },
+        requestDevice(options) {
+          lastRequest = options;
+          return Promise.resolve(next());
+        },
       },
     },
   });
@@ -756,6 +761,105 @@ test('two Click pucks connect as separate slots and report their own presses', a
     first.state.emit(CLICK_V2_IDLE);
     first.state.emit(CLICK_V2_PLUS);
     assert.equal(presses[presses.length - 1], 'plus@click');
+  } finally {
+    cleanupBLE();
+  }
+});
+
+// One cycling power meter (service 0x1818) serving a single measurement
+// characteristic, with an optional battery service.
+function fakePower(options) {
+  const opts = options || {};
+  const chars = {};
+  chars[FTMS.CHAR.POWER_MEASUREMENT] = fakeChar(FTMS.CHAR.POWER_MEASUREMENT);
+  const battery = opts.battery;
+  const batteryChar = fakeChar(FTMS.CHAR.BATTERY_LEVEL);
+  batteryChar.readValue = function () {
+    if (battery == null) return Promise.reject(new Error('not supported'));
+    return Promise.resolve(new DataView(Uint8Array.from([battery]).buffer));
+  };
+  const service = {
+    getCharacteristic(uuid) {
+      const ch = chars[uuid];
+      return ch ? Promise.resolve(ch) : Promise.reject(new Error('characteristic not found: ' + uuid));
+    },
+  };
+  const server = {
+    connected: true,
+    failConnect: false,
+    getPrimaryService(uuid) {
+      if (uuid === FTMS.SERVICE.POWER) return Promise.resolve(service);
+      if (uuid === FTMS.SERVICE.BATTERY && battery != null) {
+        return Promise.resolve({
+          getCharacteristic() { return Promise.resolve(batteryChar); },
+        });
+      }
+      const err = new Error('service not found');
+      err.name = 'NotFoundError';
+      return Promise.reject(err);
+    },
+    disconnect() { this.connected = false; },
+  };
+  const gatt = {
+    connectCalls: 0,
+    connect() {
+      this.connectCalls += 1;
+      if (server.failConnect) return Promise.reject(new Error('Connection failed'));
+      server.connected = true;
+      return Promise.resolve(server);
+    },
+  };
+  const listeners = {};
+  const device = {
+    name: 'Fake power meter',
+    gatt: gatt,
+    addEventListener(evt, fn) {
+      (listeners[evt] = listeners[evt] || []).push(fn);
+    },
+    removeEventListener(evt, fn) {
+      const list = listeners[evt] || [];
+      const i = list.indexOf(fn);
+      if (i >= 0) list.splice(i, 1);
+    },
+    dispatch(evt) {
+      (listeners[evt] || []).forEach(function (fn) { fn({ target: device }); });
+    },
+  };
+  return {
+    device: device,
+    server: server,
+    measurement: chars[FTMS.CHAR.POWER_MEASUREMENT],
+  };
+}
+
+test('a cycling power meter connects, reports power and falls off on disconnect', async () => {
+  const meter = fakePower({ battery: 73 });
+  const BLE = loadBLE(meter);
+  const readings = [];
+  try {
+    BLE.on('power', function (e) { readings.push(e.power); });
+    await BLE.connectPower();
+    assert.deepEqual(
+      lastRequest && lastRequest.filters.length ? lastRequest.filters[0].services : [],
+      [FTMS.SERVICE.POWER],
+      'the chooser asks for the cycling power service'
+    );
+    assert.equal(BLE.devices.power.state, 'on');
+    assert.equal(BLE.devices.power.info.battery, 73);
+    assert.equal(meter.measurement.notifications, true);
+
+    // 250 W with no optional fields, then 310 W with crank revolution data.
+    meter.measurement.emit([0x00, 0x00, 0xfa, 0x00]);
+    meter.measurement.emit([0x20, 0x00, 0x36, 0x01, 0x0a, 0x00, 0x00, 0x08]);
+    assert.deepEqual(readings, [250, 310]);
+
+    // A malformed notification is ignored rather than reported as power.
+    meter.measurement.emit([0x00, 0x00]);
+    assert.deepEqual(readings, [250, 310]);
+
+    BLE.disconnect('power');
+    assert.equal(BLE.devices.power.state, 'off');
+    assert.equal(meter.server.connected, false);
   } finally {
     cleanupBLE();
   }

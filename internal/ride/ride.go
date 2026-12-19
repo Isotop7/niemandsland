@@ -16,6 +16,11 @@ import (
 const (
 	MaxSamples = 200_000
 	MaxSpanMS  = 7 * 24 * 3600 * 1000
+	// RR intervals are inter-beat times: 200 ms to 3000 ms admits every
+	// plausible heart rate, and a sample carries at most this many.
+	MinRRMS     = 200
+	MaxRRMS     = 3000
+	MaxRRSample = 16
 	// minStartMS is 2020-01-01T00:00:00Z; anything older is a broken clock.
 	minStartMS = 1577836800000
 	// maxStartMS keeps a ride inside the 32-bit FIT timestamp range: a later
@@ -35,6 +40,7 @@ type Sample struct {
 	Power   *int     `json:"power,omitempty"`   // watts
 	Cadence *int     `json:"cadence,omitempty"` // revolutions per minute
 	HR      *int     `json:"hr,omitempty"`      // beats per minute
+	RR      []int    `json:"rr,omitempty"`      // RR intervals in milliseconds
 	Grade   *float64 `json:"grade,omitempty"`   // percent
 	Energy  *int     `json:"energy,omitempty"`  // kilocalories, cumulative
 }
@@ -188,6 +194,14 @@ func Validate(r *Ride) error {
 		}
 		if s.HR != nil && (*s.HR < 0 || *s.HR > 300) {
 			return fmt.Errorf("%s: heart rate out of range", where)
+		}
+		if len(s.RR) > MaxRRSample {
+			return fmt.Errorf("%s: %d RR intervals, the limit is %d", where, len(s.RR), MaxRRSample)
+		}
+		for _, rr := range s.RR {
+			if rr < MinRRMS || rr > MaxRRMS {
+				return fmt.Errorf("%s: RR interval out of range", where)
+			}
 		}
 		if s.Energy != nil && (*s.Energy < 0 || *s.Energy > 100000) {
 			return fmt.Errorf("%s: energy out of range", where)

@@ -1,8 +1,8 @@
 /*
- * Web Bluetooth layer: the trainer (FTMS), a heart rate strap and an
- * optional cadence sensor. Everything protocol-level lives in ftms.js;
- * this file owns the GATT connections, the control point write queue and
- * reconnection.
+ * Web Bluetooth layer: the trainer (FTMS), a heart rate strap, an
+ * optional cadence sensor and an optional power meter. Everything
+ * protocol-level lives in ftms.js; this file owns the GATT connections,
+ * the control point write queue and reconnection.
  */
 (function (root) {
   'use strict';
@@ -76,6 +76,7 @@
     trainer: blank('trainer', 'Trainer'),
     hr: blank('hr', 'Heart rate'),
     csc: blank('csc', 'Cadence'),
+    power: blank('power', 'Power meter'),
     // Two Click slots: each puck is its own GATT link. The kind doubles as
     // the chip id (dev-click, dev-click-2) and travels in the click event.
     click: blank('click', 'Click'),
@@ -290,6 +291,14 @@
     const cadence = FTMS.crankCadence(lastCSC, data);
     lastCSC = data;
     emit('csc', { data: data, cadence: cadence, at: Date.now() });
+  }
+
+  function onPower(event) {
+    const value = event.target.value;
+    const data = FTMS.parseCyclingPower(value);
+    trace('power', 'rx', value, data ? 'cycling power' : 'cycling power: parse failed', data);
+    if (!data) return;
+    emit('power', { data: data, power: data.power, raw: FTMS.hex(value), at: Date.now() });
   }
 
   // --- Zwift Click ---------------------------------------------------------
@@ -729,6 +738,39 @@
     }
   }
 
+  async function openPower(d, gen) {
+    setState(d, 'connecting', 'Connecting…');
+    let server = null;
+    try {
+      server = await d.device.gatt.connect();
+      ensureCurrent(d, gen);
+      trace('connect', '', null, 'gatt connected', { device: d.device.name || '' });
+      d.server = server;
+      const cps = await server.getPrimaryService(FTMS.SERVICE.POWER);
+      ensureCurrent(d, gen);
+      const chars = {};
+      chars.measurement = await subscribe(cps, FTMS.CHAR.POWER_MEASUREMENT, withGen(d, gen, onPower), true, 'cycling power measurement');
+      ensureCurrent(d, gen);
+      const battery = await readOptional(server, FTMS.SERVICE.BATTERY, FTMS.CHAR.BATTERY_LEVEL, 'battery level');
+      ensureCurrent(d, gen);
+      const info = {};
+      if (battery && battery.byteLength >= 1) info.battery = battery.getUint8(0);
+      d.chars = chars;
+      d.info = info;
+      d.attempts = 0;
+      clearTimeout(d.timer);
+      d.timer = null;
+      setState(d, 'on', d.device.name || 'Connected');
+    } catch (err) {
+      if (d.server === server) {
+        d.chars = {};
+        d.server = null;
+      }
+      if (server && server.connected) server.disconnect();
+      throw err;
+    }
+  }
+
   // --- Zwift Click connection ----------------------------------------------
 
   async function openClick(d, gen) {
@@ -807,6 +849,7 @@
     if (d.kind === 'trainer') await openTrainer(d, gen);
     else if (d.kind === 'hr') await openHR(d, gen);
     else if (d.kind === 'csc') await openCSC(d, gen);
+    else if (d.kind === 'power') await openPower(d, gen);
     else await openClick(d, gen);
   }
 
@@ -902,6 +945,13 @@
       filters: [{ services: [FTMS.SERVICE.CSC] }],
       optionalServices: [FTMS.SERVICE.BATTERY],
     }, 'requestDevice cadence');
+  }
+
+  function connectPower() {
+    return manualConnect(devices.power, {
+      filters: [{ services: [FTMS.SERVICE.POWER] }],
+      optionalServices: [FTMS.SERVICE.BATTERY],
+    }, 'requestDevice power meter');
   }
 
   function clickOptions() {
@@ -1054,6 +1104,7 @@
     connectTrainer: connectTrainer,
     connectHR: connectHR,
     connectCSC: connectCSC,
+    connectPower: connectPower,
     connectClick: connectClick,
     disconnect: disconnect,
   };

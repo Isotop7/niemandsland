@@ -314,6 +314,16 @@ func TestValidate(t *testing.T) {
 		{"power out of range", func(r *Ride) { r.Samples[0].Power = iptr(9000) }, "power out of range"},
 		{"cadence out of range", func(r *Ride) { r.Samples[0].Cadence = iptr(400) }, "cadence out of range"},
 		{"heart rate out of range", func(r *Ride) { r.Samples[0].HR = iptr(400) }, "heart rate out of range"},
+		{"rr below range", func(r *Ride) { r.Samples[0].RR = []int{100} }, "RR interval out of range"},
+		{"rr above range", func(r *Ride) { r.Samples[0].RR = []int{3500} }, "RR interval out of range"},
+		{"rr negative", func(r *Ride) { r.Samples[0].RR = []int{-800} }, "RR interval out of range"},
+		{"rr zero", func(r *Ride) { r.Samples[0].RR = []int{0} }, "RR interval out of range"},
+		{"too many rr", func(r *Ride) {
+			r.Samples[0].RR = make([]int, MaxRRSample+1)
+			for i := range r.Samples[0].RR {
+				r.Samples[0].RR[i] = 800
+			}
+		}, "the limit is"},
 		{"energy out of range", func(r *Ride) { r.Samples[0].Energy = iptr(-1) }, "energy out of range"},
 		{"span too long", func(r *Ride) { r.Samples[9].TS = baseMS + MaxSpanMS + 1 }, "the limit is"},
 		{"timer longer than span", func(r *Ride) { r.TimerMS = 20_000 }, "moving time"},
@@ -346,6 +356,55 @@ func TestValidateAcceptsSingleSample(t *testing.T) {
 	r := &Ride{TimerMS: 1000, Samples: []Sample{{TS: baseMS, Dist: 0}}}
 	if err := Validate(r); err != nil {
 		t.Errorf("single sample ride rejected: %v", err)
+	}
+}
+
+func TestValidateRRIntervals(t *testing.T) {
+	// The plausibility bounds and the per-sample count limit are inclusive.
+	r := sampleRide()
+	r.Samples[0].RR = []int{MinRRMS, MaxRRMS}
+	r.Samples[1].RR = make([]int, MaxRRSample)
+	for i := range r.Samples[1].RR {
+		r.Samples[1].RR[i] = 800
+	}
+	if err := Validate(r); err != nil {
+		t.Errorf("valid RR intervals rejected: %v", err)
+	}
+	// A ride saved without RR intervals still validates and serialises
+	// without the field.
+	for i := range r.Samples {
+		r.Samples[i].RR = nil
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), `"rr"`) {
+		t.Error("a ride without RR intervals must not carry an rr field")
+	}
+}
+
+func TestSampleRideWithRROundTrips(t *testing.T) {
+	r := sampleRide()
+	r.Samples[2].RR = []int{810, 795, 820}
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// RR intervals are recorded, not analysed: the summary is unchanged.
+	if s.Samples != 10 || s.AvgHR == nil || *s.AvgHR != 142 {
+		t.Errorf("summary changed by RR: %+v", s)
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back Ride
+	if err := json.Unmarshal(data, &back); err != nil {
+		t.Fatal(err)
+	}
+	if len(back.Samples[2].RR) != 3 || back.Samples[2].RR[0] != 810 || back.Samples[2].RR[2] != 820 {
+		t.Errorf("rr round trip = %v", back.Samples[2].RR)
 	}
 }
 

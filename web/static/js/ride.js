@@ -69,7 +69,15 @@
     resistance: null,
     strapHr: null, // bpm from the heart rate strap
     sensorCadence: null, // rpm from a cadence sensor
+    sensorPower: null, // W from a power meter
+    sensorPowerAt: null, // when the power meter reported
   };
+
+  // RR intervals (ms) from the heart rate strap since the last sample.
+  const RR_MIN_MS = 200;
+  const RR_MAX_MS = 3000;
+  const RR_MAX = 16;
+  let rrPending = [];
 
   function fresh(at, now) {
     return at != null && (now == null ? Date.now() : now) - at <= SENSOR_STALE_MS;
@@ -178,6 +186,14 @@
     return live.cadence != null ? live.cadence : live.sensorCadence;
   }
 
+  // A connected power meter is the recorded power source; the trainer's
+  // reading is the fallback when it is absent or has gone quiet.
+  function currentPower(now) {
+    if (live.sensorPower != null && fresh(live.sensorPowerAt, now)) return live.sensorPower;
+    if (live.power != null && fresh(live.powerAt, now)) return live.power;
+    return null;
+  }
+
   // Speed of the reference playback: the grade at the current position and a
   // fixed power, with the same clamp as the route estimate.
   function referenceSpeed() {
@@ -196,9 +212,10 @@
     // A stale reading is absent: the trainer stopped notifying, so the
     // distance must not keep growing at the last speed.
     if (live.speed != null && fresh(live.speedAt)) return live.speed / 3.6;
-    if (live.power != null && live.power > 0 && fresh(live.powerAt)) {
+    const power = currentPower();
+    if (power != null && power > 0) {
       const grade = targetGrade() || 0;
-      return SIM.virtualSpeed(live.power, grade, settings.riderKg + settings.bikeKg, settings.crr, settings.cw);
+      return SIM.virtualSpeed(power, grade, settings.riderKg + settings.bikeKg, settings.crr, settings.cw);
     }
     return 0;
   }
@@ -286,14 +303,15 @@
       s.power = Math.round(state.refPowerW);
     } else {
       const speedFresh = live.speed != null && fresh(live.speedAt, ts);
-      const powerFresh = live.power != null && fresh(live.powerAt, ts);
-      if (speedFresh || powerFresh) s.speed = round(currentSpeed(), 3);
-      if (powerFresh) s.power = Math.round(live.power);
+      const power = currentPower(ts);
+      if (speedFresh || power != null) s.speed = round(currentSpeed(), 3);
+      if (power != null) s.power = Math.round(power);
     }
     const cadence = currentCadence();
     if (cadence != null) s.cadence = Math.round(cadence);
     const hr = currentHr();
     if (hr != null) s.hr = Math.round(hr);
+    if (rrPending.length) s.rr = rrPending.splice(0, rrPending.length);
     if (!isReference() && live.energy != null) s.energy = live.energy;
     state.samples.push(s);
     SIM.addSample(state.stats, s);
@@ -667,6 +685,7 @@
     state.lastSampleAt = 0;
     state.lastControlAt = 0;
     state.lastAutosaveAt = 0;
+    rrPending = [];
     state.finishReason = null;
     state.summary = null;
   }
@@ -1125,8 +1144,7 @@
         // A reference ride shows what the simulation produces, not a trainer
         // reading, and nothing before it starts. A stale trainer reading is
         // shown as absent, like the distance treats it.
-        power: reference ? (riding ? state.refPowerW : null)
-          : (live.power != null && fresh(live.powerAt) ? live.power : null),
+        power: reference ? (riding ? state.refPowerW : null) : currentPower(),
         hr: currentHr(),
         cadence: currentCadence(),
         speed: reference
@@ -1169,10 +1187,24 @@
 
   BLE.on('hr', function (e) {
     live.strapHr = e.data.heartRate;
+    // RR intervals are recorded with the next sample, so beats from a pause
+    // do not leak into a resumed ride.
+    if (state.status !== 'running' || !Array.isArray(e.data.rr)) return;
+    for (let i = 0; i < e.data.rr.length; i++) {
+      const ms = Math.round(e.data.rr[i] * 1000);
+      if (ms >= RR_MIN_MS && ms <= RR_MAX_MS && rrPending.length < RR_MAX) rrPending.push(ms);
+    }
   });
 
   BLE.on('csc', function (e) {
     if (e.cadence != null) live.sensorCadence = e.cadence;
+  });
+
+  BLE.on('power', function (e) {
+    if (e.power != null) {
+      live.sensorPower = e.power;
+      live.sensorPowerAt = Date.now();
+    }
   });
 
   BLE.on('control', function (e) {
@@ -1205,8 +1237,12 @@
       }
     } else if (e.kind === 'hr') {
       live.strapHr = null;
+      rrPending = [];
     } else if (e.kind === 'csc') {
       live.sensorCadence = null;
+    } else if (e.kind === 'power') {
+      live.sensorPower = null;
+      live.sensorPowerAt = null;
     }
   });
 

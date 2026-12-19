@@ -17,6 +17,8 @@ data/
   rides/<id>.fit         FIT file
 ```
 
+A ride sample in the posted JSON may carry `rr`, an array of heart rate RR intervals in milliseconds (200 to 3000 ms, at most 16 per sample). Older rides without it stay readable; the field is validated and kept in the upload only, not written to the summary, trace or FIT file.
+
 Certificate about to expire replaced on next start.
 
 ## Project layout

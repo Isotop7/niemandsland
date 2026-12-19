@@ -1208,6 +1208,92 @@ test('start and resume need trainer control and report its loss once', () => {
   }
 });
 
+test('a connected power meter is the recorded power source and the trainer stays in control', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(route(3000));
+    h.Ride.start();
+    h.emit('bike', { data: { present: { speed: true, power: true }, speed: 36, power: 200 } });
+    h.emit('power', { power: 260 });
+    h.advance(1000);
+    let last = h.Ride.getState();
+    assert.equal(last.live.power, 260);
+    assert.equal(h.Ride.getSamples()[1].power, 260);
+    // The grade is still driven by the trainer.
+    assert.ok(h.controls.some(function (c) { return c.kind === 'sim'; }), 'the trainer still receives the grade');
+
+    // A power meter drop falls back to the trainer reading.
+    h.emit('device', { kind: 'power', state: 'off' });
+    assert.equal(h.Ride.getState().live.power, 200);
+    h.advance(1000);
+    last = h.Ride.getState();
+    assert.equal(h.Ride.getSamples()[2].power, 200);
+
+    // A power meter that goes quiet is stale too: the trainer wins again.
+    h.emit('power', { power: 300 });
+    h.advance(1000);
+    assert.equal(h.Ride.getSamples()[3].power, 300);
+    for (let i = 0; i < 5; i++) {
+      h.emit('bike', { data: { present: { speed: true, power: true }, speed: 36, power: 210 } });
+      h.advance(1000);
+    }
+    assert.equal(h.Ride.getSamples()[h.Ride.getSamples().length - 1].power, 210);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a power meter does not change a reference ride', () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(1000));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    h.emit('power', { power: 400 });
+    h.advance(2000);
+    const s = h.Ride.getState();
+    assert.equal(s.live.power, 150);
+    assert.equal(h.Ride.getSamples()[1].power, 150);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('RR intervals from the HR strap are carried into the recorded sample', () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(1000));
+    h.Ride.setSource('reference');
+    // Beats before the ride is running are not recorded.
+    h.emit('hr', { data: { heartRate: 120, rr: [0.5] } });
+    h.Ride.start();
+    h.advance(1000);
+    assert.equal(h.Ride.getSamples()[1].rr, undefined);
+
+    // 0.8 s and 0.859375 s become 800 ms and 859 ms; an implausible beat is
+    // dropped and a burst is bounded to sixteen intervals.
+    h.emit('hr', { data: { heartRate: 140, rr: [0.8, 0.859375, 0.05, 4] } });
+    h.advance(1000);
+    assert.deepEqual(h.Ride.getSamples()[2].rr, [800, 859]);
+
+    const burst = [];
+    for (let i = 0; i < 20; i++) burst.push(0.85);
+    h.emit('hr', { data: { heartRate: 141, rr: burst } });
+    h.advance(1000);
+    assert.equal(h.Ride.getSamples()[3].rr.length, 16);
+
+    // The next sample without a beat carries no rr field; the autosave keeps
+    // the recorded intervals.
+    h.advance(1000);
+    assert.equal(h.Ride.getSamples()[4].rr, undefined);
+    h.Ride.pause();
+    const saved = JSON.parse(h.store.get(AUTOSAVE_KEY));
+    assert.deepEqual(saved.samples[2].rr, [800, 859]);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test('a response body that never arrives times out', async () => {
   const h = loadRide({ bodyHang: true });
   try {
