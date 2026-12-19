@@ -147,6 +147,48 @@ func TestNewClimb(t *testing.T) {
 	}
 }
 
+func TestNewWithUnitsImperial(t *testing.T) {
+	p := profile(t, 7000, 350, func(d float64) float64 { return 110 + d*0.06 })
+	metric := NewWithUnits(p, "metric")
+	imperial := NewWithUnits(p, "imperial")
+
+	if len(imperial.Ticks) < 3 || len(imperial.Ticks) > 10 {
+		t.Fatalf("imperial ticks = %d", len(imperial.Ticks))
+	}
+	last := imperial.Ticks[len(imperial.Ticks)-1].Label
+	if !strings.HasSuffix(last, " mi") {
+		t.Errorf("last imperial tick = %q, want a mile label", last)
+	}
+	if !strings.HasSuffix(metric.Ticks[len(metric.Ticks)-1].Label, " km") {
+		t.Errorf("last metric tick = %q, want a km label", metric.Ticks[len(metric.Ticks)-1].Label)
+	}
+	if imperial.Ticks[0].X != PlotX0 {
+		t.Errorf("first distance tick must sit at the plot start: %+v", imperial.Ticks)
+	}
+	for _, tk := range imperial.Ticks {
+		if tk.X < PlotX0-0.01 || tk.X > PlotX1+0.01 {
+			t.Errorf("tick %q at x=%.1f, outside the plot", tk.Label, tk.X)
+		}
+	}
+	// The elevation grid keeps its round numbers in the display unit and
+	// the same top-to-bottom order.
+	for i, g := range imperial.Grid {
+		if g.Y < PlotY0-0.01 || g.Y > PlotY1+0.01 {
+			t.Errorf("imperial grid line %d at y=%.1f, outside the plot", i, g.Y)
+		}
+		if i > 0 && imperial.Grid[i-1].Y <= g.Y {
+			t.Errorf("imperial grid lines must run top to bottom: %+v", imperial.Grid)
+		}
+	}
+	if imperial.Grid[len(imperial.Grid)-1].Label == metric.Grid[len(metric.Grid)-1].Label {
+		t.Error("imperial elevation labels must differ from metric")
+	}
+	// The geometry stays the same for both unit systems.
+	if jointLine(imperial) != jointLine(metric) {
+		t.Error("unit labels must not move the elevation line")
+	}
+}
+
 func TestNewDescentAndFlat(t *testing.T) {
 	down := New(profile(t, 2000, 100, func(d float64) float64 { return 300 - d*0.08 }))
 	for _, b := range down.Strip {

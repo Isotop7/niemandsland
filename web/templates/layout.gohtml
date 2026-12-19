@@ -17,6 +17,7 @@
   {{if or .HistoryPage .RidePage}}
   <script src="/static/js/history.js" defer></script>
   {{else}}
+  <script src="/static/js/units.js" defer></script>
   <script src="/static/js/ftms.js" defer></script>
   <script src="/static/js/click.js" defer></script>
   <script src="/static/js/blelog.js" defer></script>
@@ -31,7 +32,7 @@
   <script src="/static/js/app.js" defer></script>
   {{end}}
 </head>
-<body{{if .HistoryPage}} data-history="on"{{else if .RidePage}} data-ride-page="on"{{else}} data-ride="idle"{{end}}>
+<body{{if .HistoryPage}} data-history="on"{{else if .RidePage}} data-ride-page="on"{{else}} data-ride="idle"{{end}} data-units="{{.Units}}">
   <a class="skip-link" href="#main">Skip to main content</a>
   <span id="boot" data-boot="{{.Boot}}" hidden></span>
 
@@ -160,9 +161,9 @@
         <p class="ride-summary-name" id="ride-summary-name"></p>
         <dl class="readout">
           <div><dt>Time</dt><dd><span data-summary="time">–</span></dd></div>
-          <div><dt>Distance</dt><dd><span data-summary="distance">–</span><span class="unit">km</span></dd></div>
-          <div id="ride-summary-ascent"><dt>Ascent</dt><dd><span data-summary="ascent">–</span><span class="unit">m</span></dd></div>
-          <div><dt>Avg speed</dt><dd><span data-summary="avgSpeed">–</span><span class="unit">km/h</span></dd></div>
+          <div><dt>Distance</dt><dd><span data-summary="distance">–</span><span class="unit" data-unit="distance">{{distUnit .Units}}</span></dd></div>
+          <div id="ride-summary-ascent"><dt>Ascent</dt><dd><span data-summary="ascent">–</span><span class="unit" data-unit="elevation">{{eleUnit .Units}}</span></dd></div>
+          <div><dt>Avg speed</dt><dd><span data-summary="avgSpeed">–</span><span class="unit" data-unit="speed">{{speedUnit .Units}}</span></dd></div>
           <div><dt>Avg power</dt><dd><span data-summary="avgPower">–</span><span class="unit">W</span></dd></div>
           <div><dt>Max power</dt><dd><span data-summary="maxPower">–</span><span class="unit">W</span></dd></div>
           <div><dt>Avg heart rate</dt><dd><span data-summary="avgHr">–</span><span class="unit">bpm</span></dd></div>

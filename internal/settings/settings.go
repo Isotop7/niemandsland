@@ -15,6 +15,7 @@ import (
 
 	"niemandsland/internal/fsutil"
 	"niemandsland/internal/geo"
+	"niemandsland/internal/units"
 )
 
 // ErrCorrupt marks a settings file that exists but cannot be decoded.
@@ -30,6 +31,7 @@ type Settings struct {
 	EstPowerW  float64 `json:"estPowerW"` // watts, for route time estimates and reference-power rides
 	FTPW       float64 `json:"ftpW"`      // watts, 0 means unset; display-only power zones
 	BRouterURL string  `json:"brouterUrl"`
+	Units      string  `json:"units"` // metric or imperial, display only
 }
 
 // Limits for user input.
@@ -60,6 +62,7 @@ const (
 	FieldEstPower   = "estPowerW"
 	FieldFTP        = "ftpW"
 	FieldBRouterURL = "brouterUrl"
+	FieldUnits      = "units"
 )
 
 // Defaults returns the settings of a fresh installation.
@@ -71,6 +74,7 @@ func Defaults() Settings {
 		Crr:        0.004,
 		EstPowerW:  150,
 		BRouterURL: geo.DefaultBRouterURL,
+		Units:      units.Metric,
 	}
 }
 
@@ -105,13 +109,16 @@ func (s Settings) Check() map[string]string {
 	if err := checkBRouterURL(s.BRouterURL); err != nil {
 		errs[FieldBRouterURL] = err.Error()
 	}
+	if !units.Valid(s.Units) {
+		errs[FieldUnits] = "Units must be metric or imperial."
+	}
 	return errs
 }
 
 // Validate returns the first problem with the settings.
 func (s Settings) Validate() error {
 	errs := s.Check()
-	for _, field := range []string{FieldRider, FieldBike, FieldMaxGrade, FieldCrr, FieldEstPower, FieldFTP, FieldBRouterURL} {
+	for _, field := range []string{FieldRider, FieldBike, FieldMaxGrade, FieldCrr, FieldEstPower, FieldFTP, FieldBRouterURL, FieldUnits} {
 		if msg, ok := errs[field]; ok {
 			return errors.New(msg)
 		}
@@ -191,6 +198,7 @@ func (st *Store) Load() (Settings, error) {
 		EstPowerW  *float64 `json:"estPowerW"`
 		FTPW       *float64 `json:"ftpW"`
 		BRouterURL *string  `json:"brouterUrl"`
+		Units      *string  `json:"units"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return Defaults(), fmt.Errorf("%w: %w", ErrCorrupt, err)
@@ -216,6 +224,9 @@ func (st *Store) Load() (Settings, error) {
 	}
 	if stored.BRouterURL != nil && *stored.BRouterURL != "" {
 		s.BRouterURL = *stored.BRouterURL
+	}
+	if stored.Units != nil && *stored.Units != "" {
+		s.Units = *stored.Units
 	}
 	// A hand-edited or legacy file is not trusted: an out-of-range mass,
 	// rolling resistance or a private BRouter URL would reach the simulation
@@ -254,6 +265,9 @@ func ParseForm(get func(string) string) (Settings, map[string]string) {
 	s.EstPowerW = parseFloat(get(FieldEstPower), FieldEstPower, errs)
 	s.FTPW = parseOptionalFloat(get(FieldFTP), FieldFTP, errs)
 	s.BRouterURL = strings.TrimSpace(get(FieldBRouterURL))
+	if raw := strings.TrimSpace(get(FieldUnits)); raw != "" {
+		s.Units = raw
+	}
 	if len(errs) > 0 {
 		return s, errs
 	}

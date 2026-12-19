@@ -7,6 +7,7 @@
   'use strict';
 
   const SIM = root.SIM;
+  const Units = root.Units;
   const VIEW_WIDTH = 960;
   const VIEW_HEIGHT = 300;
 
@@ -18,6 +19,8 @@
   let scale = null;
   let focusDist = 0;
   let hoverListener = null;
+  // The display unit system for the tooltip; the profile stays metric.
+  let unitsMode = 'metric';
   // The listeners attached to the current SVG, so detach can remove them.
   let bound = null;
 
@@ -118,6 +121,11 @@
     hoverListener = fn;
   }
 
+  // setUnits switches the tooltip to the rider's display unit system.
+  function setUnits(mode) {
+    unitsMode = Units ? Units.mode(mode) : 'metric';
+  }
+
   function hideTip() {
     if (tip) tip.hidden = true;
   }
@@ -126,7 +134,10 @@
     if (!tip || !svg) return;
     const p = SIM.at(profile, dist);
     const grade = (p.grade > 0 ? '+' : '') + p.grade.toFixed(1) + ' %';
-    tip.textContent = (dist / 1000).toFixed(2) + ' km · ' + Math.round(p.ele) + ' m · ' + grade;
+    const unit = Units || { distance: function (m) { return m / 1000; }, elevation: function (m) { return m; }, distanceUnit: function () { return 'km'; }, elevationUnit: function () { return 'm'; } };
+    tip.textContent = unit.distance(dist, unitsMode).toFixed(2) + ' ' + unit.distanceUnit(unitsMode)
+      + ' · ' + Math.round(unit.elevation(p.ele, unitsMode)) + ' ' + unit.elevationUnit(unitsMode)
+      + ' · ' + grade;
     tip.hidden = false;
     // The cockpit stretches the profile vertically, so x and y have their
     // own scales there. With the default aspect the two are equal.
@@ -184,5 +195,6 @@
     showHover: showHover,
     hideHover: hideHover,
     onHover: onHover,
+    setUnits: setUnits,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"niemandsland/internal/ride"
+	"niemandsland/internal/units"
 )
 
 // Geometry of the saved-ride trace chart, in SVG user units. The layout
@@ -85,9 +86,15 @@ type rideSeries struct {
 	values      []float64
 }
 
-// NewRideChart builds the small-multiple trace chart for a stored ride.
-// Lanes without any reading are omitted, and missing samples break the line.
+// NewRideChart builds the metric small-multiple trace chart for a stored ride.
 func NewRideChart(tr ride.Trace) RideChart {
+	return NewRideChartWithUnits(tr, units.Metric)
+}
+
+// NewRideChartWithUnits builds the trace chart with the speed lane in the
+// rider's display units. The stored trace stays in metres per second.
+func NewRideChartWithUnits(tr ride.Trace, mode string) RideChart {
+	mode = displayMode(mode)
 	c := RideChart{Width: RideChartWidth, PlotX0: ridePlotX0, PlotX1: ridePlotX1}
 	n := len(tr.TS)
 	if n == 0 {
@@ -110,8 +117,8 @@ func NewRideChart(tr ride.Trace) RideChart {
 			weight: 1, minSpan: 40, values: intValues(tr.Cadence, n),
 		},
 		{
-			key: "speed", label: "Speed", unit: "km/h", class: "is-speed", digits: 1,
-			weight: 1, minSpan: rideMinSpan, values: speedValues(tr.Speed, n),
+			key: "speed", label: "Speed", unit: units.SpeedUnit(mode), class: "is-speed", digits: 1,
+			weight: 1, minSpan: rideMinSpan, values: speedValues(tr.Speed, n, mode),
 		},
 		{
 			key: "grade", label: "Grade", unit: "%", class: "is-grade", digits: 1,
@@ -215,11 +222,11 @@ func floatValues(vals []float32, n int) []float64 {
 	return out
 }
 
-func speedValues(vals []float32, n int) []float64 {
+func speedValues(vals []float32, n int, mode string) []float64 {
 	out := floatValues(vals, n)
 	for i := range out {
 		if !math.IsNaN(out[i]) {
-			out[i] *= 3.6
+			out[i] = units.Speed(out[i], mode)
 		}
 	}
 	return out
