@@ -25,11 +25,11 @@
     </article>
     <article class="history-total">
       <p class="history-total-label">Distance</p>
-      <p class="history-total-value">{{km .Report.Totals.Distance}} <span class="history-total-unit">km</span></p>
+      <p class="history-total-value">{{km .Report.Totals.Distance $.Units}} <span class="history-total-unit">{{distUnit $.Units}}</span></p>
     </article>
     <article class="history-total">
       <p class="history-total-label">Ascent</p>
-      <p class="history-total-value">{{m .Report.Totals.Ascent}} <span class="history-total-unit">m</span></p>
+      <p class="history-total-value">{{m .Report.Totals.Ascent $.Units}} <span class="history-total-unit">{{eleUnit $.Units}}</span></p>
     </article>
   </section>
 
@@ -65,10 +65,10 @@
     </article>
 
     <article class="history-chart-card">
-      <h2>Weekly distance (km)</h2>
+      <h2>Weekly distance ({{distUnit $.Units}})</h2>
       <svg class="history-svg" viewBox="0 0 720 200" role="img" aria-labelledby="hist-dist-title hist-dist-desc">
         <title id="hist-dist-title">Weekly distance</title>
-        <desc id="hist-dist-desc">Bar chart of kilometres ridden for each week in the history, including weeks without rides.</desc>
+        <desc id="hist-dist-desc">Bar chart of {{distWord $.Units}} ridden for each week in the history, including weeks without rides.</desc>
         <g class="history-grid">
           {{range .DistanceBars.Grid}}<line x1="48" x2="708" y1="{{.Y}}" y2="{{.Y}}"/><text x="42" y="{{.Y}}" dy="0.32em" text-anchor="end">{{.Label}}</text>
           {{end}}
@@ -87,7 +87,7 @@
         <table>
           <thead><tr><th scope="col">Week</th><th scope="col">Rides</th><th scope="col">Distance</th></tr></thead>
           <tbody>
-            {{range .Report.Weeks}}<tr><td>{{.Label}}</td><td>{{.Rides}}</td><td>{{km .Distance}} km</td></tr>
+            {{range .Report.Weeks}}<tr><td>{{.Label}}</td><td>{{.Rides}}</td><td>{{km .Distance $.Units}} {{distUnit $.Units}}</td></tr>
             {{end}}
           </tbody>
         </table>
@@ -95,10 +95,10 @@
     </article>
 
     <article class="history-chart-card">
-      <h2>Weekly ascent (m)</h2>
+      <h2>Weekly ascent ({{eleUnit $.Units}})</h2>
       <svg class="history-svg" viewBox="0 0 720 200" role="img" aria-labelledby="hist-ascent-title hist-ascent-desc">
         <title id="hist-ascent-title">Weekly ascent</title>
-        <desc id="hist-ascent-desc">Bar chart of metres climbed for each week in the history, including weeks without rides.</desc>
+        <desc id="hist-ascent-desc">Bar chart of {{eleWord $.Units}} climbed for each week in the history, including weeks without rides.</desc>
         <g class="history-grid">
           {{range .AscentBars.Grid}}<line x1="48" x2="708" y1="{{.Y}}" y2="{{.Y}}"/><text x="42" y="{{.Y}}" dy="0.32em" text-anchor="end">{{.Label}}</text>
           {{end}}
@@ -117,7 +117,7 @@
         <table>
           <thead><tr><th scope="col">Week</th><th scope="col">Rides</th><th scope="col">Ascent</th></tr></thead>
           <tbody>
-            {{range .Report.Weeks}}<tr><td>{{.Label}}</td><td>{{.Rides}}</td><td>{{m .Ascent}} m</td></tr>
+            {{range .Report.Weeks}}<tr><td>{{.Label}}</td><td>{{.Rides}}</td><td>{{m .Ascent $.Units}} {{eleUnit $.Units}}</td></tr>
             {{end}}
           </tbody>
         </table>

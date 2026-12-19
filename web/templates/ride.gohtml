@@ -33,15 +33,15 @@
     </article>
     <article class="history-total">
       <p class="history-total-label">Distance</p>
-      <p class="history-total-value">{{km .Summary.Distance}} <span class="history-total-unit">km</span></p>
+      <p class="history-total-value">{{km .Summary.Distance $.Units}} <span class="history-total-unit">{{distUnit $.Units}}</span></p>
     </article>
     <article class="history-total">
       <p class="history-total-label">Ascent</p>
-      <p class="history-total-value">{{m .Summary.Ascent}} <span class="history-total-unit">m</span></p>
+      <p class="history-total-value">{{m .Summary.Ascent $.Units}} <span class="history-total-unit">{{eleUnit $.Units}}</span></p>
     </article>
     <article class="history-total">
       <p class="history-total-label">Avg speed</p>
-      <p class="history-total-value">{{speed .Summary.AvgSpeed}} <span class="history-total-unit">km/h</span></p>
+      <p class="history-total-value">{{speed .Summary.AvgSpeed $.Units}} <span class="history-total-unit">{{speedUnit $.Units}}</span></p>
     </article>
     <article class="history-total">
       <p class="history-total-label">Avg power</p>

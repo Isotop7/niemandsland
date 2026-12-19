@@ -16,6 +16,28 @@ func rideTS(n int) []int64 {
 	return out
 }
 
+func TestRideChartImperialSpeedLane(t *testing.T) {
+	tr := ride.Trace{
+		TS:    rideTS(2),
+		Speed: []float32{10, 10},
+	}
+	c := NewRideChartWithUnits(tr, "imperial")
+	if c.Empty {
+		t.Fatal("chart is empty")
+	}
+	speed := c.Lanes[0]
+	if speed.Unit != "mph" {
+		t.Errorf("unit = %q, want mph", speed.Unit)
+	}
+	if speed.LastText != "22.4 mph" {
+		t.Errorf("speed last text = %q, want 22.4 mph", speed.LastText)
+	}
+	metric := NewRideChart(tr)
+	if metric.Lanes[0].LastText != "36 km/h" {
+		t.Errorf("metric speed last text = %q", metric.Lanes[0].LastText)
+	}
+}
+
 func TestRideChartBuildsLanesAndBreaksMissingReadings(t *testing.T) {
 	tr := ride.Trace{
 		TS:      rideTS(3),
