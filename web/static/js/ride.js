@@ -102,6 +102,11 @@
     startedAt: 0,
     samples: [],
     events: [],
+    // The rider's lap marks, one per lap() press: the timestamp of the
+    // closing sample of each finished lap. The lap in progress starts at
+    // startedAt or the last mark and uses the stats recorded since then.
+    laps: [],
+    lapStats: SIM.newStats(),
     stats: SIM.newStats(),
     lastWall: 0,
     lastSampleAt: 0,
@@ -315,6 +320,7 @@
     if (!isReference() && live.energy != null) s.energy = live.energy;
     state.samples.push(s);
     SIM.addSample(state.stats, s);
+    SIM.addSample(state.lapStats, s);
     state.lastSampleAt = ts;
     return ts;
   }
@@ -676,6 +682,8 @@
     state.startedAt = 0;
     state.samples = [];
     state.events = [];
+    state.laps = [];
+    state.lapStats = SIM.newStats();
     state.stats = SIM.newStats();
     state.sentGrade = null;
     state.controlError = '';
@@ -770,6 +778,40 @@
     emit('change', state.status);
   }
 
+  // Close the current lap: remember its start and averages, then reset the
+  // per-lap counters for the next one. Only a running ride has a lap to
+  // close; the mark shares the timestamp of the sample it accompanies, so
+  // it falls inside the recorded span like a timer event.
+  function lap() {
+    if (state.status !== 'running') return false;
+    const prev = state.laps.length ? state.laps[state.laps.length - 1] : null;
+    // The closing sample belongs to the lap that ends here, as the FIT lap
+    // includes every sample up to its mark.
+    const ts = recordSample();
+    const power = SIM.stat(state.lapStats.power);
+    const hr = SIM.stat(state.lapStats.hr);
+    const cadence = SIM.stat(state.lapStats.cadence);
+    const speed = SIM.stat(state.lapStats.speed);
+    const totalTimer = Math.max(0, Math.round(state.timerMs));
+    const totalElapsed = Math.max(0, Math.round(state.elapsedMs));
+    state.laps.push({
+      // The lap's own moving and elapsed time, not the ride totals.
+      startedAt: prev ? prev.endMs : state.startedAt,
+      endMs: ts,
+      timerMs: Math.max(0, totalTimer - (prev ? prev.totalTimerMs : 0)),
+      elapsedMs: Math.max(0, totalElapsed - (prev ? prev.totalElapsedMs : 0)),
+      totalTimerMs: totalTimer,
+      totalElapsedMs: totalElapsed,
+      avgPower: power.avg,
+      avgHr: hr.avg,
+      avgCadence: cadence.avg,
+      avgSpeed: speed.avg,
+    });
+    pushEvent('lap', ts);
+    state.lapStats = SIM.newStats();
+    return true;
+  }
+
   function rideName() {
     let name;
     if (state.mode === 'route' && state.route) name = state.route.name;
@@ -824,6 +866,7 @@
       descent: climb.descent,
       hasElevation: climb.hasElevation,
       samples: state.samples.length,
+      laps: state.laps.length,
     };
   }
 
@@ -989,6 +1032,7 @@
         startedAt: state.startedAt,
         samples: state.samples,
         events: state.events,
+        laps: state.laps,
       }));
       autosaveFailed = false;
     } catch (err) {
@@ -1051,8 +1095,16 @@
     state.startedAt = Number(saved.startedAt) || 0;
     state.samples = saved.samples;
     state.events = Array.isArray(saved.events) ? saved.events : [];
+    state.laps = Array.isArray(saved.laps) ? saved.laps : [];
     state.stats = SIM.newStats();
     for (let i = 0; i < state.samples.length; i++) SIM.addSample(state.stats, state.samples[i]);
+    // The lap in progress continues from the last closed lap's closing
+    // sample; a ride without closed laps counts from the start.
+    state.lapStats = SIM.newStats();
+    const lapStart = state.laps.length ? Number(state.laps[state.laps.length - 1].endMs) : 0;
+    for (let i = 0; i < state.samples.length; i++) {
+      if (state.samples[i].ts > lapStart) SIM.addSample(state.lapStats, state.samples[i]);
+    }
     state.finishReason = null;
     state.summary = null;
     if (saved.v === 2) {
@@ -1113,6 +1165,11 @@
     const hr = SIM.stat(state.stats.hr);
     const cadence = SIM.stat(state.stats.cadence);
     const speed = SIM.stat(state.stats.speed);
+    const lapPower = SIM.stat(state.lapStats.power);
+    const lapHr = SIM.stat(state.lapStats.hr);
+    const lapCadence = SIM.stat(state.lapStats.cadence);
+    const lapSpeed = SIM.stat(state.lapStats.speed);
+    const last = state.laps.length ? state.laps[state.laps.length - 1] : null;
     return {
       status: state.status,
       mode: state.mode,
@@ -1140,6 +1197,24 @@
       maxCadence: cadence.max,
       avgSpeed: state.timerMs > 0 ? state.dist / (state.timerMs / 1000) : null,
       maxSpeed: speed.max,
+      // Laps: the closed ones, the lap in progress and, once one exists,
+      // the previous lap's averages for comparison.
+      laps: state.laps.length,
+      lap: {
+        timerMs: state.laps.length ? Math.max(0, Math.round(state.timerMs) - last.totalTimerMs) : Math.round(state.timerMs),
+        elapsedMs: state.laps.length ? Math.max(0, Math.round(state.elapsedMs) - last.totalElapsedMs) : Math.round(state.elapsedMs),
+        avgPower: lapPower.avg,
+        avgHr: lapHr.avg,
+        avgCadence: lapCadence.avg,
+        avgSpeed: lapSpeed.avg,
+      },
+      lastLap: last ? {
+        timerMs: last.timerMs,
+        avgPower: last.avgPower,
+        avgHr: last.avgHr,
+        avgCadence: last.avgCadence,
+        avgSpeed: last.avgSpeed,
+      } : null,
       live: {
         // A reference ride shows what the simulation produces, not a trainer
         // reading, and nothing before it starts. A stale trainer reading is
@@ -1268,6 +1343,7 @@
     start: start,
     pause: pause,
     resume: resume,
+    lap: lap,
     finish: finish,
     keepRiding: keepRiding,
     save: save,

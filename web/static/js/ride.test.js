@@ -1173,6 +1173,106 @@ test('autosave keeps the ERG target and manual resistance', () => {
   }
 });
 
+test('laps close on demand and count power, heart rate and time per lap', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(route(10000));
+    h.Ride.start();
+    // Lap 1: 200 W for three seconds.
+    h.emit('bike', { data: { present: { speed: true, power: true, heartRate: true }, speed: 30, power: 200, heartRate: 140 } });
+    h.advance(3000);
+    assert.equal(h.Ride.getState().lap.avgPower, 200);
+    assert.equal(h.Ride.getState().lap.avgHr, 140);
+    assert.equal(h.Ride.getState().laps, 0);
+    assert.equal(h.Ride.lap(), true);
+    let s = h.Ride.getState();
+    assert.equal(s.laps, 1);
+    assert.equal(s.lastLap.avgPower, 200);
+    assert.equal(s.lastLap.avgHr, 140);
+    assert.ok(s.lastLap.timerMs > 0 && s.lastLap.timerMs <= 3000, 'last lap time ' + s.lastLap.timerMs);
+    // The closing sample belongs to the lap that just ended (the FIT lap
+    // includes the sample at its mark), so the new lap starts empty.
+    assert.equal(s.lap.avgPower, null);
+    assert.equal(s.lap.timerMs, 0);
+
+    // Lap 2: 300 W for two seconds.
+    h.emit('bike', { data: { present: { power: true, heartRate: true }, power: 300, heartRate: 160 } });
+    h.advance(2000);
+    s = h.Ride.getState();
+    assert.equal(s.lap.avgPower, 300);
+    assert.equal(s.lap.avgHr, 160);
+    assert.ok(s.lap.timerMs >= 1000, 'this lap time ' + s.lap.timerMs);
+    assert.equal(s.lastLap.avgPower, 200, 'the last lap stays the previous one until the next mark');
+
+    assert.equal(h.Ride.lap(), true);
+    s = h.Ride.getState();
+    assert.equal(s.laps, 2);
+    assert.equal(s.lastLap.avgPower, 300);
+    assert.equal(s.lastLap.avgHr, 160);
+
+    // The marks reach the payload as lap events, inside the recorded span.
+    h.Ride.pause();
+    assert.equal(h.Ride.lap(), false, 'a paused ride cannot start a lap');
+    h.Ride.resume();
+    h.Ride.lap();
+    h.Ride.finish();
+    const payload = JSON.parse(h.Ride.saveJSON());
+    const marks = payload.events.filter(function (e) { return e.type === 'lap'; });
+    assert.equal(marks.length, 3);
+    const first = payload.samples[0].ts;
+    const last = payload.samples[payload.samples.length - 1].ts;
+    for (const mark of marks) {
+      assert.ok(mark.ts >= first && mark.ts <= last, 'lap mark outside the ride: ' + mark.ts);
+      assert.ok(payload.samples.some(function (smp) { return smp.ts === mark.ts; }), 'lap mark has no sample');
+    }
+    // Laps survive in the summary for the dialog.
+    assert.equal(h.Ride.getState().summary.laps, 3);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a lap needs a running ride and autosave keeps laps across restore', () => {
+  const first = loadRide({ trainer: true });
+  let saved;
+  try {
+    first.Ride.setRoute(route(10000));
+    assert.equal(first.Ride.lap(), false, 'idle ride has no lap');
+    first.Ride.start();
+    first.emit('bike', { data: { present: { power: true }, power: 250 } });
+    first.advance(3000);
+    first.Ride.lap();
+    first.emit('bike', { data: { present: { power: true }, power: 100 } });
+    first.advance(2000);
+    first.Ride.pause();
+    assert.equal(first.Ride.lap(), false, 'paused ride has no lap');
+    saved = JSON.parse(first.store.get(AUTOSAVE_KEY));
+    assert.equal(saved.laps.length, 1);
+  } finally {
+    first.cleanup();
+  }
+
+  const second = loadRide({ trainer: true, store: [[AUTOSAVE_KEY, JSON.stringify(saved)]] });
+  try {
+    assert.equal(second.Ride.restore(second.Ride.loadAutosave()), true);
+    const s = second.Ride.getState();
+    assert.equal(s.laps, 1);
+    assert.equal(s.lastLap.avgPower, 250);
+    // The lap in progress is the second one, counted from the closing sample.
+    assert.equal(s.lap.avgPower, 100);
+    second.Ride.setRoute(route(10000));
+    second.Ride.resume();
+    second.emit('bike', { data: { present: { power: true }, power: 100 } });
+    second.advance(1000);
+    second.Ride.lap();
+    assert.equal(second.Ride.getState().laps, 2);
+    const payload = JSON.parse(second.Ride.saveJSON());
+    assert.equal(payload.events.filter(function (e) { return e.type === 'lap'; }).length, 2);
+  } finally {
+    second.cleanup();
+  }
+});
+
 test('the mode is locked while paused', () => {
   const h = loadRide();
   try {

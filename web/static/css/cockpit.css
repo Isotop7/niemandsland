@@ -44,7 +44,8 @@ body[data-source="reference"][data-ride="running"] #control-title::before {
   animation: none;
 }
 
-/* Start has no second use while riding: Pause and Finish take the row. */
+/* Start has no second use while riding: Pause and Finish take the row, and
+   the lap control sits beside the readout below it. */
 body:is([data-ride="running"], [data-ride="saving"], [data-ride="finished"]) .ride-actions #btn-start {
   display: none;
 }
@@ -606,6 +607,10 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
     margin: 0;
   }
 
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .lap-bar {
+    margin: 0;
+  }
+
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .ride-actions {
     margin: 0;
   }
@@ -728,6 +733,16 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #profile-total,
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #trim-hint,
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .key-hints {
+    display: none;
+  }
+
+  /* The last-lap line gives way before the button and the current lap do;
+     the shortcut is still on every keyboard. */
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .lap-line {
+    font-size: 12px;
+  }
+
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .lap-head kbd {
     display: none;
   }
 
