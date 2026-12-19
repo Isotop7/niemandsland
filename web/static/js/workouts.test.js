@@ -47,6 +47,9 @@ test('build refuses empty or malformed input', () => {
   assert.equal(WORKOUTS.build({ blocks: [] }), null);
   assert.equal(WORKOUTS.build({ blocks: [{ repeat: 1, steps: [] }] }), null);
   assert.equal(WORKOUTS.build({ blocks: [{ repeat: 1, steps: [{ seconds: 0, from: 1, to: 1 }] }] }), null);
+  // A malformed repeat falls back to one round instead of blanking the workout.
+  const odd = WORKOUTS.build({ blocks: [{ repeat: 'many', steps: [{ seconds: 30, from: 100, to: 100 }] }] });
+  assert.equal(odd.segments.length, 1);
 });
 
 test('at finds the segment, offset and time left', () => {

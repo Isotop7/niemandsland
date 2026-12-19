@@ -174,7 +174,7 @@ func (p *zwoParser) workout() error {
 					return err
 				}
 				p.out.Blocks = append(p.out.Blocks, b)
-			case strings.EqualFold(tag, "textevent") || strings.EqualFold(tag, "TextEvent") ||
+			case strings.EqualFold(tag, "textevent") ||
 				strings.EqualFold(tag, "TextNotification") || strings.EqualFold(tag, "gameplayevent"):
 				if err := p.dec.Skip(); err != nil {
 					return fmt.Errorf("the workout could not be read: %w", err)
@@ -215,15 +215,17 @@ func parseDuration(a map[string]string, tag, name string, allowZero bool) (int, 
 	if err != nil {
 		return 0, err
 	}
+	// Check the float against the cap before converting: int(math.Round(1e300))
+	// wraps to the smallest int64 and would slip past a range test.
+	if v > MaxDurationSec {
+		return 0, fmt.Errorf("<%s> %s is longer than %d hours", tag, name, MaxDurationSec/3600)
+	}
 	sec := int(math.Round(v))
 	if sec < 0 || (!allowZero && sec == 0) {
 		if allowZero {
 			return 0, fmt.Errorf("<%s> %s must not be negative", tag, name)
 		}
 		return 0, fmt.Errorf("<%s> %s must be at least 1 second", tag, name)
-	}
-	if sec > MaxDurationSec {
-		return 0, fmt.Errorf("<%s> %s is longer than %d hours", tag, name, MaxDurationSec/3600)
 	}
 	return sec, nil
 }

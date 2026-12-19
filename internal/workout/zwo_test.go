@@ -131,6 +131,7 @@ func TestParseRejectsBadInput(t *testing.T) {
 		{"name control char", "<workout_file><name>a	b</name><workout><FreeRide Duration=\"60\"/></workout></workout_file>", "single-line"},
 		{"too long name", "<workout_file><name>" + strings.Repeat("x", 101) + "</name><workout><FreeRide Duration=\"60\"/></workout></workout_file>", "limited to"},
 		{"too long total", `<workout_file><workout><SteadyState Duration="43200" Power="0.5"/><SteadyState Duration="43200" Power="0.5"/></workout></workout_file>`, "limit is 12 h"},
+		{"duration overflows int", `<workout_file><workout><SteadyState Duration="1e300" Power="0.5"/></workout></workout_file>`, "longer than 12 hours"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -155,9 +156,10 @@ func TestParseCapsBodySize(t *testing.T) {
 
 func TestParseDropsTextEvents(t *testing.T) {
 	data := `<workout_file><name>Events</name><workout>
+<textevent timeoffset="5" message="Go"/>
+<TextEvent timeoffset="6" message="Again"/>
 <SteadyState Duration="60" Power="1.0">
   <TextEvent timeoffset="0" message="Go"/>
-  <textevent timeoffset="30" message="Half"/>
   <TextNotification timeoffset="10" text="Hi"/>
   <gameplayevent type="GPE_CAMERA"/>
 </SteadyState>

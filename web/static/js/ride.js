@@ -666,14 +666,17 @@
     resetTrim();
     // The first step sets the initial target right away, so the cockpit
     // shows it before the ride starts.
-    const wt = workoutTarget();
-    if (wt && wt.target.target === 'watt') {
+    const wTarget = workoutTarget();
+    if (wTarget && wTarget.target.target === 'watt') {
       const range = powerRange(BLE.capabilities());
-      state.ergTarget = SIM.clamp(Math.round(wt.target.value), range.lo, range.hi);
+      const watts = SIM.clamp(Math.round(wTarget.target.value), range.lo, range.hi);
+      if (state.ergTarget !== watts) {
+        state.ergTarget = watts;
+        emit('target', state.ergTarget);
+      }
     }
     emit('profile', state.profile);
     emit('workout', state.workout);
-    emit('target', state.ergTarget);
     return true;
   }
 
@@ -683,7 +686,8 @@
     const range = powerRange(BLE.capabilities());
     if (workoutActive() && workoutWatt() != null) {
       // A workout step owns the ERG target; the rider's ±10 W steps move an
-      // offset against the step, which the next step keeps.
+      // offset against the step, which later steps keep until Reset or a new
+      // ride.
       const step = Math.round(watts) - (workoutWatt() - state.workoutOffsetW);
       state.workoutOffsetW = SIM.clamp(step, -TRIM_MAX_W, TRIM_MAX_W);
       syncWorkoutWatts();
@@ -716,7 +720,8 @@
    * alone and returns false.
    *
    * In a workout the ERG step moves the rider's offset against the step, so
-   * every later step starts from its prescribed target again.
+   * Reset returns the prescribed target and the offset carries into later
+   * steps until a new ride starts.
    */
   function adjustPower(deltaW) {
     const step = Math.round(Number(deltaW));

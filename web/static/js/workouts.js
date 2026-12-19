@@ -27,7 +27,10 @@
     for (let bi = 0; bi < workout.blocks.length; bi++) {
       const block = workout.blocks[bi];
       if (!block || !Array.isArray(block.steps)) continue;
-      const repeat = block.repeat > 0 ? Math.floor(block.repeat) : 1;
+      // The repeat is floored; a malformed or missing value falls back
+      // to one round so an edited autosave cannot blank the workout.
+      const rawRepeat = Number(block.repeat);
+      const repeat = Number.isFinite(rawRepeat) && rawRepeat > 0 ? Math.floor(rawRepeat) : 1;
       for (let r = 1; r <= repeat; r++) {
         for (let si = 0; si < block.steps.length; si++) {
           const step = block.steps[si];

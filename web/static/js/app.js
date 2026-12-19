@@ -830,8 +830,8 @@
   function pushProfile() {
     const preset = free.preset === 'manual' ? null : free.preset;
     const params = preset ? free.values[preset] : null;
-    Ride.setProfile(preset, params);
     workoutSource = null;
+    Ride.setProfile(preset, params);
     renderPreview(preset ? PROFILES.build(preset, params, maxGrade) : null);
     syncWorkoutButtons();
   }
@@ -864,13 +864,12 @@
     }
     if (!raw) return;
     if (workoutSource && raw.id && workoutSource.id === raw.id) {
-      // Picking the chosen workout again returns to the profile choice.
+      // Picking the chosen workout again returns to the profile choice; the
+      // engine's workout event puts the strip and buttons back.
       Ride.setWorkout(null);
-      workoutSource = null;
-      pushProfile();
       return;
     }
-    Ride.setWorkout(raw);
+    if (!Ride.setWorkout(raw)) return;
     workoutSource = raw;
     syncFree();
     syncWorkoutButtons();
@@ -919,14 +918,12 @@
     if (!chosen) {
       // The chosen workout was deleted from the library.
       Ride.setWorkout(null);
-      workoutSource = null;
-      pushProfile();
       return;
     }
     try {
       const raw = JSON.parse(chosen.dataset.workout || 'null');
-      if (raw) {
-        Ride.setWorkout(raw);
+      // A swap while a ride runs must not replace the engine's copy.
+      if (raw && Ride.getState().status === 'idle' && Ride.setWorkout(raw)) {
         workoutSource = raw;
         renderPreview(WORKOUTS.build(raw));
         render();
@@ -1334,7 +1331,16 @@
   Ride.on('target', render);
   Ride.on('route', render);
   Ride.on('profile', render);
-  Ride.on('workout', render);
+  // The engine drops a workout on its own when Free mode is left; the
+  // library buttons, the strip and the stored profile follow it.
+  Ride.on('workout', function (w) {
+    if (!w && workoutSource) {
+      workoutSource = null;
+      pushProfile();
+      return;
+    }
+    render();
+  });
   Ride.on('autosave-error', function () {
     toast('This browser cannot store the unfinished ride. Reloading now would lose it.', 'danger');
   });
@@ -1953,7 +1959,9 @@
       if (!Number.isFinite(maxGrade)) maxGrade = 10;
       gradeInputs.forEach(function (el) { el.max = String(maxGrade); });
       syncFree();
-      pushProfile();
+      // A selected workout replaces the profile; saving Settings must not
+      // drop it.
+      if (!workoutSource) pushProfile();
     } catch (err) {
       // Defaults stay in place.
     }
