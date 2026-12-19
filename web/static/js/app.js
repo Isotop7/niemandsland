@@ -11,12 +11,46 @@
   const Chart = window.Chart;
   const LiveChart = window.LiveChart;
   const LoopLength = window.LoopLength;
+  const Units = window.Units;
   const ACTIVE_ROUTE_KEY = 'niemandsland.activeRoute';
   const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
   const REFRESH_MS = 250;
 
   const $ = function (sel, root) { return (root || document).querySelector(sel); };
   const $$ = function (sel, root) { return Array.from((root || document).querySelectorAll(sel)); };
+
+  // The rider's display unit system; stored values stay metric.
+  let unitsMode = 'metric';
+
+  // Convert a stored metric value for display in the current unit system.
+  function asDistance(metres) {
+    return Units ? Units.distance(metres, unitsMode) : metres / 1000;
+  }
+
+  function asElevation(metres) {
+    return Units ? Units.elevation(metres, unitsMode) : metres;
+  }
+
+  function asSpeed(metresPerSecond) {
+    return Units ? Units.speed(metresPerSecond, unitsMode) : metresPerSecond * 3.6;
+  }
+
+  function asTrainerSpeed(kmh) {
+    return Units ? Units.speedFromKmh(kmh, unitsMode) : kmh;
+  }
+
+  function unitLabel(kind) {
+    if (!Units) return kind === 'speed' ? 'km/h' : kind === 'elevation' ? 'm' : 'km';
+    return Units.unitText(kind, unitsMode);
+  }
+
+  // Unit labels in the markup carry their meaning in data-unit, so a unit
+  // change repaints them without the server rendering the page again.
+  function paintUnitLabels() {
+    $$('[data-unit]').forEach(function (el) {
+      el.textContent = unitLabel(el.dataset.unit);
+    });
+  }
 
   // Fill the track up to the thumb; the CSS uses this value per input.
   function paintRange(input) {
@@ -1030,6 +1064,7 @@
         active: true,
         running: s.status === 'running',
         timerMs: s.timerMs,
+        units: unitsMode,
       });
     } else {
       LiveChart.setActive(false);
@@ -1057,18 +1092,18 @@
       cadence: int(s.live.cadence),
       avgCadence: int(s.avgCadence),
       maxCadence: int(s.maxCadence),
-      speed: one(s.live.speed),
-      avgSpeed: one(s.avgSpeed == null ? null : s.avgSpeed * 3.6),
-      distance: two(s.dist / 1000),
-      routeLength: s.length ? one(s.length / 1000) : null,
+      speed: one(s.live.speed == null ? null : asTrainerSpeed(s.live.speed)),
+      avgSpeed: one(s.avgSpeed == null ? null : asSpeed(s.avgSpeed)),
+      distance: two(asDistance(s.dist)),
+      routeLength: s.length ? one(asDistance(s.length)) : null,
       progress: s.length ? Math.round(SIM.clamp(s.dist / s.length, 0, 1) * 100) + ' %' : null,
       time: SIM.formatDuration(s.timerMs),
       eta: s.remaining > 0 && s.avgSpeed > 0.5 ? SIM.formatDuration(s.remaining / s.avgSpeed * 1000) : null,
       grade: signed(s.targetGrade),
-      ele: int(s.ele),
+      ele: s.ele == null ? null : int(asElevation(s.ele)),
       // A free or ERG ride has no distance left to its route.
-      remaining: s.mode === 'route' && s.route ? one(s.remaining / 1000) : null,
-      climbLeft: int(s.climbLeft),
+      remaining: s.mode === 'route' && s.route ? one(asDistance(s.remaining)) : null,
+      climbLeft: s.climbLeft == null ? null : int(asElevation(s.climbLeft)),
       ergTarget: s.ergTarget,
       resTarget: one(s.resistance),
     };
@@ -1297,7 +1332,7 @@
   function paintSuggestLength() {
     const value = LoopLength.clamp(suggestLengthInput.value);
     suggestLengthInput.value = String(value);
-    if (suggestLengthValue) suggestLengthValue.textContent = LoopLength.label(value);
+    if (suggestLengthValue) suggestLengthValue.textContent = LoopLength.label(value, unitsMode);
     suggestLengthButtons.forEach(function (button) {
       const dir = Number(button.dataset.suggestStep);
       button.disabled = suggestLengthBusy || LoopLength.step(value, dir) === value;
@@ -1796,6 +1831,11 @@
     try {
       const b = JSON.parse(el.dataset.boot);
       Ride.setSettings(b);
+      unitsMode = Units ? Units.mode(b.units) : 'metric';
+      Chart.setUnits(unitsMode);
+      RouteMap.setUnits(unitsMode);
+      paintUnitLabels();
+      paintSuggestLength();
       estimate = {
         // The engine sanitises the power; the card estimate uses the same value.
         powerW: Ride.getState().estPowerW,
@@ -1885,6 +1925,12 @@
     const warning = $('#settings-warning');
     if (warning) warning.remove();
     applyBoot(boot);
+    // The route card, saved lists and chart axes carry server-rendered
+    // units; a changed unit system is picked up by reloading the page.
+    if (unitsMode !== document.body.dataset.units) {
+      window.location.reload();
+      return;
+    }
     updateEstimate();
     render();
     toast('Settings saved.');
@@ -1904,6 +1950,10 @@
     const warning = $('#settings-warning');
     if (warning) warning.remove();
     applyBoot(boot);
+    if (unitsMode !== document.body.dataset.units) {
+      window.location.reload();
+      return;
+    }
     updateEstimate();
     render();
   });
@@ -2196,9 +2246,9 @@
       : sum.reason === 'profile' ? 'Workout complete' : 'Ride finished';
     summaryName.textContent = sum.name;
     setSummaryValue('time', SIM.formatDuration(sum.timerMs));
-    setSummaryValue('distance', two(sum.dist / 1000));
-    setSummaryValue('ascent', int(sum.ascent));
-    setSummaryValue('avgSpeed', one(sum.avgSpeed == null ? null : sum.avgSpeed * 3.6));
+    setSummaryValue('distance', two(asDistance(sum.dist)));
+    setSummaryValue('ascent', sum.ascent == null ? null : int(asElevation(sum.ascent)));
+    setSummaryValue('avgSpeed', one(sum.avgSpeed == null ? null : asSpeed(sum.avgSpeed)));
     setSummaryValue('avgPower', int(sum.avgPower));
     setSummaryValue('maxPower', int(sum.maxPower));
     setSummaryValue('avgHr', int(sum.avgHr));
@@ -2399,14 +2449,14 @@
   const resumeBanner = $('#resume-banner');
 
   function showResumeBanner(saved) {
-    const km = (Number(saved.dist) / 1000).toFixed(1);
+    const dist = asDistance(Number(saved.dist)).toFixed(1) + ' ' + unitLabel('distance');
     const minutes = Math.round(Number(saved.timerMs) / 60000);
     const text = $('#resume-text');
     const finished = saved.status === 'finished' || saved.status === 'saving';
     text.textContent = (finished
       ? 'A finished ride is waiting to be saved in this browser: '
       : 'An unfinished ride is saved in this browser: ')
-      + km + ' km in ' + minutes + ' min'
+      + dist + ' in ' + minutes + ' min'
       + (saved.routeName ? ' on ' + saved.routeName : '')
       + (saved.source === 'reference' ? ' at reference power' : '') + '.';
     resumeBanner.hidden = false;

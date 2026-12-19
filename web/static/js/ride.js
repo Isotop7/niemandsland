@@ -54,6 +54,7 @@
     crr: 0.004,
     cw: 0.374,
     estPowerW: DEFAULT_REF_POWER,
+    units: 'metric',
   };
 
   // Latest sensor values. Trainer values are cleared when it disconnects
@@ -641,6 +642,7 @@
       crr: Number(next.crr),
       cw: Number(next.cw),
       estPowerW: refPower(next.estPowerW),
+      units: next.units === 'imperial' ? 'imperial' : 'metric',
     };
     if (state.status === 'idle' && wasEst) state.refPowerW = settings.estPowerW;
     // A lower maximum grade narrows the profile; the clock keeps its place.
@@ -1100,6 +1102,7 @@
       source: state.source,
       refPowerW: state.refPowerW,
       estPowerW: settings.estPowerW,
+      units: settings.units,
       route: route,
       // The route a restored ride is waiting for; app.js lets exactly that
       // card through while the ride is paused without a route.
