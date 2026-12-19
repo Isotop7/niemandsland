@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -57,7 +58,11 @@ func TestDemoIndex(t *testing.T) {
 
 func TestDemoMockScriptServed(t *testing.T) {
 	srv := newDemoApp(t)
-	resp, err := srv.Client().Get(srv.URL + "/static/js/demo-mock.js")
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/static/js/demo-mock.js", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
