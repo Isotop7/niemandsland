@@ -31,8 +31,11 @@ type Skipped struct {
 }
 
 // Listing holds the usable workout summaries and the files that were skipped.
+// JSON maps each usable workout ID to its compact client JSON, read in the
+// same pass so the library page does not read every file twice.
 type Listing struct {
 	Workouts []Summary
+	JSON     map[string]string
 	Skipped  []Skipped
 }
 
@@ -157,6 +160,7 @@ func (s *Store) ListDetailed() (Listing, error) {
 		return Listing{}, fmt.Errorf("read workout directory: %w", err)
 	}
 	out := make([]Summary, 0, len(entries))
+	jsons := make(map[string]string, len(entries))
 	skipped := make([]Skipped, 0)
 	for _, e := range entries {
 		name := e.Name()
@@ -187,6 +191,7 @@ func (s *Store) ListDetailed() (Listing, error) {
 			continue
 		}
 		out = append(out, w.Summary())
+		jsons[w.ID] = w.ClientJSON()
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
@@ -195,7 +200,7 @@ func (s *Store) ListDetailed() (Listing, error) {
 		return out[i].CreatedAt.After(out[j].CreatedAt)
 	})
 	sort.Slice(skipped, func(i, j int) bool { return skipped[i].ID < skipped[j].ID })
-	return Listing{Workouts: out, Skipped: skipped}, nil
+	return Listing{Workouts: out, JSON: jsons, Skipped: skipped}, nil
 }
 
 // List returns the usable workout summaries, newest first.

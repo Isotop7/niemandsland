@@ -890,7 +890,9 @@
       let text = w.stepName + ' · ' + workoutTargetText(w) + ' · '
         + SIM.formatDuration(Math.max(0, w.left) * 1000) + ' left';
       if (w.round && w.rounds > 1) text += ' · Round ' + w.round + ' of ' + w.rounds;
-      if (w.offsetW) text += ' · ' + (w.offsetW > 0 ? '+' : '') + Math.round(w.offsetW) + ' W';
+      if (w.target === 'watt' && w.offsetW) {
+        text += ' · ' + (w.offsetW > 0 ? '+' : '') + Math.round(w.offsetW) + ' W';
+      }
       const line = $('#profile-line');
       if (line.textContent !== text) line.textContent = text;
       setStripIndex(w.finished ? -1 : w.index);
@@ -903,12 +905,13 @@
     if (pick) pickWorkout(pick);
   });
 
-  // A saved workout answers with the new list; clear the file input and
-  // keep the chosen workout in step with the fresh JSON.
+  // A list swap replaces the buttons; keep the chosen workout's pressed
+  // state and clear the file input only after a successful import.
   document.body.addEventListener('htmx:afterSwap', function (event) {
     const target = event.detail.target;
     if (!target || target.id !== 'workouts-list') return;
-    if (workoutFile) workoutFile.value = '';
+    const list = $('#workouts-list');
+    if (workoutFile && list && list.querySelector('.hint[role="status"]')) workoutFile.value = '';
     const chosenId = workoutSource && workoutSource.id ? workoutSource.id : '';
     if (!chosenId) {
       syncWorkoutButtons();
@@ -917,19 +920,8 @@
     const chosen = $('#workouts-list [data-workout-id="' + chosenId + '"]');
     if (!chosen) {
       // The chosen workout was deleted from the library.
-      Ride.setWorkout(null);
+      if (Ride.getState().status === 'idle') Ride.setWorkout(null);
       return;
-    }
-    try {
-      const raw = JSON.parse(chosen.dataset.workout || 'null');
-      // A swap while a ride runs must not replace the engine's copy.
-      if (raw && Ride.getState().status === 'idle' && Ride.setWorkout(raw)) {
-        workoutSource = raw;
-        renderPreview(WORKOUTS.build(raw));
-        render();
-      }
-    } catch (err) {
-      // The list stays; the ride keeps its own copy.
     }
     syncWorkoutButtons();
   });

@@ -132,6 +132,9 @@ func TestStoreSkipsUnreadableFiles(t *testing.T) {
 	if len(listing.Workouts) != 1 || listing.Workouts[0].ID != good.ID {
 		t.Errorf("workouts = %+v", listing.Workouts)
 	}
+	if !strings.Contains(listing.JSON[good.ID], `"name":"Sweet Spot 2x20"`) {
+		t.Errorf("listing JSON = %q", listing.JSON[good.ID])
+	}
 	if len(listing.Skipped) != 3 {
 		t.Errorf("skipped = %+v, want 3", listing.Skipped)
 	}

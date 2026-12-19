@@ -57,11 +57,7 @@ func (s *Server) workoutsList(note, failure string) workoutsListData {
 	}
 	rows := make([]workoutRow, 0, len(listing.Workouts))
 	for _, sum := range listing.Workouts {
-		json := ""
-		if w, gerr := s.workouts.Get(sum.ID); gerr == nil {
-			json = w.ClientJSON()
-		}
-		rows = append(rows, workoutRowOf(sum, json))
+		rows = append(rows, workoutRowOf(sum, listing.JSON[sum.ID]))
 	}
 	return workoutsListData{
 		Workouts: rows,

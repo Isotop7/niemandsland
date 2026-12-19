@@ -201,3 +201,15 @@ func TestParseEmptyInput(t *testing.T) {
 		t.Error("nil input must fail")
 	}
 }
+
+func TestParseIntervalsWithZeroOffNeedsNoOffPower(t *testing.T) {
+	data := `<workout_file><workout><IntervalsT Repeat="3" OnDuration="30" OffDuration="0" OnPower="1.0" OffPower="0"/></workout></workout_file>`
+	w, err := Parse([]byte(data), 200)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	b := w.Blocks[0]
+	if b.Repeat != 3 || len(b.Steps) != 1 || b.Steps[0].From != 200 {
+		t.Errorf("block = %+v", b)
+	}
+}
