@@ -9,6 +9,7 @@ import (
 
 func readFixture(t *testing.T, name string) []byte {
 	t.Helper()
+	//nolint:gosec // G304: name is a fixture compiled into the test package.
 	data, err := os.ReadFile(filepath.Join("testdata", name))
 	if err != nil {
 		t.Fatal(err)
