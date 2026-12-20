@@ -2225,8 +2225,14 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   border-radius: var(--nl-radius);
 }
 
+/* A route row carries up to five icon actions. On a narrow screen they wrap
+   under the name instead of squeezing the load button below 44px. */
+.route-item {
+  flex-wrap: wrap;
+}
+
 .route-load {
-  flex: 1 1 auto;
+  flex: 1 1 160px;
   min-width: 0;
   min-height: 44px;
   padding: 6px 0;
