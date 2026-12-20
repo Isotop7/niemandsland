@@ -965,9 +965,15 @@ body[data-source="reference"] .source-chip::before {
   display: contents;
 }
 
+/* The stacked page reads top to bottom: Control, the loaded route, the
+   planner, and only then the tray of saved routes, rides and Bluetooth.
+   The tray needs its own order: without one it sorts first, ahead of
+   Control, because its sheet children's orders do not reach the workspace. */
 .control { order: 1; }
 .route { order: 2; }
 .planner { order: 3; }
+.desk-tray { order: 4; }
+/* Sheet order inside the tray: saved routes, rides, Bluetooth data. */
 .rides { order: 4; }
 .raw { order: 5; }
 
