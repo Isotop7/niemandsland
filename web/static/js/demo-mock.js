@@ -190,10 +190,11 @@
         if (uuid === SVC.CLICK_PRIMARY) return chars;
         throw new Error('service ' + uuid + ' not found');
       }, null);
-      state[label] = handle;
+      if (!state[label]) state[label] = handle;
       state.clickDevices = state.clickDevices || {};
-      state.clickDevices[second ? 'click-2' : 'click'] = handle;
-      if (!second) state.click = handle;
+      const clickKey = second ? 'click-2' : 'click';
+      if (!state.clickDevices[clickKey]) state.clickDevices[clickKey] = handle;
+      if (!second && !state.click) state.click = handle;
       return handle.device;
     }
 

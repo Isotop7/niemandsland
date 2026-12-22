@@ -820,7 +820,7 @@ func (s *Server) handleRouteCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if s.cfg.Demo {
-		s.routeError(w, errors.New("route planning is not available in the demo"))
+		s.render(w, "route_error", errorData{Message: "Route planning is not available in the demo. Pick the sample route from the saved routes."})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
@@ -1058,10 +1058,6 @@ func (s *Server) resolvePlace(ctx context.Context, r *http.Request, field string
 	if errLat == nil && errLon == nil && geo.ValidateCoord(lat, lon) == nil {
 		return geo.Place{Label: label, Lat: lat, Lon: lon}, nil
 	}
-	if s.cfg.Demo {
-		return geo.Place{}, errors.New("place search is not available in the demo")
-	}
-
 	lang := geo.LangFromAcceptLanguage(r.Header.Get("Accept-Language"))
 	results, err := s.photon.Search(ctx, label, lang, 1)
 	if err != nil {
