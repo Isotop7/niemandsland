@@ -20,7 +20,6 @@ import (
 	_ "time/tzdata"
 
 	"niemandsland/internal/cli"
-	"niemandsland/internal/demo"
 	"niemandsland/internal/server"
 	"niemandsland/internal/settings"
 	"niemandsland/internal/tlscert"
@@ -54,9 +53,6 @@ func main() {
 		return
 	}
 	if opts.Demo {
-		if err := demo.MarkDataDir(opts.DataDir); err != nil {
-			logger.Fatalf("demo: %v", err)
-		}
 		logger.Printf("Demo mode: simulated trainer, sample route in %s", opts.DataDir)
 	}
 
