@@ -10,6 +10,7 @@ import (
 
 	"niemandsland/internal/climbs"
 	"niemandsland/internal/geo"
+	"niemandsland/internal/units"
 )
 
 // Layout of the chart in SVG user units.
@@ -107,36 +108,46 @@ func (c *Chart) SetClimbs(list []climbs.Climb) {
 	}
 }
 
-// New builds the chart for a profile.
+// New builds the metric chart for a profile.
 func New(p geo.Profile) Chart {
+	return NewWithUnits(p, units.Metric)
+}
+
+// NewWithUnits builds the chart for a profile with the grid and distance
+// ticks labelled in the rider's display units. The profile itself stays
+// metric, so the geometry is identical for both unit systems.
+func NewWithUnits(p geo.Profile, mode string) Chart {
 	c := Chart{Length: p.Length}
 	if len(p.Points) < 2 || p.Length <= 0 {
 		return c
 	}
+	mode = displayMode(mode)
 
 	span := p.MaxEle - p.MinEle
 	pad := math.Max(4, span*0.08)
 	c.EleLo, c.EleHi = p.MinEle-pad, p.MaxEle+pad
 
-	// Elevation grid.
-	step := niceStep((c.EleHi - c.EleLo) / 5)
-	first := math.Ceil(c.EleLo/step) * step
-	for v := first; v <= c.EleHi+step*1e-9; v += step {
-		c.Grid = append(c.Grid, GridLine{Y: c.eleY(v), Label: formatTick(v)})
+	// Elevation grid: steps are chosen in the display unit so the lines sit
+	// on round numbers (250 m or 500 ft), then mapped back to metres for Y.
+	eleLo, eleHi := units.Elevation(c.EleLo, mode), units.Elevation(c.EleHi, mode)
+	step := niceStep((eleHi - eleLo) / 5)
+	first := math.Ceil(eleLo/step) * step
+	for v := first; v <= eleHi+step*1e-9; v += step {
+		c.Grid = append(c.Grid, GridLine{Y: c.eleY(fromDisplayElevation(v, mode)), Label: formatTick(v)})
 	}
 
-	// Distance ticks.
-	km := p.Length / 1000
-	step = niceStep(km / 8)
+	// Distance ticks, likewise chosen in kilometres or miles.
+	dist := units.Distance(p.Length, mode)
+	step = niceStep(dist / 8)
 	if step < 0.1 {
 		step = 0.1
 	}
-	for v := 0.0; v <= km+step*1e-9; v += step {
+	for v := 0.0; v <= dist+step*1e-9; v += step {
 		label := formatTick(v)
-		if v+step > km {
-			label += " km"
+		if v+step > dist {
+			label += " " + units.DistanceUnit(mode)
 		}
-		c.Ticks = append(c.Ticks, Tick{X: c.distX(v * 1000), Label: label})
+		c.Ticks = append(c.Ticks, Tick{X: c.distX(v * distanceMetres(mode)), Label: label})
 	}
 	// The outermost labels are anchored inward so they stay inside the chart.
 	c.Ticks[0].First = true
@@ -345,6 +356,30 @@ func niceStep(raw float64) float64 {
 func formatTick(v float64) string {
 	s := strconv.FormatFloat(v, 'f', 1, 64)
 	return strings.TrimSuffix(s, ".0")
+}
+
+func displayMode(mode string) string {
+	if mode == units.Imperial {
+		return units.Imperial
+	}
+	return units.Metric
+}
+
+// distanceMetres is the length of one display distance unit: a kilometre or
+// a mile.
+func distanceMetres(mode string) float64 {
+	if displayMode(mode) == units.Imperial {
+		return units.MetresPerMile
+	}
+	return 1000
+}
+
+// fromDisplayElevation converts a display elevation (m or ft) back to metres.
+func fromDisplayElevation(v float64, mode string) float64 {
+	if displayMode(mode) == units.Imperial {
+		return v * units.MetresPerFoot
+	}
+	return v
 }
 
 func num(v float64) string {

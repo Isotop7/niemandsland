@@ -1191,7 +1191,7 @@ func TestRidesExportZip(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/zip" {
 		t.Fatalf("HTTP %d, %q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-	if got := resp.Header.Get("Content-Disposition"); got != `attachment; filename="niemandsland-rides.zip"` {
+	if got := resp.Header.Get("Content-Disposition"); got != `attachment; filename="niemandsland-backup.zip"` {
 		t.Errorf("Content-Disposition = %q", got)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -1210,8 +1210,15 @@ func TestRidesExportZip(t *testing.T) {
 		}
 		files[f.Name] = b
 	}
-	if len(files) != 4 {
-		t.Fatalf("zip holds %d files, want 4: %v", len(files), files)
+	if len(files) != 8 {
+		t.Fatalf("zip holds %d entries, want 8 (manifest, 2 rides x FIT/summary/trace, settings)", len(files))
+	}
+	var manifest struct {
+		Format  string `json:"format"`
+		Version int    `json:"version"`
+	}
+	if err := json.Unmarshal(files["manifest.json"], &manifest); err != nil || manifest.Format != "niemandsland-backup" || manifest.Version != 1 {
+		t.Errorf("manifest.json = %s, %v", files["manifest.json"], err)
 	}
 	for i := 0; i < 2; i++ {
 		id := fmt.Sprintf("20251212-17200%d-abc1", i)
@@ -1384,7 +1391,7 @@ func TestSettings(t *testing.T) {
 	srv, up := newTestApp(t)
 
 	body := read(t, do(t, srv, http.MethodGet, "/settings", nil))
-	for _, want := range []string{`id="settings-form"`, `name="riderKg"`, `value="75"`, `name="brouterUrl"`, `value="` + up.brouter.URL + `/brouter"`, `0.37 kg/m`} {
+	for _, want := range []string{`id="settings-form"`, `name="riderKg"`, `value="75"`, `name="brouterUrl"`, `value="` + up.brouter.URL + `/brouter"`, `0.37 kg/m`, `name="units"`, `<option value="metric" selected>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("settings form lacks %q:\n%s", want, body)
 		}
@@ -1437,6 +1444,78 @@ func TestSettings(t *testing.T) {
 	}))
 	if !strings.Contains(nan, "Enter a number.") {
 		t.Errorf("NaN weight:\n%s", nan)
+	}
+}
+
+func TestImperialUnits(t *testing.T) {
+	dir := t.TempDir()
+	srv, up := newTestAppIn(t, dir)
+
+	// Saving the unit setting persists it and reaches the boot JSON and the
+	// markup labels.
+	saved := read(t, do(t, srv, http.MethodPost, "/settings", url.Values{
+		"riderKg": {"75"}, "bikeKg": {"10"}, "maxGrade": {"10"}, "crr": {"0.004"},
+		"estPowerW": {"150"}, "brouterUrl": {up.brouter.URL + "/brouter"}, "units": {"imperial"},
+	}))
+	for _, want := range []string{"Settings saved.", `<option value="imperial" selected>`, `&#34;units&#34;:&#34;imperial&#34;`} {
+		if !strings.Contains(saved, want) {
+			t.Errorf("saved imperial form lacks %q:\n%s", want, saved)
+		}
+	}
+	form := read(t, do(t, srv, http.MethodGet, "/settings", nil))
+	if !strings.Contains(form, `<option value="imperial" selected>`) {
+		t.Errorf("the stored unit choice is not selected:\n%s", form)
+	}
+
+	// Route card, its chart labels and the saved-route row are converted; the
+	// stored route itself stays metric.
+	card := read(t, do(t, srv, http.MethodPost, "/routes", planForm()))
+	for _, want := range []string{
+		`0.5 mi · 131 ft up`,
+		`0.5 mi with 131 ft of climbing`,
+		`class="route-item-meta">0.5 mi · 131 ft up`,
+		`data-route="`,
+	} {
+		if !strings.Contains(card, want) {
+			t.Errorf("imperial route card lacks %q:\n%s", want, card)
+		}
+	}
+	// The stored route stays metric: the embedded JSON and the GPX file are
+	// in metres regardless of the display choice.
+	m := routeIDRe.FindStringSubmatch(card)
+	if m == nil {
+		t.Fatal("no route ID in the card")
+	}
+	gpxResp := do(t, srv, http.MethodGet, "/routes/"+m[1]+"/gpx", nil)
+	gpx := read(t, gpxResp)
+	if !strings.Contains(gpx, "<gpx") || !strings.Contains(gpx, "<ele>110</ele>") {
+		t.Errorf("the GPX must stay metric (metres): %.300s", gpx)
+	}
+
+	// A saved ride list and history page use the same units.
+	resp, body := postRide(t, srv, ridePayload())
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("save ride: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	list := read(t, do(t, srv, http.MethodGet, "/partials/rides", nil))
+	if !strings.Contains(list, "0.0 mi") || strings.Contains(list, "0.1 km") {
+		t.Errorf("imperial ride row:\n%s", list)
+	}
+	history := read(t, do(t, srv, http.MethodGet, "/history", nil))
+	if !strings.Contains(history, "Weekly distance (mi)") || !strings.Contains(history, "Weekly ascent (ft)") {
+		t.Errorf("history headings are not imperial:\n%s", history)
+	}
+	if !strings.Contains(history, `<body data-history="on" data-units="imperial">`) {
+		t.Errorf("history page does not carry the unit mode")
+	}
+
+	// An invalid unit choice is rejected without touching the stored ones.
+	bad := read(t, do(t, srv, http.MethodPost, "/settings", url.Values{
+		"riderKg": {"75"}, "bikeKg": {"10"}, "maxGrade": {"10"}, "crr": {"0.004"},
+		"estPowerW": {"150"}, "brouterUrl": {up.brouter.URL + "/brouter"}, "units": {"yards"},
+	}))
+	if !strings.Contains(bad, "Units must be metric or imperial") || strings.Contains(bad, "Settings saved.") {
+		t.Errorf("invalid units save:\n%s", bad)
 	}
 }
 

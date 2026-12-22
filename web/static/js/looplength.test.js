@@ -41,3 +41,12 @@ test('label formats metres as whole kilometres, snapping first', () => {
   assert.equal(LoopLength.label(12000), '10 km');
   assert.equal(LoopLength.label('nope'), '20 km');
 });
+
+test('label shows miles with one decimal in imperial', () => {
+  assert.equal(LoopLength.label(20000, 'imperial'), '12.4 mi');
+  assert.equal(LoopLength.label(5000, 'imperial'), '3.1 mi');
+  assert.equal(LoopLength.label(100000, 'imperial'), '62.1 mi');
+  // The stored length stays metres and snaps to the metric 5 km step.
+  assert.equal(LoopLength.label(12000, 'imperial'), '6.2 mi');
+  assert.equal(LoopLength.label('nope', 'imperial'), '12.4 mi');
+});
