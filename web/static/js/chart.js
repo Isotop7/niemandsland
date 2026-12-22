@@ -134,7 +134,12 @@
     if (!tip || !svg) return;
     const p = SIM.at(profile, dist);
     const grade = (p.grade > 0 ? '+' : '') + p.grade.toFixed(1) + ' %';
-    const unit = Units || { distance: function (m) { return m / 1000; }, elevation: function (m) { return m; }, distanceUnit: function () { return 'km'; }, elevationUnit: function () { return 'm'; } };
+    const unit = Units || {
+      distance: function (m, mode) { return mode === 'imperial' ? m / 1609.344 : m / 1000; },
+      elevation: function (m, mode) { return mode === 'imperial' ? m / 0.3048 : m; },
+      distanceUnit: function (mode) { return mode === 'imperial' ? 'mi' : 'km'; },
+      elevationUnit: function (mode) { return mode === 'imperial' ? 'ft' : 'm'; },
+    };
     tip.textContent = unit.distance(dist, unitsMode).toFixed(2) + ' ' + unit.distanceUnit(unitsMode)
       + ' · ' + Math.round(unit.elevation(p.ele, unitsMode)) + ' ' + unit.elevationUnit(unitsMode)
       + ' · ' + grade;

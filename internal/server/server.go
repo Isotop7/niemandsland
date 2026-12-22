@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -81,6 +82,8 @@ type Server struct {
 	allowed     hostAllowlist
 	handler     http.Handler
 	log         *log.Logger
+	unitsMu     sync.RWMutex
+	unitsCache  string
 }
 
 // New builds a Server.
@@ -337,7 +340,9 @@ type routeCardData struct {
 
 // newRouteCardData builds the card for a saved route: the profile feeds both
 // the chart and the climb list so bands and entries always agree. mode is the
-// display unit system; the stored route stays metric.
+// display unit system; the stored route stays metric. list is passed by value;
+// setting list.Units here only affects the copy stored in the returned struct,
+// not the caller's variable.
 func newRouteCardData(route *routes.Route, json string, oob bool, list routesListData, mode string, best efforts.Best) routeCardData {
 	profile := route.GeoProfile()
 	c := chart.NewWithUnits(profile, mode)
@@ -555,10 +560,33 @@ func unitsMode(mode string) string {
 	return units.Metric
 }
 
-// displayUnits loads the saved unit system for a render boundary.
+// displayUnits returns the cached display unit system, loading it from
+// disk on first use. The cache is invalidated when settings are saved.
 func (s *Server) displayUnits() string {
+	s.unitsMu.RLock()
+	cached := s.unitsCache
+	s.unitsMu.RUnlock()
+	if cached != "" {
+		return cached
+	}
+	// Double-checked: another goroutine may have populated the cache between
+	// the read lock above and this write lock.
+	s.unitsMu.Lock()
+	defer s.unitsMu.Unlock()
+	if s.unitsCache != "" {
+		return s.unitsCache
+	}
 	set, _ := s.loadSettings()
-	return unitsMode(set.Units)
+	s.unitsCache = unitsMode(set.Units)
+	return s.unitsCache
+}
+
+// invalidateUnitsCache clears the cached display unit system so the next
+// render reloads it from disk.
+func (s *Server) invalidateUnitsCache() {
+	s.unitsMu.Lock()
+	s.unitsCache = ""
+	s.unitsMu.Unlock()
 }
 
 // --- page ------------------------------------------------------------------
@@ -802,7 +830,7 @@ func (s *Server) handleRouteCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Printf("save route: installed without durable sync: %v", err)
 	}
-	mode := s.displayUnits()
+	mode := unitsMode(set.Units)
 	list := s.routesList(mode, true)
 	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, list, mode, list.bestFor(route.ID)))
 }
@@ -1533,14 +1561,14 @@ func (s *Server) handleRidePage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ride not found", http.StatusNotFound)
 		return
 	}
-	mode := s.displayUnits()
+	set, setErr := s.loadSettings()
+	mode := unitsMode(set.Units)
 	var c chart.RideChart
 	if sum.Trace != nil {
 		c = chart.NewRideChartWithUnits(*sum.Trace, mode)
 	} else {
 		c.Empty = true
 	}
-	set, setErr := s.loadSettings()
 	form := settingsFormData{Settings: set, Errors: map[string]string{}}
 	var warning string
 	if setErr != nil {
@@ -1775,6 +1803,7 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.invalidateUnitsCache()
 	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: bootJSON(set)})
 }
 
@@ -1800,6 +1829,7 @@ func (s *Server) handleSettingsReset(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.invalidateUnitsCache()
 	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: bootJSON(set)})
 }
 

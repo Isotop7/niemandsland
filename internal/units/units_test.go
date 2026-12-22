@@ -18,11 +18,11 @@ func TestConversions(t *testing.T) {
 	if got := Speed(1, Metric); got != 3.6 {
 		t.Errorf("1 m/s metric = %v, want 3.6", got)
 	}
-	if got := Speed(1, Imperial); got != MPS_TO_MPH {
-		t.Errorf("1 m/s imperial = %v, want %v", got, MPS_TO_MPH)
+	if got := Speed(1, Imperial); got != MpsToMph {
+		t.Errorf("1 m/s imperial = %v, want %v", got, MpsToMph)
 	}
-	if got := Speed(10, Imperial); got != 10*MPS_TO_MPH {
-		t.Errorf("10 m/s imperial = %v, want %v", got, 10*MPS_TO_MPH)
+	if got := Speed(10, Imperial); got != 10*MpsToMph {
+		t.Errorf("10 m/s imperial = %v, want %v", got, 10*MpsToMph)
 	}
 }
 

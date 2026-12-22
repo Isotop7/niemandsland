@@ -42,7 +42,7 @@
   // speedFromKmh converts a speed already in km/h (trainer readings) to the
   // display unit.
   function speedFromKmh(kmh, m) {
-    if (mode(m) === IMPERIAL) return kmh / 1.609344;
+    if (mode(m) === IMPERIAL) return kmh / (METRES_PER_MILE / 1000);
     return kmh;
   }
 

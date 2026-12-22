@@ -18,8 +18,8 @@ const (
 const (
 	MetresPerMile = 1609.344
 	MetresPerFoot = 0.3048
-	MPS_TO_KMH    = 3.6
-	MPS_TO_MPH    = 2.2369362920544
+	MpsToKmh      = 3.6
+	MpsToMph      = 2.2369362920544
 )
 
 // Valid reports whether mode names a known unit system.
@@ -53,9 +53,9 @@ func Elevation(m float64, mode string) float64 {
 // Speed converts metres per second to km/h or mph.
 func Speed(ms float64, mode string) float64 {
 	if normal(mode) == Imperial {
-		return ms * MPS_TO_MPH
+		return ms * MpsToMph
 	}
-	return ms * MPS_TO_KMH
+	return ms * MpsToKmh
 }
 
 // DistanceUnit is the short distance label, km or mi.
@@ -102,13 +102,19 @@ func finite(v float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0)
 }
 
-// FormatDistance renders metres as kilometres or miles with one decimal.
-func FormatDistance(m float64, mode string) string {
+// formatDistance renders metres as kilometres or miles with the given
+// number of decimal places.
+func formatDistance(m float64, mode string, digits int) string {
 	v := Distance(m, mode)
 	if !finite(v) {
 		return "–"
 	}
-	return strconv.FormatFloat(v, 'f', 1, 64) + " " + DistanceUnit(mode)
+	return strconv.FormatFloat(v, 'f', digits, 64) + " " + DistanceUnit(mode)
+}
+
+// FormatDistance renders metres as kilometres or miles with one decimal.
+func FormatDistance(m float64, mode string) string {
+	return formatDistance(m, mode, 1)
 }
 
 // FormatElevation renders metres as whole metres or feet.
@@ -133,10 +139,7 @@ func FormatSpeed(ms float64, mode string) string {
 // one-decimal miles, matching the client stepper's label.
 func FormatLoopLength(m float64, mode string) string {
 	if normal(mode) == Imperial {
-		return FormatDistance(m, mode)
+		return formatDistance(m, mode, 1)
 	}
-	if !finite(m) {
-		return "–"
-	}
-	return strconv.FormatFloat(m/1000, 'f', 0, 64) + " " + DistanceUnit(Metric)
+	return formatDistance(m, Metric, 0)
 }

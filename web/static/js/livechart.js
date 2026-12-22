@@ -12,6 +12,8 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   // Every topbar series that a recorded sample can carry, in lane order.
+  // The speed unit here is the metric default; build() overrides it to mph
+  // when the display unit system is imperial.
   const SERIES = [
     { key: 'power', label: 'Power', unit: 'W', digits: 0, cls: 'is-power', weight: 1.5, minSpan: 100, value: function (s) { return number(s.power); } },
     { key: 'hr', label: 'Heart rate', unit: 'bpm', digits: 0, cls: 'is-hr', weight: 1, minSpan: 40, value: function (s) { return number(s.hr); } },
