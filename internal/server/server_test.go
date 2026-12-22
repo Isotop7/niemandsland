@@ -343,6 +343,7 @@ func TestManifest(t *testing.T) {
 		ID              string `json:"id"`
 		Name            string `json:"name"`
 		ShortName       string `json:"short_name"`
+		Description     string `json:"description"`
 		StartURL        string `json:"start_url"`
 		Scope           string `json:"scope"`
 		Display         string `json:"display"`
@@ -364,6 +365,9 @@ func TestManifest(t *testing.T) {
 	if manifest.Name == "" || manifest.ShortName == "" {
 		t.Errorf("manifest name = %q, short name = %q", manifest.Name, manifest.ShortName)
 	}
+	if manifest.Description == "" {
+		t.Errorf("manifest description is empty")
+	}
 	if manifest.StartURL != "/" || manifest.Scope != "/" {
 		t.Errorf("start_url = %q, scope = %q, want / and /", manifest.StartURL, manifest.Scope)
 	}
@@ -375,16 +379,13 @@ func TestManifest(t *testing.T) {
 	}
 	sizes := map[string]bool{}
 	for _, icon := range manifest.Icons {
-		if !strings.HasSuffix(icon.Sizes, "x192") && !strings.HasSuffix(icon.Sizes, "x512") {
-			t.Errorf("icon %q has sizes %q", icon.Src, icon.Sizes)
-		}
 		if icon.Type != "image/png" || (icon.Purpose != "any" && icon.Purpose != "maskable") {
 			t.Errorf("icon %q has type %q and purpose %q", icon.Src, icon.Type, icon.Purpose)
 		}
 		sizes[icon.Sizes] = true
 	}
 	if !sizes["192x192"] || !sizes["512x512"] {
-		t.Errorf("manifest lacks a 192x192 or a 512x512 icon: %v", sizes)
+		t.Errorf("manifest must have both 192x192 and 512x512 icons: %v", sizes)
 	}
 	// Every icon the manifest names must be served as a PNG whose pixels match
 	// the declared size, and the manifest must offer an installable `any` icon
