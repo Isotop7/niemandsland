@@ -1,5 +1,35 @@
+{{define "backup_report"}}
+<div id="backup-report" class="backup-report">
+  {{with .Error}}
+  <div class="notice is-danger" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p>{{.}}</p>
+  </div>
+  {{end}}
+  {{if not .Error}}
+  <div class="notice is-success" role="status">
+    <svg class="icon" aria-hidden="true"><use href="#i-finish"/></svg>
+    <p>{{.Summary}}</p>
+  </div>
+  {{end}}
+  {{if .Skipped}}
+  <div class="notice is-warning" role="alert">
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <div class="backup-skipped">
+      <p>These entries were skipped:</p>
+      <ul>
+        {{range .Skipped}}<li>{{.}}</li>{{end}}
+      </ul>
+    </div>
+  </div>
+  {{end}}
+  {{if .Routes}}{{template "routes_list" .Routes}}{{end}}
+  {{if .Rides}}{{template "rides_list" .Rides}}{{end}}
+  {{if .Boot}}<span id="boot" data-boot="{{.Boot}}" hx-swap-oob="true" hidden></span>{{end}}
+</div>
+{{end}}
 {{define "rides_list"}}
-<div id="rides-list" class="rides-list">
+<div id="rides-list" class="rides-list"{{if .OOB}} hx-swap-oob="true"{{end}}>
   {{if .Error}}
   <div class="notice is-danger" role="alert">
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>

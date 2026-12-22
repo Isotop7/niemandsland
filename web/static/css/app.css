@@ -2427,6 +2427,58 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   margin: 0;
 }
 
+.backup-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+
+.backup-label {
+  font-size: 13px;
+  color: var(--nl-text-muted);
+}
+
+.backup-file {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--nl-text);
+  background: var(--nl-bg);
+  border: 1px solid var(--nl-border-strong);
+  border-radius: var(--nl-radius);
+}
+
+.backup-report:not(:empty) {
+  margin-bottom: 8px;
+}
+
+@media (min-width: 1024px) {
+  body[data-ride="idle"] #backup-report:not(:empty) {
+    flex: none;
+    max-height: 42%;
+    overflow-y: auto;
+  }
+}
+
+.backup-report .notice + .notice {
+  margin-top: 8px;
+}
+
+.backup-skipped ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.backup-skipped li {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+
 /* --- raw Bluetooth view --------------------------------------------------- */
 
 .raw summary {

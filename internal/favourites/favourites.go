@@ -90,20 +90,9 @@ func (st *Store) load() ([]Favourite, error) {
 // coordinates match an existing entry is not stored twice: the list comes
 // back unchanged and existed reports true.
 func (st *Store) Add(f Favourite) (list []Favourite, existed bool, err error) {
-	f.Name = strings.TrimSpace(f.Name)
-	f.Label = strings.TrimSpace(f.Label)
-	switch {
-	case f.Name == "":
-		return nil, false, errors.New("a favourite needs a name")
-	case utf8.RuneCountInString(f.Name) > MaxNameRunes:
-		return nil, false, fmt.Errorf("a name is limited to %d characters", MaxNameRunes)
-	case f.Label == "":
-		return nil, false, errors.New("a favourite needs an address")
-	case utf8.RuneCountInString(f.Label) > MaxLabelRunes:
-		return nil, false, fmt.Errorf("a place name is limited to %d characters", MaxLabelRunes)
-	}
-	if err := geo.ValidateCoord(f.Lat, f.Lon); err != nil {
-		return nil, false, errors.New("those coordinates are not valid")
+	f, err = normalize(f)
+	if err != nil {
+		return nil, false, err
 	}
 
 	st.mu.Lock()
@@ -131,6 +120,102 @@ func (st *Store) Add(f Favourite) (list []Favourite, existed bool, err error) {
 		return nil, false, err
 	}
 	return sorted, false, nil
+}
+
+// normalize trims the text fields and applies the input rules of Add.
+func normalize(f Favourite) (Favourite, error) {
+	f.Name = strings.TrimSpace(f.Name)
+	f.Label = strings.TrimSpace(f.Label)
+	switch {
+	case f.Name == "":
+		return Favourite{}, errors.New("a favourite needs a name")
+	case utf8.RuneCountInString(f.Name) > MaxNameRunes:
+		return Favourite{}, fmt.Errorf("a name is limited to %d characters", MaxNameRunes)
+	case f.Label == "":
+		return Favourite{}, errors.New("a favourite needs an address")
+	case utf8.RuneCountInString(f.Label) > MaxLabelRunes:
+		return Favourite{}, fmt.Errorf("a place name is limited to %d characters", MaxLabelRunes)
+	}
+	if err := geo.ValidateCoord(f.Lat, f.Lon); err != nil {
+		return Favourite{}, errors.New("those coordinates are not valid")
+	}
+	return f, nil
+}
+
+// ImportSkipped describes one favourite of a backup that was not stored.
+type ImportSkipped struct {
+	Name   string
+	Reason string
+}
+
+// Import merges favourites from a backup into the stored list. An entry must
+// pass the rules Add applies, carry an ID of the shape this package creates,
+// not duplicate a stored place or ID, and fit under MaxFavourites; anything
+// else is skipped and reported. The stored entries win.
+func (st *Store) Import(items []Favourite) (added int, skipped []ImportSkipped, err error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	list, err := st.load()
+	if err != nil {
+		return 0, nil, err
+	}
+	ids := make(map[string]bool, len(list))
+	for _, f := range list {
+		ids[f.ID] = true
+	}
+	changed := false
+	for i, item := range items {
+		name := item.Name
+		if name == "" {
+			name = fmt.Sprintf("entry %d", i+1)
+		}
+		f, nerr := normalize(item)
+		if nerr != nil {
+			skipped = append(skipped, ImportSkipped{Name: name, Reason: nerr.Error()})
+			continue
+		}
+		if !fsutil.ValidID(f.ID) {
+			skipped = append(skipped, ImportSkipped{Name: name, Reason: "invalid ID"})
+			continue
+		}
+		if ids[f.ID] {
+			skipped = append(skipped, ImportSkipped{Name: name, Reason: "duplicate ID"})
+			continue
+		}
+		dup := false
+		for _, old := range list {
+			if samePlace(old, f) {
+				dup = true
+				break
+			}
+		}
+		if dup {
+			skipped = append(skipped, ImportSkipped{Name: name, Reason: "already saved"})
+			continue
+		}
+		if len(list) >= MaxFavourites {
+			skipped = append(skipped, ImportSkipped{Name: name, Reason: "list is full"})
+			continue
+		}
+		if f.CreatedAt.IsZero() {
+			f.CreatedAt = time.Now().UTC()
+		}
+		list = append(list, f)
+		ids[f.ID] = true
+		added++
+		changed = true
+	}
+	if !changed {
+		return 0, skipped, nil
+	}
+	sorted := sortList(list)
+	if err := st.write(sorted); err != nil {
+		if fsutil.Installed(err) {
+			return added, skipped, err
+		}
+		return 0, skipped, err
+	}
+	return added, skipped, nil
 }
 
 // Remove deletes the favourite with id and returns the remaining list.
