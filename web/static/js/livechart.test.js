@@ -36,6 +36,23 @@ test('build omits absent metrics and breaks the line on a missing reading', () =
   assert.ok(Math.abs(m.values.speed[0] - 36) < 1e-9);
 });
 
+test('the speed lane shows mph in imperial and keeps the stored m/s', () => {
+  const samples = [
+    sample(1700000000000, { power: 200, speed: 10 }),
+    sample(1700000001000, { power: 210, speed: 10 }),
+  ];
+  const m = LC.build(samples, 600, 300, 'imperial');
+  const speed = m.lanes.find(function (l) { return l.key === 'speed'; });
+  assert.ok(speed);
+  assert.equal(speed.unit, 'mph');
+  assert.ok(Math.abs(m.values.speed[0] - 22.369362920544) < 1e-9);
+  // The metric default still converts to km/h.
+  const metric = LC.build(samples, 600, 300);
+  const kmh = metric.lanes.find(function (l) { return l.key === 'speed'; });
+  assert.equal(kmh.unit, 'km/h');
+  assert.ok(Math.abs(metric.values.speed[0] - 36) < 1e-9);
+});
+
 test('grade is only drawn when samples carry it and its scale includes zero', () => {
   const without = LC.build([sample(1000, { power: 180 })], 600, 300);
   assert.deepEqual(without.lanes.map(function (l) { return l.key; }), ['power']);

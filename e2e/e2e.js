@@ -460,6 +460,31 @@ async function summaryReachable(page, label) {
   }
 }
 
+// The stacked page below 1024px reads Control, the loaded route, the
+// planner, and only then the tray of saved routes, rides and Bluetooth.
+async function checkMobileOrder(page, label) {
+  const tops = await page.evaluate(function () {
+    const at = function (sel) {
+      const el = document.querySelector(sel);
+      return el && el.getClientRects().length ? Math.round(el.getBoundingClientRect().top + window.scrollY) : null;
+    };
+    return {
+      control: at('#control'),
+      route: at('#route-panel'),
+      planner: at('#planner'),
+      tray: at('.desk-tray'),
+      sheets: Array.from(document.querySelectorAll('.desk-tray > details'))
+        .map(function (el) { return Math.round(el.getBoundingClientRect().top + window.scrollY); }),
+    };
+  });
+  check(tops.control != null && tops.control < tops.route && tops.route < tops.planner,
+    label + ': Control, then the route, then the planner ' + JSON.stringify(tops));
+  check(tops.tray != null && tops.planner < tops.tray,
+    label + ': the tray follows the planner ' + JSON.stringify(tops));
+  check(tops.sheets.every(function (t, i) { return i === 0 || tops.sheets[i - 1] < t; }),
+    label + ': saved routes, rides and Bluetooth keep their order ' + JSON.stringify(tops.sheets));
+}
+
 // The idle planning desk fits the viewport: no page scroll, the workspace
 // and tray inside it, the profile filling its cell, nothing cut off.
 async function deskFit(page, label, want) {
@@ -1971,6 +1996,7 @@ async function run() {
   console.log('== favourites after reloads');
   await page.setViewportSize({ width: 375, height: 812 });
   await page.reload({ waitUntil: 'networkidle' });
+  await checkMobileOrder(page, 'mobile stacked order');
   await star('from').click();
   await page.waitForSelector('#from-fav [data-pick]', { timeout: 10000 });
   await htmxReady(page, '#from-fav');

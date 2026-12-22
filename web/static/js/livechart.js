@@ -4,14 +4,16 @@
  * DOM, so the file also runs under Node for tests.
  */
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.LiveChart = factory();
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(root.Units || null);
+  else root.LiveChart = factory(root.Units || null);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (Units) {
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
 
   // Every topbar series that a recorded sample can carry, in lane order.
+  // The speed unit here is the metric default; build() overrides it to mph
+  // when the display unit system is imperial.
   const SERIES = [
     { key: 'power', label: 'Power', unit: 'W', digits: 0, cls: 'is-power', weight: 1.5, minSpan: 100, value: function (s) { return number(s.power); } },
     { key: 'hr', label: 'Heart rate', unit: 'bpm', digits: 0, cls: 'is-hr', weight: 1, minSpan: 40, value: function (s) { return number(s.hr); } },
@@ -244,21 +246,39 @@
     return lane.plotBottom - (v - lane.lo) / span * (lane.plotBottom - lane.plotTop);
   }
 
+  // Imperial speed lanes show mph; the stored samples stay in m/s and the
+  // metric lane shows km/h.
+  const KMH_PER_MPH = 1.609344;
+
+  function isImperial(mode) {
+    return mode === (Units ? Units.IMPERIAL : 'imperial');
+  }
+
+  function speedToMph(kmh) {
+    return kmh / KMH_PER_MPH;
+  }
+
   /*
    * Build the whole chart geometry for a pixel-sized box. Returns lanes in
    * lane order, the shared time axis, and the raw aligned values for hover.
+   * mode selects the display unit system for the speed lane.
    */
-  function build(samples, width, height) {
+  function build(samples, width, height, mode) {
     const list = Array.isArray(samples) ? samples : [];
     const times = timeline(list);
     const values = {};
     const present = [];
+    const imperial = isImperial(mode);
     for (let s = 0; s < SERIES.length; s++) {
-      const series = SERIES[s];
+      const base = SERIES[s];
+      const series = imperial && base.key === 'speed'
+        ? Object.assign({}, base, { unit: 'mph' })
+        : base;
       const aligned = new Array(list.length);
       let has = false;
       for (let i = 0; i < list.length; i++) {
-        const v = series.value(list[i] || {});
+        let v = series.value(list[i] || {});
+        if (v != null && imperial && series.key === 'speed') v = speedToMph(v);
         aligned[i] = v;
         if (v != null) has = true;
       }
@@ -374,6 +394,7 @@
   let raf = null;
   let frameXMax = MIN_WINDOW;
   let displayMs = null;
+  let unitsMode = 'metric';
 
   function svgEl(name, attrs) {
     const el = document.createElementNS(SVG_NS, name);
@@ -397,7 +418,9 @@
   }
 
   function currentValue(lane, live) {
-    const v = live ? number(live[lane.key]) : null;
+    let v = live ? number(live[lane.key]) : null;
+    // Live speed is reported in km/h; the lane values follow the display unit.
+    if (v != null && lane.key === 'speed' && isImperial(unitsMode)) v = speedToMph(v);
     return v != null ? v : lane.lastValue;
   }
 
@@ -782,6 +805,7 @@
     modelSig = '';
     lastSamples = [];
     lastLive = {};
+    unitsMode = 'metric';
     hoverT = null;
     pointerY = null;
     active = false;
@@ -802,6 +826,7 @@
       renderTimerMs = o.timerMs;
       renderWall = nowWall();
     }
+    if (o.units != null) unitsMode = isImperial(o.units) ? 'imperial' : 'metric';
     if (!svg || !mount) {
       syncLoop();
       return;
@@ -815,10 +840,10 @@
     if (!count) displayMs = null;
     const first = count ? number(lastSamples[0].ts) : null;
     const last = count ? number(lastSamples[count - 1].ts) : null;
-    const sig = size.w + 'x' + size.h + '|' + count + '|' + first + '|' + last;
+    const sig = size.w + 'x' + size.h + '|' + count + '|' + first + '|' + last + '|' + unitsMode;
     if (sig !== modelSig) {
       modelSig = sig;
-      model = build(lastSamples, size.w, size.h);
+      model = build(lastSamples, size.w, size.h, unitsMode);
       drawModel();
     }
     updateCurrent();

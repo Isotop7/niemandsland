@@ -965,9 +965,15 @@ body[data-source="reference"] .source-chip::before {
   display: contents;
 }
 
+/* The stacked page reads top to bottom: Control, the loaded route, the
+   planner, and only then the tray of saved routes, rides and Bluetooth.
+   The tray needs its own order: without one it sorts first, ahead of
+   Control, because its sheet children's orders do not reach the workspace. */
 .control { order: 1; }
 .route { order: 2; }
 .planner { order: 3; }
+.desk-tray { order: 4; }
+/* Sheet order inside the tray: saved routes, rides, Bluetooth data. */
 .rides { order: 4; }
 .raw { order: 5; }
 
@@ -2225,8 +2231,16 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   border-radius: var(--nl-radius);
 }
 
+/* A route row carries up to five icon actions. On a narrow screen they wrap
+   under the name instead of squeezing the load button below 44px. */
+@media (max-width: 1023px) {
+  .route-item {
+    flex-wrap: wrap;
+  }
+}
+
 .route-load {
-  flex: 1 1 auto;
+  flex: 1 1 160px;
   min-width: 0;
   min-height: 44px;
   padding: 6px 0;
@@ -2390,6 +2404,85 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+/* GPX import sits above the saved-routes list in the routes sheet. */
+.import-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.import-form .label {
+  margin: 0;
+  font-size: 13px;
+}
+
+.import-form input[type="file"] {
+  flex: 1 1 160px;
+  min-width: 44px;
+  min-height: 44px;
+  padding-block: 8px;
+  font-size: 13px;
+}
+
+.import-form .help {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.backup-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+}
+
+.backup-label {
+  font-size: 13px;
+  color: var(--nl-text-muted);
+}
+
+.backup-file {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--nl-text);
+  background: var(--nl-bg);
+  border: 1px solid var(--nl-border-strong);
+  border-radius: var(--nl-radius);
+}
+
+.backup-report:not(:empty) {
+  margin-bottom: 8px;
+}
+
+@media (min-width: 1024px) {
+  body[data-ride="idle"] #backup-report:not(:empty) {
+    flex: none;
+    max-height: 42%;
+    overflow-y: auto;
+  }
+}
+
+.backup-report .notice + .notice {
+  margin-top: 8px;
+}
+
+.backup-skipped ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+}
+
+.backup-skipped li {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
 }
 
 /* --- raw Bluetooth view --------------------------------------------------- */

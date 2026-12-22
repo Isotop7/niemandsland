@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"niemandsland/internal/fsutil"
 	"niemandsland/internal/geo"
 )
 
@@ -224,14 +225,25 @@ func TestListUsesSummarySidecar(t *testing.T) {
 }
 
 func TestNewIDIsUnique(t *testing.T) {
+	// Same-second IDs differ only in the 2-byte random suffix (65536
+	// values); keep the count low so the birthday paradox stays negligible.
 	seen := map[string]bool{}
-	for i := 0; i < 100; i++ {
+	for i := 0; i < 10; i++ {
 		id := NewID()
 		if !ValidID(id) {
 			t.Fatalf("NewID returned %q", id)
 		}
 		if seen[id] {
 			t.Fatalf("duplicate ID %q", id)
+		}
+		seen[id] = true
+	}
+	// Across seconds the timestamp prefix guarantees uniqueness.
+	base := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for i := 0; i < 100; i++ {
+		id := fsutil.NewID(base.Add(time.Duration(i) * time.Second))
+		if seen[id] {
+			t.Fatalf("duplicate ID %q across seconds", id)
 		}
 		seen[id] = true
 	}

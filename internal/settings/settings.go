@@ -12,14 +12,26 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"niemandsland/internal/fsutil"
 	"niemandsland/internal/geo"
+	"niemandsland/internal/units"
 )
 
 // ErrCorrupt marks a settings file that exists but cannot be decoded.
 // Other load errors are I/O failures, not content that needs a reset.
 var ErrCorrupt = errors.New("settings file is corrupt")
+
+// InvalidError reports settings whose values are out of range. It wraps
+// ErrCorrupt, so a stored file with bad values is still reported as corrupt
+// while a backup import can show which value was rejected.
+type InvalidError struct{ Problem string }
+
+func (e *InvalidError) Error() string { return "settings file is corrupt: " + e.Problem }
+
+// Unwrap returns ErrCorrupt so errors.Is(err, ErrCorrupt) stays true.
+func (e *InvalidError) Unwrap() error { return ErrCorrupt }
 
 // Settings are the user preferences.
 type Settings struct {
@@ -30,6 +42,7 @@ type Settings struct {
 	EstPowerW  float64 `json:"estPowerW"` // watts, for route time estimates and reference-power rides
 	FTPW       float64 `json:"ftpW"`      // watts, 0 means unset; display-only power zones
 	BRouterURL string  `json:"brouterUrl"`
+	Units      string  `json:"units"` // metric or imperial, display only
 }
 
 // Limits for user input.
@@ -60,6 +73,7 @@ const (
 	FieldEstPower   = "estPowerW"
 	FieldFTP        = "ftpW"
 	FieldBRouterURL = "brouterUrl"
+	FieldUnits      = "units"
 )
 
 // Defaults returns the settings of a fresh installation.
@@ -71,6 +85,7 @@ func Defaults() Settings {
 		Crr:        0.004,
 		EstPowerW:  150,
 		BRouterURL: geo.DefaultBRouterURL,
+		Units:      units.Metric,
 	}
 }
 
@@ -105,13 +120,16 @@ func (s Settings) Check() map[string]string {
 	if err := checkBRouterURL(s.BRouterURL); err != nil {
 		errs[FieldBRouterURL] = err.Error()
 	}
+	if !units.Valid(s.Units) {
+		errs[FieldUnits] = "Units must be metric or imperial."
+	}
 	return errs
 }
 
 // Validate returns the first problem with the settings.
 func (s Settings) Validate() error {
 	errs := s.Check()
-	for _, field := range []string{FieldRider, FieldBike, FieldMaxGrade, FieldCrr, FieldEstPower, FieldFTP, FieldBRouterURL} {
+	for _, field := range []string{FieldRider, FieldBike, FieldMaxGrade, FieldCrr, FieldEstPower, FieldFTP, FieldBRouterURL, FieldUnits} {
 		if msg, ok := errs[field]; ok {
 			return errors.New(msg)
 		}
@@ -162,9 +180,12 @@ func inRange(v, lo, hi float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= lo && v <= hi
 }
 
-// Store keeps the settings in a JSON file.
+// Store keeps the settings in a JSON file. The mutex covers the whole
+// load-modify-save cycle, so a concurrent form save and backup import
+// cannot interleave reads and writes.
 type Store struct {
 	path string
+	mu   sync.Mutex
 }
 
 // NewStore returns a store backed by path.
@@ -173,6 +194,8 @@ func NewStore(path string) *Store { return &Store{path: path} }
 // Load reads the settings. A missing file yields the defaults. An
 // unreadable file also yields the defaults, together with an error.
 func (st *Store) Load() (Settings, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	data, err := os.ReadFile(st.path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -180,6 +203,19 @@ func (st *Store) Load() (Settings, error) {
 		}
 		return Defaults(), fmt.Errorf("read settings: %w", err)
 	}
+	return Decode(data)
+}
+
+// Decode reads a settings JSON document, filling missing fields from the
+// defaults and validating the result. A hand-edited or legacy file is not
+// trusted: an out-of-range mass, rolling resistance or a private BRouter
+// URL would reach the simulation and the boot JSON, so an invalid document
+// comes back as ErrCorrupt.
+//
+// Decode is a pure function with no shared state; it is called both under
+// the Store mutex (from Load) and lock-free (from backup import planning).
+// Callers that need serialization must hold the Store mutex themselves.
+func Decode(data []byte) (Settings, error) {
 	// Pointers separate a missing field (older or hand-edited file) from a
 	// legitimate zero: a saved 0 % grade cap or zero rolling resistance must
 	// survive a reload instead of snapping back to the default.
@@ -191,6 +227,7 @@ func (st *Store) Load() (Settings, error) {
 		EstPowerW  *float64 `json:"estPowerW"`
 		FTPW       *float64 `json:"ftpW"`
 		BRouterURL *string  `json:"brouterUrl"`
+		Units      *string  `json:"units"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return Defaults(), fmt.Errorf("%w: %w", ErrCorrupt, err)
@@ -217,12 +254,15 @@ func (st *Store) Load() (Settings, error) {
 	if stored.BRouterURL != nil && *stored.BRouterURL != "" {
 		s.BRouterURL = *stored.BRouterURL
 	}
-	// A hand-edited or legacy file is not trusted: an out-of-range mass,
-	// rolling resistance or a private BRouter URL would reach the simulation
-	// and the boot JSON. Fall back to the defaults and report it like a
-	// corrupt file, so the warning shows and a reset can replace it.
-	if problems := s.Check(); len(problems) > 0 {
-		return Defaults(), fmt.Errorf("%w: invalid stored settings", ErrCorrupt)
+	if stored.Units != nil && *stored.Units != "" {
+		s.Units = *stored.Units
+	}
+	if len(s.Check()) > 0 {
+		problem := "invalid stored settings"
+		if err := s.Validate(); err != nil {
+			problem = err.Error()
+		}
+		return Defaults(), &InvalidError{Problem: problem}
 	}
 	return s, nil
 }
@@ -236,6 +276,8 @@ func (st *Store) Save(s Settings) error {
 	if err != nil {
 		return fmt.Errorf("encode settings: %w", err)
 	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(st.path), 0o750); err != nil {
 		return fmt.Errorf("create settings directory: %w", err)
 	}
@@ -254,6 +296,9 @@ func ParseForm(get func(string) string) (Settings, map[string]string) {
 	s.EstPowerW = parseFloat(get(FieldEstPower), FieldEstPower, errs)
 	s.FTPW = parseOptionalFloat(get(FieldFTP), FieldFTP, errs)
 	s.BRouterURL = strings.TrimSpace(get(FieldBRouterURL))
+	if raw := strings.TrimSpace(get(FieldUnits)); raw != "" {
+		s.Units = raw
+	}
 	if len(errs) > 0 {
 		return s, errs
 	}

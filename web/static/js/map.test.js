@@ -13,6 +13,15 @@ test('scale labels', () => {
   assert.equal(RouteMap.formatScale(RouteMap.ROUTE), 'Route');
 });
 
+test('imperial scale labels use feet and miles', () => {
+  assert.equal(RouteMap.formatScale(100, 'imperial'), '328 ft');
+  assert.equal(RouteMap.formatScale(500, 'imperial'), '1640 ft');
+  assert.equal(RouteMap.formatScale(1000, 'imperial'), '3281 ft');
+  assert.equal(RouteMap.formatScale(5000, 'imperial'), '3.1 mi');
+  assert.equal(RouteMap.formatScale(50000, 'imperial'), '31.1 mi');
+  assert.equal(RouteMap.formatScale(RouteMap.ROUTE, 'imperial'), 'Route');
+});
+
 test('zoom and scale are inverses', () => {
   for (const scale of RouteMap.SCALES) {
     for (const lat of [0, 49.4, -33.9]) {
