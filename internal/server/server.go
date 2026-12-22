@@ -20,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -36,6 +37,7 @@ import (
 	"niemandsland/internal/settings"
 	"niemandsland/internal/suggest"
 	"niemandsland/internal/tiles"
+	"niemandsland/internal/units"
 	"niemandsland/internal/version"
 	"niemandsland/internal/workout"
 	"niemandsland/web"
@@ -80,6 +82,8 @@ type Server struct {
 	allowed     hostAllowlist
 	handler     http.Handler
 	log         *log.Logger
+	unitsMu     sync.RWMutex
+	unitsCache  string
 }
 
 // New builds a Server.
@@ -229,6 +233,7 @@ type routeRow struct {
 	// Best holds the best efforts of the stored rides on this route. A route
 	// never fully ridden leaves Fastest nil, so the row shows no record.
 	Best     efforts.Best
+	Units    string
 	Editing  bool
 	EditName string
 	Error    string
@@ -242,13 +247,21 @@ type routeImportData struct {
 
 type rideRow struct {
 	ride.Summary
+	Units    string
 	Editing  bool
 	EditName string
 	Error    string
 }
 
+// rideCardData carries the unit system into the saved-ride card.
+type rideCardData struct {
+	ride.Summary
+	Units string
+}
+
 type routesListData struct {
 	OOB    bool
+	Units  string
 	Routes []routeRow
 	// Error is shown above the list: set when the directory could not be
 	// read, or when a route action (reverse, delete) failed and the error
@@ -260,6 +273,7 @@ type routesListData struct {
 
 type ridesListData struct {
 	OOB     bool
+	Units   string
 	Rides   []rideRow
 	Error   string
 	Warning string
@@ -297,6 +311,7 @@ type ridePageData struct {
 type pageData struct {
 	Boot            string
 	Theme           string
+	Units           string
 	Profiles        []profileOption
 	RoutesList      routesListData
 	RouteImport     routeImportData
@@ -312,6 +327,7 @@ type pageData struct {
 
 type routeCardData struct {
 	Route       *routes.Route
+	Units       string
 	Chart       chart.Chart
 	Climbs      []climbs.Climb
 	JSON        string
@@ -322,15 +338,22 @@ type routeCardData struct {
 	Best        efforts.Best
 }
 
-// routeCardData builds the card for a saved route: the profile feeds both
-// the chart and the climb list so bands and entries always agree.
-func newRouteCardData(route *routes.Route, json string, oob bool, list routesListData, best efforts.Best) routeCardData {
+// newRouteCardData builds the card for a saved route: the profile feeds both
+// the chart and the climb list so bands and entries always agree. mode is the
+// display unit system; the stored route stays metric. list is passed by value;
+// setting list.Units here only affects the copy stored in the returned struct,
+// not the caller's variable.
+func newRouteCardData(route *routes.Route, json string, oob bool, list routesListData, mode string, best efforts.Best) routeCardData {
 	profile := route.GeoProfile()
-	c := chart.New(profile)
+	c := chart.NewWithUnits(profile, mode)
 	found := climbs.Detect(profile)
 	c.SetClimbs(found)
+	if list.Units == "" {
+		list.Units = mode
+	}
 	return routeCardData{
 		Route:      route,
+		Units:      mode,
 		Chart:      c,
 		Climbs:     found,
 		JSON:       json,
@@ -352,9 +375,10 @@ type suggestionCard struct {
 
 type suggestionsListData struct {
 	Token          string
+	Units          string
 	Cards          []suggestionCard
 	StartLabel     string
-	LengthKM       string
+	LengthText     string
 	RequestedLabel string
 }
 
@@ -382,12 +406,19 @@ type favSavedEvent struct {
 }
 
 var templateFuncs = template.FuncMap{
-	"version": func() string { return version.Version },
-	"km":      func(m float64) string { return strconv.FormatFloat(m/1000, 'f', 1, 64) },
-	"m":       func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) },
-	"pct":     func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
-	"ratio":   func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) },
-	"speed":   func(v float64) string { return strconv.FormatFloat(v*3.6, 'f', 1, 64) },
+	"version":    func() string { return version.Version },
+	"km":         func(m float64, mode string) string { return strconv.FormatFloat(units.Distance(m, mode), 'f', 1, 64) },
+	"m":          func(v float64, mode string) string { return strconv.FormatFloat(units.Elevation(v, mode), 'f', 0, 64) },
+	"pct":        func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
+	"ratio":      func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) },
+	"num":        func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) },
+	"speed":      func(v float64, mode string) string { return strconv.FormatFloat(units.Speed(v, mode), 'f', 1, 64) },
+	"distUnit":   units.DistanceUnit,
+	"eleUnit":    units.ElevationUnit,
+	"speedUnit":  units.SpeedUnit,
+	"distWord":   units.DistanceWord,
+	"eleWord":    units.ElevationWord,
+	"loopLength": units.FormatLoopLength,
 	"duration": func(ms int64) string {
 		total := ms / 1000
 		if total < 0 {
@@ -424,7 +455,8 @@ func bootJSON(set settings.Settings) string {
 		Cw        float64 `json:"cw"`
 		EstPowerW float64 `json:"estPowerW"`
 		FTPW      float64 `json:"ftpW"`
-	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.FTPW})
+		Units     string  `json:"units"`
+	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.FTPW, unitsMode(set.Units)})
 	if err != nil {
 		return "{}"
 	}
@@ -519,6 +551,44 @@ func (s *Server) loadSettings() (settings.Settings, error) {
 	return set, err
 }
 
+// unitsMode returns the display unit system, falling back to metric for an
+// unknown or empty value.
+func unitsMode(mode string) string {
+	if mode == units.Imperial {
+		return units.Imperial
+	}
+	return units.Metric
+}
+
+// displayUnits returns the cached display unit system, loading it from
+// disk on first use. The cache is invalidated when settings are saved.
+func (s *Server) displayUnits() string {
+	s.unitsMu.RLock()
+	cached := s.unitsCache
+	s.unitsMu.RUnlock()
+	if cached != "" {
+		return cached
+	}
+	// Double-checked: another goroutine may have populated the cache between
+	// the read lock above and this write lock.
+	s.unitsMu.Lock()
+	defer s.unitsMu.Unlock()
+	if s.unitsCache != "" {
+		return s.unitsCache
+	}
+	set, _ := s.loadSettings()
+	s.unitsCache = unitsMode(set.Units)
+	return s.unitsCache
+}
+
+// invalidateUnitsCache clears the cached display unit system so the next
+// render reloads it from disk.
+func (s *Server) invalidateUnitsCache() {
+	s.unitsMu.Lock()
+	s.unitsCache = ""
+	s.unitsMu.Unlock()
+}
+
 // --- page ------------------------------------------------------------------
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
@@ -530,12 +600,14 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		form.Corrupt = errors.Is(setErr, settings.ErrCorrupt)
 		warning = "Saved settings could not be read; defaults are in use. Open Settings to reset them."
 	}
+	mode := unitsMode(set.Units)
 	s.render(w, "layout", pageData{
 		Boot:            bootJSON(set),
 		Theme:           themeFor(r),
+		Units:           mode,
 		Profiles:        profileOptions,
-		RoutesList:      s.routesList(false),
-		RidesList:       s.ridesList(false),
+		RoutesList:      s.routesList(mode, false),
+		RidesList:       s.ridesList(mode, false),
 		WorkoutsList:    s.workoutsList("", ""),
 		SettingsForm:    form,
 		SettingsWarning: warning,
@@ -584,11 +656,12 @@ func skippedWarning(noun string, skipped []skippedItem) string {
 // The two list helpers keep a read failure visible instead of rendering an
 // empty list that looks like an empty history. Files that were skipped get
 // a warning above the usable entries.
-func (s *Server) routesList(oob bool) routesListData {
+func (s *Server) routesList(mode string, oob bool) routesListData {
+	mode = unitsMode(mode)
 	listing, err := s.routes.ListDetailed()
 	if err != nil {
 		s.log.Printf("list routes: %v", err)
-		return routesListData{OOB: oob, Error: "Saved routes could not be listed."}
+		return routesListData{OOB: oob, Units: mode, Error: "Saved routes could not be listed."}
 	}
 	items := make([]skippedItem, len(listing.Skipped))
 	for i, sk := range listing.Skipped {
@@ -597,9 +670,9 @@ func (s *Server) routesList(oob bool) routesListData {
 	best := s.bestEfforts(listing.Routes)
 	rows := make([]routeRow, len(listing.Routes))
 	for i, sum := range listing.Routes {
-		rows[i] = routeRow{Summary: sum, Best: best[sum.ID]}
+		rows[i] = routeRow{Summary: sum, Best: best[sum.ID], Units: mode}
 	}
-	return routesListData{OOB: oob, Routes: rows, Warning: skippedWarning("saved route", items)}
+	return routesListData{OOB: oob, Units: mode, Routes: rows, Warning: skippedWarning("saved route", items)}
 }
 
 // bestEfforts derives the best effort per route from the stored ride
@@ -639,11 +712,12 @@ func (d routesListData) bestFor(id string) efforts.Best {
 	return efforts.Best{}
 }
 
-func (s *Server) ridesList(oob bool) ridesListData {
+func (s *Server) ridesList(mode string, oob bool) ridesListData {
+	mode = unitsMode(mode)
 	listing, err := s.rides.ListDetailed()
 	if err != nil {
 		s.log.Printf("list rides: %v", err)
-		return ridesListData{OOB: oob, Error: "Saved rides could not be listed."}
+		return ridesListData{OOB: oob, Units: mode, Error: "Saved rides could not be listed."}
 	}
 	items := make([]skippedItem, len(listing.Skipped))
 	for i, sk := range listing.Skipped {
@@ -651,9 +725,9 @@ func (s *Server) ridesList(oob bool) ridesListData {
 	}
 	rows := make([]rideRow, len(listing.Rides))
 	for i, sum := range listing.Rides {
-		rows[i] = rideRow{Summary: sum}
+		rows[i] = rideRow{Summary: sum, Units: mode}
 	}
-	return ridesListData{OOB: oob, Rides: rows, Warning: skippedWarning("ride summary", items)}
+	return ridesListData{OOB: oob, Units: mode, Rides: rows, Warning: skippedWarning("ride summary", items)}
 }
 
 // themeCookie holds the colour scheme the rider picked in the header.
@@ -676,7 +750,7 @@ func (s *Server) handleRoutesList(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
 	}
-	s.render(w, "routes_list", s.routesList(false))
+	s.render(w, "routes_list", s.routesList(s.displayUnits(), false))
 }
 
 func (s *Server) handleRouteEmpty(w http.ResponseWriter, r *http.Request) {
@@ -756,8 +830,9 @@ func (s *Server) handleRouteCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Printf("save route: installed without durable sync: %v", err)
 	}
-	list := s.routesList(true)
-	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, list, list.bestFor(route.ID)))
+	mode := unitsMode(set.Units)
+	list := s.routesList(mode, true)
+	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, list, mode, list.bestFor(route.ID)))
 }
 
 // The range of loop lengths the interface offers, in metres. The client
@@ -850,6 +925,7 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 
 	set := &suggest.Set{Start: from, Profile: profile, LengthM: length, Level: level, Candidates: candidates}
 	token := s.suggestions.Put(set)
+	mode := unitsMode(appSettings.Units)
 	cards := make([]suggestionCard, len(candidates))
 	for i, c := range candidates {
 		cards[i] = suggestionCard{
@@ -864,9 +940,10 @@ func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	}
 	s.render(w, "suggestions_list", suggestionsListData{
 		Token:          token,
+		Units:          mode,
 		Cards:          cards,
 		StartLabel:     shortLabel(from),
-		LengthKM:       strconv.FormatFloat(length/1000, 'f', 0, 64),
+		LengthText:     units.FormatLoopLength(length, mode),
 		RequestedLabel: level.Label(),
 	})
 }
@@ -903,8 +980,9 @@ func (s *Server) handleSuggestPick(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Printf("save suggested route: installed without durable sync: %v", err)
 	}
-	list := s.routesList(true)
-	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, list, list.bestFor(route.ID)))
+	mode := s.displayUnits()
+	list := s.routesList(mode, true)
+	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), true, list, mode, list.bestFor(route.ID)))
 }
 
 // resolvePlace reads a place from the form: the coordinates of a picked
@@ -964,7 +1042,8 @@ func (s *Server) handleRouteGet(w http.ResponseWriter, r *http.Request) {
 		s.render(w, "route_error", errorData{Message: "That route no longer exists."})
 		return
 	}
-	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), false, routesListData{}, s.bestFor(route.ID, route.Length)))
+	mode := s.displayUnits()
+	s.render(w, "route_card", newRouteCardData(route, route.ClientJSON(), false, routesListData{}, mode, s.bestFor(route.ID, route.Length)))
 }
 
 func (s *Server) handleRouteRename(w http.ResponseWriter, r *http.Request) {
@@ -986,10 +1065,11 @@ func (s *Server) handleRouteRename(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "route not found", http.StatusNotFound)
 		return
 	}
+	mode := s.displayUnits()
 	sum := route.Summary()
 	name, cerr := fsutil.CleanName(raw)
 	if cerr != nil {
-		s.render(w, "route_row", routeRow{Summary: sum, Best: s.bestFor(sum.ID, sum.Length), Editing: true, EditName: raw, Error: sentence(cerr.Error())})
+		s.render(w, "route_row", routeRow{Summary: sum, Best: s.bestFor(sum.ID, sum.Length), Units: mode, Editing: true, EditName: raw, Error: sentence(cerr.Error())})
 		return
 	}
 	updated, err := s.routes.Rename(id, name)
@@ -998,11 +1078,11 @@ func (s *Server) handleRouteRename(w http.ResponseWriter, r *http.Request) {
 			s.log.Printf("rename route: installed without durable sync: %v", err)
 		} else {
 			s.log.Printf("rename route: %v", err)
-			s.render(w, "route_row", routeRow{Summary: sum, Best: s.bestFor(sum.ID, sum.Length), Editing: true, EditName: raw, Error: "The route could not be renamed."})
+			s.render(w, "route_row", routeRow{Summary: sum, Best: s.bestFor(sum.ID, sum.Length), Units: mode, Editing: true, EditName: raw, Error: "The route could not be renamed."})
 			return
 		}
 	}
-	s.render(w, "route_row", routeRow{Summary: updated, Best: s.bestFor(updated.ID, updated.Length)})
+	s.render(w, "route_row", routeRow{Summary: updated, Best: s.bestFor(updated.ID, updated.Length), Units: mode})
 }
 
 func (s *Server) handleRouteGPX(w http.ResponseWriter, r *http.Request) {
@@ -1038,7 +1118,7 @@ func (s *Server) handleRouteDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "route not found", http.StatusNotFound)
 		return
 	}
-	s.render(w, "routes_list", s.routesList(false))
+	s.render(w, "routes_list", s.routesList(s.displayUnits(), false))
 }
 
 // handleRouteImport accepts a GPX upload, resamples it locally (no routing
@@ -1108,8 +1188,9 @@ func (s *Server) handleRouteImport(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Printf("save imported route: installed without durable sync: %v", err)
 	}
-	list := s.routesList(true)
-	card := newRouteCardData(route, route.ClientJSON(), true, list, list.bestFor(route.ID))
+	mode := s.displayUnits()
+	list := s.routesList(mode, true)
+	card := newRouteCardData(route, route.ClientJSON(), true, list, mode, list.bestFor(route.ID))
 	card.ImportOOB = true
 	s.render(w, "route_card", card)
 }
@@ -1120,6 +1201,7 @@ func (s *Server) handleRouteReverse(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
 	}
+	mode := s.displayUnits()
 	route, err := s.routes.Get(r.PathValue("id"))
 	if err != nil {
 		if !errors.Is(err, routes.ErrNotFound) {
@@ -1134,7 +1216,7 @@ func (s *Server) handleRouteReverse(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("HX-Reswap", "outerHTML")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusNotFound)
-		list := s.routesList(false)
+		list := s.routesList(mode, false)
 		list.Error = "That route no longer exists."
 		s.render(w, "routes_list", list)
 		return
@@ -1144,7 +1226,7 @@ func (s *Server) handleRouteReverse(w http.ResponseWriter, r *http.Request) {
 		s.log.Printf("reverse route %s: %v", route.ID, err)
 		w.Header().Set("HX-Retarget", "#routes-list")
 		w.Header().Set("HX-Reswap", "outerHTML")
-		list := s.routesList(false)
+		list := s.routesList(mode, false)
 		list.Error = "The route could not be reversed."
 		s.render(w, "routes_list", list)
 		return
@@ -1154,15 +1236,15 @@ func (s *Server) handleRouteReverse(w http.ResponseWriter, r *http.Request) {
 			s.log.Printf("save reversed route: %v", err)
 			w.Header().Set("HX-Retarget", "#routes-list")
 			w.Header().Set("HX-Reswap", "outerHTML")
-			list := s.routesList(false)
+			list := s.routesList(mode, false)
 			list.Error = "The reversed route could not be saved."
 			s.render(w, "routes_list", list)
 			return
 		}
 		s.log.Printf("save reversed route: installed without durable sync: %v", err)
 	}
-	list := s.routesList(true)
-	s.render(w, "route_card", newRouteCardData(rev, rev.ClientJSON(), true, list, list.bestFor(rev.ID)))
+	list := s.routesList(mode, true)
+	s.render(w, "route_card", newRouteCardData(rev, rev.ClientJSON(), true, list, mode, list.bestFor(rev.ID)))
 }
 
 func (s *Server) handleGeocode(w http.ResponseWriter, r *http.Request) {
@@ -1332,7 +1414,7 @@ func (s *Server) handleRidesList(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
 	}
-	s.render(w, "rides_list", s.ridesList(false))
+	s.render(w, "rides_list", s.ridesList(s.displayUnits(), false))
 }
 
 func (s *Server) handleRideCreate(w http.ResponseWriter, r *http.Request) {
@@ -1464,7 +1546,7 @@ func (s *Server) handleRideCard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ride not found", http.StatusNotFound)
 		return
 	}
-	s.render(w, "ride_card", sum)
+	s.render(w, "ride_card", rideCardData{Summary: sum, Units: s.displayUnits()})
 }
 
 // handleRidePage renders the saved-ride detail page with its recorded trace.
@@ -1479,13 +1561,14 @@ func (s *Server) handleRidePage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ride not found", http.StatusNotFound)
 		return
 	}
+	set, setErr := s.loadSettings()
+	mode := unitsMode(set.Units)
 	var c chart.RideChart
 	if sum.Trace != nil {
-		c = chart.NewRideChart(*sum.Trace)
+		c = chart.NewRideChartWithUnits(*sum.Trace, mode)
 	} else {
 		c.Empty = true
 	}
-	set, setErr := s.loadSettings()
 	form := settingsFormData{Settings: set, Errors: map[string]string{}}
 	var warning string
 	if setErr != nil {
@@ -1496,6 +1579,7 @@ func (s *Server) handleRidePage(w http.ResponseWriter, r *http.Request) {
 	s.renderTpl(w, s.rideTpl, "layout", pageData{
 		Boot:            bootJSON(set),
 		Theme:           themeFor(r),
+		Units:           mode,
 		Profiles:        profileOptions,
 		RoutesList:      routesListData{},
 		RidesList:       ridesListData{},
@@ -1541,9 +1625,10 @@ func (s *Server) handleRideRename(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ride not found", http.StatusNotFound)
 		return
 	}
+	mode := s.displayUnits()
 	name, cerr := fsutil.CleanName(raw)
 	if cerr != nil {
-		s.render(w, "ride_row", rideRow{Summary: sum, Editing: true, EditName: raw, Error: sentence(cerr.Error())})
+		s.render(w, "ride_row", rideRow{Summary: sum, Units: mode, Editing: true, EditName: raw, Error: sentence(cerr.Error())})
 		return
 	}
 	updated, err := s.rides.Rename(id, name)
@@ -1552,11 +1637,11 @@ func (s *Server) handleRideRename(w http.ResponseWriter, r *http.Request) {
 			s.log.Printf("rename ride: installed without durable sync: %v", err)
 		} else {
 			s.log.Printf("rename ride: %v", err)
-			s.render(w, "ride_row", rideRow{Summary: sum, Editing: true, EditName: raw, Error: "The ride could not be renamed."})
+			s.render(w, "ride_row", rideRow{Summary: sum, Units: mode, Editing: true, EditName: raw, Error: "The ride could not be renamed."})
 			return
 		}
 	}
-	s.render(w, "ride_row", rideRow{Summary: updated})
+	s.render(w, "ride_row", rideRow{Summary: updated, Units: mode})
 }
 
 func (s *Server) handleRideDelete(w http.ResponseWriter, r *http.Request) {
@@ -1570,7 +1655,7 @@ func (s *Server) handleRideDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ride not found", http.StatusNotFound)
 		return
 	}
-	s.render(w, "rides_list", s.ridesList(false))
+	s.render(w, "rides_list", s.ridesList(s.displayUnits(), false))
 }
 
 // --- history ---------------------------------------------------------------
@@ -1602,6 +1687,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		ridesList = ridesListData{Rides: rows, Warning: skippedWarning("ride summary", items)}
 	}
 
+	mode := unitsMode(set.Units)
 	rep := history.Build(listing.Rides, time.Now(), time.Local)
 	data := &historyPageData{Report: rep, RidesList: ridesList}
 	n := len(rep.Weeks)
@@ -1612,14 +1698,24 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	for i, wk := range rep.Weeks {
 		labels[i] = wk.Label
 		times[i] = float64(wk.TimeMS) / 60000
-		distances[i] = wk.Distance / 1000
-		ascents[i] = wk.Ascent
+		distances[i] = units.Distance(wk.Distance, mode)
+		ascents[i] = units.Elevation(wk.Ascent, mode)
+	}
+	// The rides list of the history page uses the same unit system.
+	data.RidesList.Units = mode
+	for i := range data.RidesList.Rides {
+		data.RidesList.Rides[i].Units = mode
 	}
 	format0 := func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) }
 	format1 := func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) }
+	distLabel := format1
+	ascentLabel := format0
+	if mode == units.Imperial {
+		distLabel = format0
+	}
 	data.TimeBars = chart.Bars(times, labels, format0)
-	data.DistanceBars = chart.Bars(distances, labels, format1)
-	data.AscentBars = chart.Bars(ascents, labels, format0)
+	data.DistanceBars = chart.Bars(distances, labels, distLabel)
+	data.AscentBars = chart.Bars(ascents, labels, ascentLabel)
 
 	rn := len(rep.Recent)
 	recentLabels := make([]string, rn)
@@ -1636,6 +1732,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	s.renderTpl(w, s.historyTpl, "layout", pageData{
 		Boot:            bootJSON(set),
 		Theme:           themeFor(r),
+		Units:           mode,
 		Profiles:        profileOptions,
 		RoutesList:      routesListData{},
 		RidesList:       ridesList,
@@ -1706,6 +1803,7 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.invalidateUnitsCache()
 	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: bootJSON(set)})
 }
 
@@ -1731,6 +1829,7 @@ func (s *Server) handleSettingsReset(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	s.invalidateUnitsCache()
 	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: bootJSON(set)})
 }
 

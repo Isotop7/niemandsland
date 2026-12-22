@@ -43,6 +43,59 @@ func TestFTPOptionalAndValidated(t *testing.T) {
 	}
 }
 
+func TestUnitsDefaultAndValidation(t *testing.T) {
+	base := map[string]string{
+		"riderKg": "75", "bikeKg": "10", "maxGrade": "10",
+		"crr": "0.004", "estPowerW": "150", "brouterUrl": "https://brouter.de/brouter",
+	}
+	if d := Defaults(); d.Units != "metric" {
+		t.Errorf("default units = %q, want metric", d.Units)
+	}
+	// A form without the field keeps the default rather than failing.
+	s, errs := ParseForm(func(k string) string { return base[k] })
+	if len(errs) != 0 || s.Units != "metric" {
+		t.Errorf("missing units: %+v, %v", s, errs)
+	}
+	s, errs = ParseForm(func(k string) string {
+		if k == FieldUnits {
+			return " imperial "
+		}
+		return base[k]
+	})
+	if len(errs) != 0 || s.Units != "imperial" {
+		t.Errorf("imperial units: %+v, %v", s, errs)
+	}
+	if _, errs := ParseForm(func(k string) string {
+		if k == FieldUnits {
+			return "yards"
+		}
+		return base[k]
+	}); errs[FieldUnits] == "" {
+		t.Error("unknown units accepted")
+	}
+}
+
+func TestLoadUnitsFallback(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	// A file written before the setting existed loads as metric.
+	legacy := `{"riderKg":75,"bikeKg":10,"maxGrade":10,"crr":0.004,"estPowerW":150,"brouterUrl":"https://brouter.de/brouter"}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := NewStore(path).Load(); err != nil || got.Units != "metric" {
+		t.Errorf("legacy settings units = %q, %v", got.Units, err)
+	}
+	// An unknown stored unit is a corrupt file, like any other bad value.
+	bad := `{"riderKg":75,"bikeKg":10,"maxGrade":10,"crr":0.004,"estPowerW":150,"brouterUrl":"https://brouter.de/brouter","units":"yards"}`
+	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := NewStore(path).Load(); !errors.Is(err, ErrCorrupt) || got != Defaults() {
+		t.Errorf("invalid stored units: %+v, %v", got, err)
+	}
+}
+
 func TestLoadMarksCorruptWithSentinelAndKeepsFTP(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")

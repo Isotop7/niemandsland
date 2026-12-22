@@ -86,6 +86,21 @@
   </div>
 
   <div class="field">
+    <label class="label" for="set-units">Units</label>
+    <div class="control">
+      <div class="select is-fullwidth">
+        <select class="input{{if .Errors.units}} is-danger{{end}}" id="set-units" name="units"
+                {{if .Errors.units}}aria-invalid="true" aria-describedby="set-units-error"{{end}}>
+          <option value="metric"{{if ne .Settings.Units "imperial"}} selected{{end}}>Metric (km, m, km/h)</option>
+          <option value="imperial"{{if eq .Settings.Units "imperial"}} selected{{end}}>Imperial (mi, ft, mph)</option>
+        </select>
+      </div>
+    </div>
+    <p class="help">Display only. Saved routes, rides and exports stay metric.</p>
+    {{with .Errors.units}}<p class="help is-danger" id="set-units-error">{{.}}</p>{{end}}
+  </div>
+
+  <div class="field">
     <label class="label" for="set-brouter">BRouter address</label>
     <div class="control">
       <input class="input{{if .Errors.brouterUrl}} is-danger{{end}}" id="set-brouter" name="brouterUrl" type="url"

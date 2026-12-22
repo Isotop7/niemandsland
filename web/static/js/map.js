@@ -47,8 +47,14 @@
     '<circle class="map-pos-ring" cx="20" cy="20" r="15"/>' +
     '<g class="map-pos-arrow"><path d="M20 7 L28 30 L20 25 L12 30 Z"/></g></svg>';
 
-  function formatScale(scale) {
+  // formatScale labels a zoom step in metres, kilometres or, with the
+  // imperial display unit system, in feet or miles.
+  function formatScale(scale, mode) {
     if (scale === ROUTE) return 'Route';
+    if (mode === 'imperial') {
+      if (scale < 1609.344) return Math.round(scale / 0.3048) + ' ft';
+      return (scale / 1609.344).toFixed(1) + ' mi';
+    }
     return scale < 1000 ? scale + ' m' : scale / 1000 + ' km';
   }
 
@@ -147,6 +153,8 @@
   // --- map ------------------------------------------------------------------
 
   let view = null;
+  // Display unit system for the scale label; the map geometry stays metric.
+  let unitsMode = 'metric';
   let hoverListener = null;
   let riderListener = null;
 
@@ -230,7 +238,7 @@
   }
 
   function updateBar() {
-    byId('map-scale').textContent = formatScale(view.scale);
+    byId('map-scale').textContent = formatScale(view.scale, unitsMode);
     bar('map-zoom-out').disabled = view.scale === ROUTE;
     bar('map-zoom-in').disabled = view.scale === SCALES[0];
     bar('map-recenter').hidden = view.follow || view.scale === ROUTE;
@@ -801,6 +809,10 @@
     SCALES: SCALES,
     ROUTE: ROUTE,
     formatScale: formatScale,
+    setUnits: function (mode) {
+      unitsMode = mode === 'imperial' ? 'imperial' : 'metric';
+      if (view) updateBar();
+    },
     zoomForScale: zoomForScale,
     scaleForZoom: scaleForZoom,
     scaleBelow: scaleBelow,
