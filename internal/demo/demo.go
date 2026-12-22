@@ -78,7 +78,7 @@ func EnsureSample(store *routes.Store) error {
 	if err != nil {
 		return err
 	}
-	if err := store.Save(r); err != nil && !fsutil.Installed(err) {
+	if err := store.Save(r); err != nil && !errors.Is(err, routes.ErrExists) {
 		return err
 	}
 	return nil
