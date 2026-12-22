@@ -1985,12 +1985,14 @@ func (s *Server) handleSettingsReset(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: bootJSON(set)})
 }
 
+const manifestPath = "static/manifest.webmanifest"
+
 // handleManifest serves the web app manifest. The file lives in the static
 // tree, but it is answered from the root, so the scope and the start URL
 // match the app. The content type is set by hand: the Go mime table does
 // not know the extension on every system.
 func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
-	data, err := web.FS.ReadFile("static/manifest.webmanifest")
+	data, err := web.FS.ReadFile(manifestPath)
 	if err != nil {
 		writeErrorPage(w, http.StatusNotFound, "manifest not found")
 		return

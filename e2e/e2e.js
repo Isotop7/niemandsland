@@ -613,11 +613,9 @@ async function run() {
   } catch (err) {
     check(false, 'the manifest is valid JSON: ' + err.message);
   }
-  if (manifest) {
-    check(manifest.display === 'standalone', 'the manifest asks for a standalone window');
-    check(manifest.start_url === '/' && manifest.scope === '/', 'the manifest covers the whole app');
-    check(Array.isArray(manifest.icons) && manifest.icons.length >= 2, 'the manifest names icons');
-  }
+  check(manifest?.display === 'standalone', 'the manifest asks for a standalone window');
+  check(manifest?.start_url === '/' && manifest?.scope === '/', 'the manifest covers the whole app');
+  check(Array.isArray(manifest?.icons) && manifest.icons.length >= 2, 'the manifest names icons');
   await page.screenshot({ path: path.join(SHOTS, '01-desktop-empty.png'), fullPage: true });
   await layoutAudit(page, 'desktop empty');
   await deskFit(page, 'desktop empty', {});
