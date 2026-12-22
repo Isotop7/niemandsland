@@ -40,10 +40,11 @@
         value: null,
         readValue: async function () { return opts.read ? opts.read() : dv([]); },
         startNotifications: async function () { if (opts.notify) opts.notify(this); },
-        stopNotifications: async function () {},
+        stopNotifications: async function () { if (opts.stopNotify) opts.stopNotify(this); },
         addEventListener: function (type, fn) { if (type === 'characteristicvaluechanged') listeners.push(fn); },
         removeEventListener: function () {},
         writeValueWithResponse: async function (bytes) { if (opts.write) opts.write(bytes, this); },
+        writeValueWithoutResponse: async function (bytes) { if (opts.write) opts.write(bytes, this); },
         writeValue: async function (bytes) { if (opts.write) opts.write(bytes, this); },
         _emit: function (view) { this.value = view; listeners.forEach(function (fn) { fn({ target: this }); }.bind(this)); },
       };
@@ -63,7 +64,7 @@
         if (t.timer) return;
         t.timer = setInterval(function () {
           if (t.running) {
-            const speed = window.SIM.virtualSpeed(t.power, t.grade, 85, t.crr, t.cw);
+            const speed = (window.SIM && window.SIM.virtualSpeed) ? window.SIM.virtualSpeed(t.power, t.grade, 85, t.crr, t.cw) : 0;
             t.distance += speed * 0.25;
             t.elapsed += 0.25;
             t.energy += t.power * 0.25 / 1000;
@@ -79,6 +80,8 @@
               u16(t.running ? t.power : 0), u16(energy), u16(700), [12], u16(Math.round(t.elapsed)));
           ch._emit(dv(packet));
         }, 250);
+      }, stopNotify: function () {
+        if (t.timer) { clearInterval(t.timer); t.timer = null; }
       } });
       chars[CH.STATUS] = makeChar(CH.STATUS, {});
       chars[CH.TRAINING] = makeChar(CH.TRAINING, {});
@@ -123,6 +126,8 @@
         if (timer) return;
         let n = 0;
         timer = setInterval(function () { n++; ch._emit(dv([0x00, Math.round(141 + 8 * Math.sin(n / 9))])); }, 1000);
+      }, stopNotify: function () {
+        if (timer) { clearInterval(timer); timer = null; }
       } });
       return makeDevice('HRM-Dual', function (uuid) {
         if (uuid === SVC.HRS) return chars;
@@ -214,16 +219,28 @@
       return device;
     }
 
+    const deviceCache = {};
+
     Object.defineProperty(navigator, 'bluetooth', {
       configurable: true,
       value: {
         requestDevice: async function (options) {
           const service = options.filters && options.filters[0] && options.filters[0].services[0];
-          if (service === SVC.FTMS) return trainerDevice();
-          if (service === SVC.HRS) return hrDevice();
+          if (service === SVC.FTMS) {
+            if (!deviceCache.ftms) deviceCache.ftms = trainerDevice();
+            return deviceCache.ftms;
+          }
+          if (service === SVC.HRS) {
+            if (!deviceCache.hrs) deviceCache.hrs = hrDevice();
+            return deviceCache.hrs;
+          }
           if (service === SVC.CLICK_PRIMARY) {
-            const second = !!(state.devices || []).some(function (d) { return d.name === 'Zwift Click'; });
-            return clickDevice(second);
+            if (!deviceCache.click) {
+              deviceCache.click = clickDevice(false);
+            } else if (!deviceCache.click2) {
+              deviceCache.click2 = clickDevice(true);
+            }
+            return deviceCache.click2 || deviceCache.click;
           }
           throw new DOMException('No device found', 'NotFoundError');
         },
