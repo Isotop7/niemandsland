@@ -225,6 +225,7 @@
         },
       };
       state.devices.push(device);
+      if (state.devices.length > 50) state.devices.shift();
       return device;
     }
 
