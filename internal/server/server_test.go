@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"image/png"
 	"io"
 	"math"
 	"net/http"
@@ -289,6 +290,8 @@ func TestStaticFiles(t *testing.T) {
 		{"/static/vendor/bulma.min.css", 200, "text/css", "public, max-age=86400"},
 		{"/static/vendor/fonts/fira-sans-latin-400-normal.woff2", 200, "font", "public, max-age=86400"},
 		{"/static/favicon.svg", 200, "image/svg+xml", "no-cache"},
+		{"/static/manifest.webmanifest", 200, "application/manifest+json", "no-cache"},
+		{"/static/icons/icon-180.png", 200, "image/png", "no-cache"},
 		{"/static/../templates/layout.gohtml", 404, "", ""},
 		{"/static/nope.js", 404, "", ""},
 	}
@@ -311,6 +314,131 @@ func TestStaticFiles(t *testing.T) {
 		}
 		if tc.cache != "" && resp.Header.Get("Cache-Control") != tc.cache {
 			t.Errorf("%s: Cache-Control %q, want %q", tc.path, resp.Header.Get("Cache-Control"), tc.cache)
+		}
+	}
+}
+
+func TestManifest(t *testing.T) {
+	srv, _ := newTestApp(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/manifest.webmanifest", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body := read(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/manifest+json") {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("Cache-Control = %q, want no-cache", cc)
+	}
+	var manifest struct {
+		ID              string `json:"id"`
+		Name            string `json:"name"`
+		ShortName       string `json:"short_name"`
+		Description     string `json:"description"`
+		StartURL        string `json:"start_url"`
+		Scope           string `json:"scope"`
+		Display         string `json:"display"`
+		BackgroundColor string `json:"background_color"`
+		ThemeColor      string `json:"theme_color"`
+		Icons           []struct {
+			Src     string `json:"src"`
+			Sizes   string `json:"sizes"`
+			Type    string `json:"type"`
+			Purpose string `json:"purpose"`
+		} `json:"icons"`
+	}
+	if err := json.Unmarshal([]byte(body), &manifest); err != nil {
+		t.Fatalf("manifest is not valid JSON: %v\n%s", err, body)
+	}
+	if manifest.ID != "/" {
+		t.Errorf("id = %q, want /", manifest.ID)
+	}
+	if manifest.Name == "" || manifest.ShortName == "" {
+		t.Errorf("manifest name = %q, short name = %q", manifest.Name, manifest.ShortName)
+	}
+	if manifest.Description == "" {
+		t.Errorf("manifest description is empty")
+	}
+	if manifest.StartURL != "/" || manifest.Scope != "/" {
+		t.Errorf("start_url = %q, scope = %q, want / and /", manifest.StartURL, manifest.Scope)
+	}
+	if manifest.Display != "standalone" {
+		t.Errorf("display = %q, want standalone", manifest.Display)
+	}
+	if manifest.BackgroundColor == "" || manifest.ThemeColor == "" {
+		t.Errorf("background_color = %q, theme_color = %q", manifest.BackgroundColor, manifest.ThemeColor)
+	}
+	sizes := map[string]bool{}
+	for _, icon := range manifest.Icons {
+		if icon.Type != "image/png" || (icon.Purpose != "any" && icon.Purpose != "maskable") {
+			t.Errorf("icon %q has type %q and purpose %q", icon.Src, icon.Type, icon.Purpose)
+		}
+		sizes[icon.Sizes] = true
+	}
+	if !sizes["192x192"] || !sizes["512x512"] {
+		t.Errorf("manifest must have both 192x192 and 512x512 icons: %v", sizes)
+	}
+	// Every icon the manifest names must be served as a PNG whose pixels match
+	// the declared size, and the manifest must offer an installable `any` icon
+	// plus a maskable one.
+	hasAny, hasMaskable := false, false
+	for _, icon := range manifest.Icons {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+icon.Src, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		iconResp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		iconBody := read(t, iconResp)
+		_ = iconResp.Body.Close()
+		if iconResp.StatusCode != http.StatusOK {
+			t.Errorf("icon %s: HTTP %d", icon.Src, iconResp.StatusCode)
+			continue
+		}
+		if ct := iconResp.Header.Get("Content-Type"); !strings.Contains(ct, "image/png") {
+			t.Errorf("icon %s: Content-Type %q", icon.Src, ct)
+		}
+		cfg, err := png.DecodeConfig(strings.NewReader(iconBody))
+		if err != nil {
+			t.Errorf("icon %s is not a PNG: %v", icon.Src, err)
+			continue
+		}
+		if want := fmt.Sprintf("%dx%d", cfg.Width, cfg.Height); want != icon.Sizes {
+			t.Errorf("icon %s is %s, manifest says %q", icon.Src, want, icon.Sizes)
+		}
+		if icon.Purpose == "any" && (icon.Sizes == "192x192" || icon.Sizes == "512x512") {
+			hasAny = true
+		}
+		if icon.Purpose == "maskable" && icon.Sizes == "512x512" {
+			hasMaskable = true
+		}
+	}
+	if !hasAny || !hasMaskable {
+		t.Errorf("manifest needs an `any` 192/512 icon and a maskable 512 icon: any=%v maskable=%v", hasAny, hasMaskable)
+	}
+}
+
+func TestIndexLinksManifest(t *testing.T) {
+	srv, _ := newTestApp(t)
+	resp := do(t, srv, http.MethodGet, "/", nil)
+	body := read(t, resp)
+	for _, want := range []string{
+		`<link rel="manifest" href="/manifest.webmanifest">`,
+		`<link rel="apple-touch-icon" href="/static/icons/icon-180.png">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("index lacks %q", want)
 		}
 	}
 }
