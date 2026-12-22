@@ -2225,8 +2225,16 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   border-radius: var(--nl-radius);
 }
 
+/* A route row carries up to five icon actions. On a narrow screen they wrap
+   under the name instead of squeezing the load button below 44px. */
+@media (max-width: 1023px) {
+  .route-item {
+    flex-wrap: wrap;
+  }
+}
+
 .route-load {
-  flex: 1 1 auto;
+  flex: 1 1 160px;
   min-width: 0;
   min-height: 44px;
   padding: 6px 0;
@@ -2390,6 +2398,33 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 8px;
+}
+
+/* GPX import sits above the saved-routes list in the routes sheet. */
+.import-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.import-form .label {
+  margin: 0;
+  font-size: 13px;
+}
+
+.import-form input[type="file"] {
+  flex: 1 1 160px;
+  min-width: 44px;
+  min-height: 44px;
+  padding-block: 8px;
+  font-size: 13px;
+}
+
+.import-form .help {
+  flex-basis: 100%;
+  margin: 0;
 }
 
 /* --- raw Bluetooth view --------------------------------------------------- */

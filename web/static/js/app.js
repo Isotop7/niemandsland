@@ -1483,6 +1483,8 @@
     $$('#suggestions .suggestion-pick').forEach(function (button) { button.disabled = busy; });
     $$('#route-form button[type="submit"]').forEach(function (button) { button.disabled = busy; });
     $$('.route-load').forEach(function (button) { button.disabled = busy; });
+    $$('.route-reverse').forEach(function (button) { button.disabled = busy; });
+    $$('.route-import-submit').forEach(function (button) { button.disabled = busy; });
     $$('[data-action="clear-route"]').forEach(function (button) { button.disabled = busy; });
   }
 
