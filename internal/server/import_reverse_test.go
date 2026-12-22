@@ -229,5 +229,20 @@ func TestRouteReverseMissing(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("missing reverse status = %d, want 404", resp.StatusCode)
 	}
-	_ = read(t, resp)
+	body := read(t, resp)
+	if got := resp.Header.Get("HX-Retarget"); got != "#routes-list" {
+		t.Errorf("HX-Retarget = %q, want #routes-list", got)
+	}
+	if got := resp.Header.Get("HX-Reswap"); got != "outerHTML" {
+		t.Errorf("HX-Reswap = %q, want outerHTML (innerHTML would nest duplicate #routes-list)", got)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "text/html; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want text/html; charset=utf-8", got)
+	}
+	if !strings.Contains(body, "no longer exists") {
+		t.Errorf("response lacks error message:\n%s", body)
+	}
+	if !strings.Contains(body, `id="routes-list"`) {
+		t.Errorf("response does not re-render the routes list:\n%s", body)
+	}
 }

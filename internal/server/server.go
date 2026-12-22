@@ -250,8 +250,9 @@ type rideRow struct {
 type routesListData struct {
 	OOB    bool
 	Routes []routeRow
-	// Error is set when the directory could not be read; the list then says
-	// so instead of claiming there are no saved routes.
+	// Error is shown above the list: set when the directory could not be
+	// read, or when a route action (reverse, delete) failed and the error
+	// is retargeted here so it sits where the rider clicked.
 	Error string
 	// Warning names files that could not be read, instead of hiding them.
 	Warning string
@@ -1054,7 +1055,8 @@ func (s *Server) handleRouteImport(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, routes.MaxGPXBytes+64<<10)
 	//nolint:gosec // G120: the body is capped by MaxBytesReader above and the memory limit is set.
-	if err := r.ParseMultipartForm(1 << 20); err != nil {
+	// Memory limit matches the body cap so uploads never spill to temp files.
+	if err := r.ParseMultipartForm(routes.MaxGPXBytes + 64<<10); err != nil {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			reject("The GPX file is too large.")
@@ -1123,20 +1125,38 @@ func (s *Server) handleRouteReverse(w http.ResponseWriter, r *http.Request) {
 		if !errors.Is(err, routes.ErrNotFound) {
 			s.log.Printf("reverse route: %v", err)
 		}
+		// Retarget to the routes list so the error sits where the rider
+		// clicked and the stale entry disappears from the fresh render.
+		// outerHTML swap replaces the whole div; innerHTML would nest a
+		// duplicate #routes-list inside the existing one. Headers must be
+		// set before WriteHeader.
+		w.Header().Set("HX-Retarget", "#routes-list")
+		w.Header().Set("HX-Reswap", "outerHTML")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusNotFound)
-		s.render(w, "route_error", errorData{Message: "That route no longer exists."})
+		list := s.routesList(false)
+		list.Error = "That route no longer exists."
+		s.render(w, "routes_list", list)
 		return
 	}
 	rev, err := route.Reversed()
 	if err != nil {
 		s.log.Printf("reverse route %s: %v", route.ID, err)
-		s.render(w, "route_error", errorData{Message: "The route could not be reversed."})
+		w.Header().Set("HX-Retarget", "#routes-list")
+		w.Header().Set("HX-Reswap", "outerHTML")
+		list := s.routesList(false)
+		list.Error = "The route could not be reversed."
+		s.render(w, "routes_list", list)
 		return
 	}
 	if err := s.routes.Save(rev); err != nil {
 		if !fsutil.Installed(err) {
 			s.log.Printf("save reversed route: %v", err)
-			s.render(w, "route_error", errorData{Message: "The reversed route could not be saved."})
+			w.Header().Set("HX-Retarget", "#routes-list")
+			w.Header().Set("HX-Reswap", "outerHTML")
+			list := s.routesList(false)
+			list.Error = "The reversed route could not be saved."
+			s.render(w, "routes_list", list)
 			return
 		}
 		s.log.Printf("save reversed route: installed without durable sync: %v", err)

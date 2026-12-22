@@ -115,13 +115,6 @@ func ParseGPX(r io.Reader) (ImportedGPX, error) {
 	}
 	// A UTF-8 BOM before the XML declaration is common in GPX exports.
 	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
-	// encoding/xml never fetches external entities. Rejecting a DTD or
-	// entity declaration outright keeps such files from doing extra work
-	// and gives the rider a clear answer.
-	lower := bytes.ToLower(raw)
-	if bytes.Contains(lower, []byte("<!doctype")) || bytes.Contains(lower, []byte("<!entity")) {
-		return ImportedGPX{}, ErrNotGPX
-	}
 
 	dec := xml.NewDecoder(bytes.NewReader(raw))
 	dec.CharsetReader = gpxCharsetReader
@@ -140,6 +133,16 @@ func ParseGPX(r io.Reader) (ImportedGPX, error) {
 			return ImportedGPX{}, fmt.Errorf("malformed GPX: %w", err)
 		}
 		switch t := tok.(type) {
+		case xml.Directive:
+			// encoding/xml never fetches external entities. Rejecting a DTD
+			// or entity declaration outright keeps such files from doing
+			// extra work and gives the rider a clear answer. Checking the
+			// Directive token (not raw bytes) avoids false positives from
+			// CDATA sections and costs no extra allocation.
+			d := strings.ToUpper(strings.TrimSpace(string(t)))
+			if strings.HasPrefix(d, "DOCTYPE") || strings.HasPrefix(d, "ENTITY") {
+				return ImportedGPX{}, ErrNotGPX
+			}
 		case xml.StartElement:
 			if rootClosed {
 				return ImportedGPX{}, errors.New("malformed GPX: content after the root element")

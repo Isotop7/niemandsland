@@ -2227,8 +2227,10 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 
 /* A route row carries up to five icon actions. On a narrow screen they wrap
    under the name instead of squeezing the load button below 44px. */
-.route-item {
-  flex-wrap: wrap;
+@media (max-width: 1023px) {
+  .route-item {
+    flex-wrap: wrap;
+  }
 }
 
 .route-load {
