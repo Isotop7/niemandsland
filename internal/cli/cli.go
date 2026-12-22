@@ -120,9 +120,6 @@ func Parse(args []string, getenv func(string) string) (Options, []string, error)
 		if err := demo.CheckDataDir(opts.DataDir); err != nil {
 			return Options{}, nil, err
 		}
-		if err := demo.MarkDataDir(opts.DataDir); err != nil {
-			return Options{}, nil, fmt.Errorf("demo: %w", err)
-		}
 	}
 	return opts, warnings, nil
 }

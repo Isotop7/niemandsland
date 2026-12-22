@@ -217,8 +217,6 @@ func TestDeprecatedEnvironment(t *testing.T) {
 }
 
 func TestDemoFlag(t *testing.T) {
-	t.Cleanup(func() { os.RemoveAll("data-demo") })
-
 	opts, _, err := Parse([]string{"--demo"}, env(nil))
 	if err != nil {
 		t.Fatal(err)

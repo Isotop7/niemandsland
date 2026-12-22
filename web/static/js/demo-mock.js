@@ -42,7 +42,11 @@
         startNotifications: async function () { if (opts.notify) opts.notify(this); },
         stopNotifications: async function () { if (opts.stopNotify) opts.stopNotify(this); },
         addEventListener: function (type, fn) { if (type === 'characteristicvaluechanged') listeners.push(fn); },
-        removeEventListener: function () {},
+        removeEventListener: function (type, fn) {
+          if (type !== 'characteristicvaluechanged') return;
+          const idx = listeners.indexOf(fn);
+          if (idx >= 0) listeners.splice(idx, 1);
+        },
         writeValueWithResponse: async function (bytes) { if (opts.write) opts.write(bytes, this); },
         writeValueWithoutResponse: async function (bytes) { if (opts.write) opts.write(bytes, this); },
         writeValue: async function (bytes) { if (opts.write) opts.write(bytes, this); },
@@ -213,7 +217,12 @@
         gatt: server,
         model: model,
         addEventListener: function (type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
-        removeEventListener: function () {},
+        removeEventListener: function (type, fn) {
+          const arr = handlers[type];
+          if (!arr) return;
+          const idx = arr.indexOf(fn);
+          if (idx >= 0) arr.splice(idx, 1);
+        },
       };
       state.devices.push(device);
       return device;
@@ -235,12 +244,9 @@
             return deviceCache.hrs;
           }
           if (service === SVC.CLICK_PRIMARY) {
-            if (!deviceCache.click) {
-              deviceCache.click = clickDevice(false);
-            } else if (!deviceCache.click2) {
-              deviceCache.click2 = clickDevice(true);
-            }
-            return deviceCache.click2 || deviceCache.click;
+            const count = deviceCache.clickCount || 0;
+            deviceCache.clickCount = count + 1;
+            return clickDevice(count > 0);
           }
           throw new DOMException('No device found', 'NotFoundError');
         },

@@ -20,6 +20,7 @@ import (
 	_ "time/tzdata"
 
 	"niemandsland/internal/cli"
+	"niemandsland/internal/demo"
 	"niemandsland/internal/server"
 	"niemandsland/internal/settings"
 	"niemandsland/internal/tlscert"
@@ -43,6 +44,12 @@ func main() {
 	logger.Printf("Niemandsland %s", version.Version)
 	logOptions(logger, opts)
 	logSettings(logger, opts.DataDir)
+
+	if opts.Demo {
+		if err := demo.MarkDataDir(opts.DataDir); err != nil {
+			logger.Fatalf("demo: %v", err)
+		}
+	}
 
 	cert, key, err := certificate(opts.CertFile, opts.KeyFile, opts.DataDir, logger)
 	if err != nil {
