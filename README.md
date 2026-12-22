@@ -79,22 +79,38 @@ Dark left to light right: the desktop ride view in both themes.
 
 Go development tools (Node 22, ESLint, Playwright) are only needed for tests and the browser test; see [Development](docs/development.md).
 
+## Install
+
+Download the binary for your platform from the [latest release](https://github.com/Isotop7/niemandsland/releases/latest):
+
+- `niemandsland-linux-amd64` — Linux x86_64
+- `niemandsland-linux-arm64` — Linux arm64 (Raspberry Pi, some NAS)
+- `niemandsland-darwin-arm64` — macOS Apple Silicon
+- `niemandsland-windows-amd64.exe` — Windows x86_64
+
+```sh
+chmod +x niemandsland-linux-amd64
+./niemandsland-linux-amd64 --addr 127.0.0.1:8443 --data data
+```
+
+With Docker (image supports `linux/amd64` and `linux/arm64`):
+
+```sh
+docker pull ghcr.io/isotop7/niemandsland:latest
+docker run --rm -p 8443:8443 -v "$PWD/data:/data" ghcr.io/isotop7/niemandsland:latest
+```
+
+The image is public, so the pull needs no login.
+
 ## Quick start
 
-With Go:
+With Go and go-task installed:
 
 ```sh
 task run
 ```
 
 Same as `go run ./cmd/niemandsland`. Then open <https://127.0.0.1:8443>.
-
-With Docker (image is `linux/amd64` so far):
-
-```sh
-docker pull ghcr.io/isotop7/niemandsland:latest
-docker run --rm -p 8443:8443 -v "$PWD/data:/data" ghcr.io/isotop7/niemandsland:latest
-```
 
 The first start creates a self-signed certificate in `data/tls`, so the browser shows a warning once: choose *Advanced*, then *Proceed*. The app serves HTTPS only, because Web Bluetooth needs a secure page.
 

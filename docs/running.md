@@ -4,6 +4,8 @@ Back to [README](../README.md).
 
 ## Run
 
+Prebuilt binaries for Linux (amd64, arm64), macOS (arm64) and Windows (amd64) are attached to each [GitHub release](https://github.com/Isotop7/niemandsland/releases/latest). Download one, `chmod +x` it, and run it directly — no Go needed.
+
 ```sh
 task run
 ```
@@ -77,6 +79,6 @@ docker pull ghcr.io/isotop7/niemandsland:latest
 docker run --rm -p 8443:8443 -v "$PWD/data:/data" ghcr.io/isotop7/niemandsland:latest
 ```
 
-The image is built for `linux/amd64` only so far; it does not run on arm64 hosts (Raspberry Pi, some NAS).
+The image is built for `linux/amd64` and `linux/arm64`, so it runs on Raspberry Pi and arm64 NAS devices too.
 
 Pull requests to `main` build the image and start it once, but not publish it. Tests, static analysis and the browser test run first; the image is built only when they all pass, and a push to `main` is published only after the smoke test of that exact image succeeds.
