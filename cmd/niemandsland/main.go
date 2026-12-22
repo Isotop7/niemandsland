@@ -46,7 +46,7 @@ func main() {
 	logSettings(logger, opts.DataDir)
 
 	if opts.Demo {
-		if err := demo.MarkDataDir(opts.DataDir); err != nil {
+		if err := demo.CheckAndMarkDataDir(opts.DataDir); err != nil {
 			logger.Fatalf("demo: %v", err)
 		}
 	}

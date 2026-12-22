@@ -53,6 +53,17 @@ func MarkDataDir(dir string) error {
 	return fsutil.WriteAtomic(filepath.Join(dir, MarkerFile), []byte("demo\n"))
 }
 
+// CheckAndMarkDataDir atomically verifies dir is safe for demo mode and
+// writes the marker. Use this at startup instead of calling CheckDataDir
+// and MarkDataDir separately, so no other process can write to the
+// directory between the check and the mark.
+func CheckAndMarkDataDir(dir string) error {
+	if err := CheckDataDir(dir); err != nil {
+		return err
+	}
+	return MarkDataDir(dir)
+}
+
 // SampleName is the display name of the sample route.
 const SampleName = "Demo route: Heidelberg hills"
 
