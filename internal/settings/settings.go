@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"niemandsland/internal/fsutil"
 	"niemandsland/internal/geo"
@@ -179,9 +180,12 @@ func inRange(v, lo, hi float64) bool {
 	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= lo && v <= hi
 }
 
-// Store keeps the settings in a JSON file.
+// Store keeps the settings in a JSON file. The mutex covers the whole
+// load-modify-save cycle, so a concurrent form save and backup import
+// cannot interleave reads and writes.
 type Store struct {
 	path string
+	mu   sync.Mutex
 }
 
 // NewStore returns a store backed by path.
@@ -190,6 +194,8 @@ func NewStore(path string) *Store { return &Store{path: path} }
 // Load reads the settings. A missing file yields the defaults. An
 // unreadable file also yields the defaults, together with an error.
 func (st *Store) Load() (Settings, error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	data, err := os.ReadFile(st.path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -205,6 +211,10 @@ func (st *Store) Load() (Settings, error) {
 // trusted: an out-of-range mass, rolling resistance or a private BRouter
 // URL would reach the simulation and the boot JSON, so an invalid document
 // comes back as ErrCorrupt.
+//
+// Decode is a pure function with no shared state; it is called both under
+// the Store mutex (from Load) and lock-free (from backup import planning).
+// Callers that need serialization must hold the Store mutex themselves.
 func Decode(data []byte) (Settings, error) {
 	// Pointers separate a missing field (older or hand-edited file) from a
 	// legitimate zero: a saved 0 % grade cap or zero rolling resistance must
@@ -266,6 +276,8 @@ func (st *Store) Save(s Settings) error {
 	if err != nil {
 		return fmt.Errorf("encode settings: %w", err)
 	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
 	if err := os.MkdirAll(filepath.Dir(st.path), 0o750); err != nil {
 		return fmt.Errorf("create settings directory: %w", err)
 	}

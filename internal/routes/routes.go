@@ -262,6 +262,12 @@ func (s *Store) Save(r *Route) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.saveLocked(r, data)
+}
+
+// saveLocked writes a route and its listing sidecar. The caller must hold
+// s.mu. An *fsutil.UnsyncedError warning means the route was installed.
+func (s *Store) saveLocked(r *Route, data []byte) error {
 	var warning error
 	if err := fsutil.WriteAtomic(s.path(r.ID), data); err != nil {
 		if !fsutil.Installed(err) {
@@ -297,22 +303,25 @@ func (s *Store) Path(id string) (string, error) {
 }
 
 // Import adds a route from a backup. It validates the route, refuses to
-// overwrite a stored route and writes the listing sidecar via Save. An
-// *fsutil.UnsyncedError means the route was installed: it is stored.
+// overwrite a stored route and writes the listing sidecar. The existence
+// check and the write happen under one lock hold so a concurrent save cannot
+// slip between them. An *fsutil.UnsyncedError means the route was installed.
 func (s *Store) Import(r *Route) error {
 	if err := r.Validate(); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("encode route: %w", err)
+	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	if _, err := os.Stat(s.path(r.ID)); err == nil {
-		s.mu.Unlock()
 		return ErrExists
 	} else if !os.IsNotExist(err) {
-		s.mu.Unlock()
 		return fmt.Errorf("check route %s: %w", r.ID, err)
 	}
-	s.mu.Unlock()
-	return s.Save(r)
+	return s.saveLocked(r, data)
 }
 
 // Get loads a route by ID.

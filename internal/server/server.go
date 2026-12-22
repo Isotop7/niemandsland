@@ -1515,29 +1515,41 @@ func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for _, sum := range listing.Rides {
+		// FIT and summary are required; a missing one means the ride is
+		// incomplete and the archive would fail import validation.
 		for _, f := range []struct {
 			ext  string
 			path func(string) (string, error)
 		}{
 			{".fit", s.rides.FITPath},
 			{".json", s.rides.MetaPath},
-			{".trace.json", s.rides.TracePath},
 		} {
 			name := sum.ID + f.ext
 			path, err := f.path(sum.ID)
 			if err != nil {
-				if errors.Is(err, ride.ErrNotFound) {
-					continue // Older rides have no trace sidecar.
-				}
 				s.log.Printf("export %s: %v", name, err)
-				continue
-			}
-			if err := zipFile(zw, name, path); err != nil {
-				// The headers are already sent, so the only honest move is
-				// to stop and leave the partial archive to the client.
-				s.log.Printf("export %s: %v", name, err)
+				s.exportIncomplete(zw, exportFail("ride "+sum.ID+" "+f.ext, "read"))
 				return
 			}
+			if err := zipFile(zw, name, path); err != nil {
+				s.log.Printf("export %s: %v", name, err)
+				s.exportIncomplete(zw, exportFail("ride "+sum.ID+" "+f.ext, "written"))
+				return
+			}
+		}
+		// Trace sidecar is optional; rides saved before it existed don't
+		// have one and the import falls back to decoding the FIT file.
+		if path, err := s.rides.TracePath(sum.ID); err == nil {
+			name := sum.ID + ".trace.json"
+			if err := zipFile(zw, name, path); err != nil {
+				s.log.Printf("export %s: %v", name, err)
+				s.exportIncomplete(zw, exportFail("ride "+sum.ID+" trace", "written"))
+				return
+			}
+		} else if !errors.Is(err, ride.ErrNotFound) {
+			s.log.Printf("export %s.trace.json: %v", sum.ID, err)
+			s.exportIncomplete(zw, exportFail("ride "+sum.ID+" trace", "read"))
+			return
 		}
 	}
 	// Routes, favourites and settings: the files that complete a backup so
@@ -1545,34 +1557,60 @@ func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 	routeListing, err := s.routes.ListDetailed()
 	if err != nil {
 		s.log.Printf("export backup: list routes: %v", err)
+		s.exportIncomplete(zw, exportFail("routes", "listed"))
+		return
 	}
 	for _, sum := range routeListing.Routes {
 		path, err := s.routes.Path(sum.ID)
 		if err != nil {
 			s.log.Printf("export routes/%s.json: %v", sum.ID, err)
-			continue
+			s.exportIncomplete(zw, exportFail("route "+sum.ID, "read"))
+			return
 		}
 		if err := zipFile(zw, "routes/"+sum.ID+".json", path); err != nil {
 			s.log.Printf("export routes/%s.json: %v", sum.ID, err)
+			s.exportIncomplete(zw, exportFail("route "+sum.ID, "written"))
 			return
 		}
 	}
 	if data, err := s.readBackupFile("favourites.json"); err == nil {
 		if err := s.writeZipEntry(zw, "favourites.json", data); err != nil {
 			s.log.Printf("export favourites.json: %v", err)
+			s.exportIncomplete(zw, exportFail("favourites.json", "written"))
 			return
 		}
 	} else if !os.IsNotExist(err) {
 		s.log.Printf("export backup: favourites: %v", err)
+		s.exportIncomplete(zw, exportFail("favourites.json", "read"))
+		return
 	}
 	if data, err := s.readBackupFile("settings.json"); err == nil {
 		if err := s.writeZipEntry(zw, "settings.json", data); err != nil {
 			s.log.Printf("export settings.json: %v", err)
+			s.exportIncomplete(zw, exportFail("settings.json", "written"))
 			return
 		}
 	} else if !os.IsNotExist(err) {
 		s.log.Printf("export backup: settings: %v", err)
+		s.exportIncomplete(zw, exportFail("settings.json", "read"))
+		return
 	}
+}
+
+// exportIncomplete writes a marker entry into the archive before the export
+// stops mid-stream, so a partial download still documents what went wrong.
+// Best effort: if the ZIP writer already failed (e.g., the response stream
+// is broken), the marker won't land either — the log line is the only record.
+func (s *Server) exportIncomplete(zw *zip.Writer, reason string) {
+	data := "EXPORT INCOMPLETE: " + reason + ".\nThe archive is partial; some data is missing.\n"
+	if err := s.writeZipEntry(zw, exportIncompleteName, []byte(data)); err != nil {
+		s.log.Printf("export incomplete marker: %v", err)
+	}
+}
+
+// exportFail formats a consistent reason string for exportIncomplete.
+func exportFail(subject, action string) string {
+	return subject + " could not be " + action
 }
 
 // readBackupFile reads a file directly under the data directory.

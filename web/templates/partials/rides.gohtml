@@ -11,6 +11,7 @@
     <svg class="icon" aria-hidden="true"><use href="#i-finish"/></svg>
     <p>{{.Summary}}</p>
   </div>
+  {{end}}
   {{if .Skipped}}
   <div class="notice is-warning" role="alert">
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
@@ -21,7 +22,6 @@
       </ul>
     </div>
   </div>
-  {{end}}
   {{end}}
   {{if .Routes}}{{template "routes_list" .Routes}}{{end}}
   {{if .Rides}}{{template "rides_list" .Rides}}{{end}}

@@ -2,6 +2,7 @@ package server
 
 import (
 	"archive/zip"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,6 +38,10 @@ const (
 	backupFormat     = "niemandsland-backup"
 	backupVersion    = 1
 	maxBackupVersion = 1
+
+	// exportIncompleteName is written by the export when it had to stop
+	// mid-stream; the import refuses such archives with the recorded reason.
+	exportIncompleteName = "EXPORT-INCOMPLETE.txt"
 )
 
 // backupManifest is the manifest.json entry of a backup archive.
@@ -62,6 +67,9 @@ type backupReport struct {
 // routes/<id>.json, the manifest.json, favourites.json and settings.json
 // files, and the informational skipped.txt listing. Anything else, including
 // paths that try to climb out of the archive, is refused.
+//
+// EXPORT-INCOMPLETE.txt is deliberately not accepted here; it is detected
+// earlier in handleBackupImport and rejected with the recorded reason.
 func validBackupName(name string) bool {
 	if name == "" || strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\\\x00") {
 		return false
@@ -71,7 +79,7 @@ func validBackupName(name string) bool {
 			return false
 		}
 	}
-	if path.Clean(name) != name || strings.Contains(name, "..") {
+	if path.Clean(name) != name {
 		return false
 	}
 	if name == manifestName || name == "skipped.txt" || name == "favourites.json" || name == "settings.json" {
@@ -104,9 +112,9 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBackupArchive+1<<20)
+	r.Body = http.MaxBytesReader(w, r.Body, maxBackupArchive+(1<<20))
 
-	tmp, err := os.CreateTemp(s.cfg.DataDir, ".import-*.zip")
+	tmp, err := os.CreateTemp("", ".import-*.zip")
 	if err != nil {
 		s.log.Printf("import backup: %v", err)
 		s.render(w, "backup_report", backupReport{Error: "The backup could not be received."})
@@ -129,6 +137,11 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 		}
 		if perr != nil {
 			_ = tmp.Close()
+			var tooBig *http.MaxBytesError
+			if errors.As(perr, &tooBig) {
+				s.rejectBackup(w, "the archive is too large")
+				return
+			}
 			s.rejectBackup(w, "the upload could not be read")
 			return
 		}
@@ -170,6 +183,39 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { _ = zr.Close() }()
+
+	// An archive the export had to abandon mid-stream carries a marker
+	// entry. Refuse it up front with the reason the export recorded,
+	// rather than a confusing "unexpected entry" from the name check.
+	for _, f := range zr.File {
+		if f.Name == exportIncompleteName {
+			rc, err := f.Open()
+			if err != nil {
+				s.rejectBackup(w, "the archive is incomplete")
+				return
+			}
+			data, err := io.ReadAll(io.LimitReader(rc, 4096))
+			_ = rc.Close()
+			if err != nil {
+				s.rejectBackup(w, "the archive is incomplete")
+				return
+			}
+			reason := strings.TrimSpace(string(data))
+			if reason == "" {
+				reason = "the export did not finish"
+			}
+			// The marker is attacker-controlled; cap the display length
+			// so a malicious archive can't produce a huge error message.
+			// Truncate by runes, not bytes, to avoid splitting multi-byte
+			// UTF-8 characters.
+			runes := []rune(reason)
+			if len(runes) > 200 {
+				reason = string(runes[:200]) + "…"
+			}
+			s.rejectBackup(w, "the archive is incomplete: "+reason)
+			return
+		}
+	}
 
 	files := make(map[string]*zip.File, len(zr.File))
 	if len(zr.File) > maxBackupEntries {
@@ -223,14 +269,26 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 	read := func(name string) ([]byte, error) {
 		f, ok := files[name]
 		if !ok {
-			return nil, nil
+			// Callers construct names from files map keys or check
+			// existence first, so this is an internal error, not a
+			// malformed archive.
+			return nil, fmt.Errorf("internal: archive entry %q missing from validated set", name)
 		}
 		rc, err := f.Open()
 		if err != nil {
 			return nil, err
 		}
 		defer func() { _ = rc.Close() }()
-		return io.ReadAll(io.LimitReader(rc, maxBackupEntry+1))
+		data, err := io.ReadAll(io.LimitReader(rc, maxBackupEntry+1))
+		if err != nil {
+			return nil, err
+		}
+		// The validation loop already measured every entry; a result at
+		// the limit means the entry grew between measurement and read.
+		if int64(len(data)) > maxBackupEntry {
+			return nil, fmt.Errorf("entry %q exceeds size limit", name)
+		}
+		return data, nil
 	}
 
 	// The manifest is optional so archives written before it existed still
@@ -260,10 +318,12 @@ func (s *Server) handleBackupImport(w http.ResponseWriter, r *http.Request) {
 
 	plan, skipped := s.planBackup(files, read)
 	report := backupReport{Skipped: skipped}
-	if err := s.applyBackup(&report, plan); err != nil {
+	if err := s.applyBackup(r.Context(), &report, plan); err != nil {
 		s.log.Printf("import backup: %v", err)
-		report = backupReport{Error: "The backup could not be restored. Nothing was changed."}
-		report.Skipped = nil
+		// Rollback undid every write, but the skip reasons collected during
+		// planning and the failed apply are still useful to the user.
+		skipped := report.Skipped
+		report = backupReport{Error: "The backup could not be restored. Nothing was changed.", Skipped: skipped}
 	}
 	s.render(w, "backup_report", report)
 }
@@ -274,12 +334,15 @@ func (s *Server) rejectBackup(w http.ResponseWriter, reason string) {
 }
 
 // importStep runs between the writes of an import so a test can inject a
-// storage failure partway through and check the rollback.
+// storage failure partway through and check the rollback. For rides it fires
+// before ride.Store.Import validates, so a test injecting a failure at a ride
+// step triggers even for rides that Import would skip as invalid.
 var importStep = func(name string) error { return nil }
 
-// backupPlan holds the validated archive contents that an import is about
-// to merge into the stores. Nothing is written until the whole archive has
-// been parsed and checked.
+// backupPlan holds the parsed archive contents that an import is about
+// to merge into the stores. Routes, favourites and settings are validated
+// during planning; rides are validated by ride.Store.Import at write time.
+// Nothing is written until the whole archive has been parsed and checked.
 type backupPlan struct {
 	routes   []*routes.Route
 	rides    []plannedRide
@@ -295,9 +358,10 @@ type plannedRide struct {
 	trace []byte
 }
 
-// planBackup parses and validates the archive entries without writing
-// anything, returning the valid items and the report lines for the skipped
-// ones.
+// planBackup parses the archive entries without writing anything, returning
+// the items to merge and the report lines for the skipped ones. Routes,
+// favourites and settings are validated here; rides are validated later by
+// ride.Store.Import, which applyBackup calls for each planned ride.
 func (s *Server) planBackup(files map[string]*zip.File, read func(string) ([]byte, error)) (backupPlan, []string) {
 	var (
 		plan    backupPlan
@@ -395,10 +459,6 @@ func (s *Server) planBackup(files map[string]*zip.File, read func(string) ([]byt
 				continue
 			}
 		}
-		if err := ride.CheckImport(id, meta, fitData, traceData); err != nil {
-			addSkipped("ride %s: %s", id, reasonFor(err))
-			continue
-		}
 		plan.rides = append(plan.rides, plannedRide{id: id, meta: meta, fit: fitData, trace: traceData})
 	}
 
@@ -418,6 +478,9 @@ func (s *Server) planBackup(files map[string]*zip.File, read func(string) ([]byt
 	// Settings: validated through the same range and destination rules as
 	// the settings form before they replace the stored ones. Restoring the
 	// settings a backup already matches is not a change and stays unreported.
+	// The current-settings snapshot is taken here but Save happens later in
+	// applyBackup; a concurrent form save between the two would make the
+	// comparison stale. Acceptable for a single-user app — the import wins.
 	if _, ok := files["settings.json"]; ok {
 		data, err := read("settings.json")
 		if err != nil {
@@ -476,9 +539,14 @@ func (f fileSnapshot) restore() error {
 // applyBackup writes the planned entries into the stores. Each store refuses
 // to overwrite an existing entry, so an import only ever adds routes and
 // rides; favourites and settings are merged or replaced. If a write fails
-// partway, every change made so far is undone so the data directory is left
-// as it was.
-func (s *Server) applyBackup(report *backupReport, plan backupPlan) error {
+// partway or the request is cancelled, every change made so far is undone
+// so the data directory is left as it was.
+//
+// In each write loop, ctx.Err() is checked before importStep. Cancellation
+// takes priority over test-injected failures; in production importStep is
+// nil so the ordering is invisible, and in tests the context is never
+// cancelled so importStep fires as expected.
+func (s *Server) applyBackup(ctx context.Context, report *backupReport, plan backupPlan) error {
 	var undo []func() error
 	rollback := func() {
 		for i := len(undo) - 1; i >= 0; i-- {
@@ -490,6 +558,10 @@ func (s *Server) applyBackup(report *backupReport, plan backupPlan) error {
 
 	routesN := 0
 	for _, rt := range plan.routes {
+		if err := ctx.Err(); err != nil {
+			rollback()
+			return err
+		}
 		if err := importStep("route " + rt.ID); err != nil {
 			rollback()
 			return err
@@ -517,6 +589,10 @@ func (s *Server) applyBackup(report *backupReport, plan backupPlan) error {
 
 	ridesN := 0
 	for _, pl := range plan.rides {
+		if err := ctx.Err(); err != nil {
+			rollback()
+			return err
+		}
 		if err := importStep("ride " + pl.id); err != nil {
 			rollback()
 			return err
@@ -544,6 +620,10 @@ func (s *Server) applyBackup(report *backupReport, plan backupPlan) error {
 
 	favsN := 0
 	if plan.hasFavs {
+		if err := ctx.Err(); err != nil {
+			rollback()
+			return err
+		}
 		if err := importStep("favourites.json"); err != nil {
 			rollback()
 			return err
@@ -580,6 +660,10 @@ func (s *Server) applyBackup(report *backupReport, plan backupPlan) error {
 	}
 
 	if plan.settings != nil {
+		if err := ctx.Err(); err != nil {
+			rollback()
+			return err
+		}
 		if err := importStep("settings.json"); err != nil {
 			rollback()
 			return err
@@ -626,9 +710,10 @@ func (s *Server) applyBackup(report *backupReport, plan backupPlan) error {
 	} else {
 		report.Summary = "Imported " + joinWords(parts) + "."
 	}
-	if report.Summary != "" {
-		routesList := s.routesList(true)
-		ridesList := s.ridesList(true)
+	if len(parts) > 0 {
+		mode := s.displayUnits()
+		routesList := s.routesList(mode, true)
+		ridesList := s.ridesList(mode, true)
 		report.Routes = &routesList
 		report.Rides = &ridesList
 	}
