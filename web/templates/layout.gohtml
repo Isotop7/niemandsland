@@ -16,6 +16,15 @@
   <script src="/static/vendor/leaflet/leaflet.js" defer></script>
   {{if or .HistoryPage .RidePage}}
   <script src="/static/js/history.js" defer></script>
+  {{else if .D100Page}}
+  <script src="/static/js/history.js" defer></script>
+  <script src="/static/js/ftms.js" defer></script>
+  <script src="/static/js/click.js" defer></script>
+  <script src="/static/js/blelog.js" defer></script>
+  <script src="/static/js/sim.js" defer></script>
+  <script src="/static/js/ble.js" defer></script>
+  <script src="/static/js/d100.js" defer></script>
+  <script src="/static/js/d100page.js" defer></script>
   {{else}}
   <script src="/static/js/units.js" defer></script>
   <script src="/static/js/ftms.js" defer></script>
@@ -33,7 +42,7 @@
   <script src="/static/js/app.js" defer></script>
   {{end}}
 </head>
-<body{{if .HistoryPage}} data-history="on"{{else if .RidePage}} data-ride-page="on"{{else}} data-ride="idle"{{end}} data-units="{{.Units}}">
+<body{{if .HistoryPage}} data-history="on"{{else if .RidePage}} data-ride-page="on"{{else if .D100Page}} data-d100-page="on"{{else}} data-ride="idle"{{end}} data-units="{{.Units}}">
   <a class="skip-link" href="#main">Skip to main content</a>
   <span id="boot" data-boot="{{.Boot}}" hidden></span>
 
