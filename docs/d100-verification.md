@@ -9,6 +9,13 @@ This script verifies it against a physical Van Rysel D100. It needs a browser wi
 
 Keep the exported Bluetooth log local. It contains device names and full GATT traffic; do not upload it anywhere.
 
+`GET /d100` runs this script as a guided wizard: one step per section below, a
+countdown when a step's checks are all green, and a JSON report that holds every
+check with its log line plus the whole Bluetooth log. The wizard needs the same
+browser and HTTPS context; it can skip a section the trainer does not advertise
+and falls back to target resistance when the trainer rejects simulation
+parameters. The report is only as good as the log capture — keep it local too.
+
 ## Before starting
 
 1. Start the app: `task run` (or the built binary).
