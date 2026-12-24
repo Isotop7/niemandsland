@@ -810,6 +810,29 @@ body {
   justify-content: center;
 }
 
+/* Below 1366 the topbar runs out of room once the six device chips and the
+   actions share one row, so the actions drop their labels and keep their
+   icons (plus aria-label) until there is space again. */
+.topbar-action-icon {
+  display: none;
+}
+
+@media (max-width: 1365px) {
+  .topbar-actions .topbar-label {
+    display: none;
+  }
+
+  .topbar-actions .button {
+    width: 44px;
+    padding-inline: 0;
+    justify-content: center;
+  }
+
+  .topbar-actions .topbar-action-icon {
+    display: block;
+  }
+}
+
 .theme-icon {
   display: none;
   align-items: center;
@@ -3859,13 +3882,13 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 /* The history page has its own document flow, not the fixed desk. */
 body[data-history="on"] .devices,
 body[data-ride-page="on"] .devices,
-body[data-d100-page="on"] .devices {
+body[data-verify-page="on"] .devices {
   display: none;
 }
 
-/* --- Van Rysel D100 verification wizard ----------------------------------- */
+/* --- Trainer verification wizard ----------------------------------- */
 
-.d100-page {
+.verify-page {
   max-width: 1100px;
   margin: 0 auto;
   padding: 16px;
@@ -3874,7 +3897,7 @@ body[data-d100-page="on"] .devices {
   gap: 16px;
 }
 
-.d100-head {
+.verify-head {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-start;
@@ -3882,12 +3905,12 @@ body[data-d100-page="on"] .devices {
   gap: 12px;
 }
 
-.d100-head .hint {
+.verify-head .hint {
   margin: 4px 0 0;
   max-width: 68ch;
 }
 
-.d100-layout {
+.verify-layout {
   display: grid;
   grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
   gap: 16px;
@@ -3895,12 +3918,12 @@ body[data-d100-page="on"] .devices {
 }
 
 @media (max-width: 767px) {
-  .d100-layout {
+  .verify-layout {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
-.d100-steps {
+.verify-steps {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -3909,7 +3932,7 @@ body[data-d100-page="on"] .devices {
   gap: 4px;
 }
 
-.d100-step-item {
+.verify-step-item {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -3921,17 +3944,17 @@ body[data-d100-page="on"] .devices {
   font-size: 14px;
 }
 
-.d100-step-item[data-state="current"] {
+.verify-step-item[data-state="current"] {
   border-color: var(--nl-accent);
   color: var(--nl-text);
   font-weight: 600;
 }
 
-.d100-step-item[data-state="done"] {
+.verify-step-item[data-state="done"] {
   color: var(--nl-text);
 }
 
-.d100-step-num {
+.verify-step-num {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3944,18 +3967,18 @@ body[data-d100-page="on"] .devices {
   font-size: 12px;
 }
 
-.d100-step-item[data-state="current"] .d100-step-num {
+.verify-step-item[data-state="current"] .verify-step-num {
   background: var(--nl-accent);
   color: var(--nl-accent-ink);
 }
 
-.d100-step-head {
+.verify-step-head {
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.d100-step-count {
+.verify-step-count {
   margin: 0;
   font-size: 12px;
   font-weight: 600;
@@ -3964,7 +3987,7 @@ body[data-d100-page="on"] .devices {
   color: var(--nl-text-muted);
 }
 
-.d100-todo {
+.verify-todo {
   margin: 8px 0 0;
   padding-left: 20px;
   display: flex;
@@ -3973,7 +3996,7 @@ body[data-d100-page="on"] .devices {
   font-size: 14px;
 }
 
-.d100-live {
+.verify-live {
   margin-top: 12px;
   padding: 8px 12px;
   background: var(--nl-bg);
@@ -3983,7 +4006,7 @@ body[data-d100-page="on"] .devices {
   color: var(--nl-text-muted);
 }
 
-.d100-actions {
+.verify-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -3991,21 +4014,21 @@ body[data-d100-page="on"] .devices {
   margin-top: 12px;
 }
 
-.d100-countdown {
+.verify-countdown {
   font-family: var(--nl-font-num);
   font-size: 16px;
   font-weight: 600;
   color: var(--nl-text);
 }
 
-.d100-checks {
+.verify-checks {
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin-top: 12px;
 }
 
-.d100-check {
+.verify-check {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
@@ -4017,25 +4040,30 @@ body[data-d100-page="on"] .devices {
   font-size: 14px;
 }
 
-.d100-check.is-ok {
+.verify-check.is-ok {
   border-color: color-mix(in srgb, var(--nl-green) 45%, var(--nl-border));
 }
 
-.d100-check.is-wait {
+.verify-check.is-wait {
   border-color: color-mix(in srgb, var(--nl-amber) 40%, var(--nl-border));
 }
 
-.d100-check-mark {
+.verify-check.is-skip {
+  border-style: dashed;
+  color: var(--nl-text-muted);
+}
+
+.verify-check-mark {
   font-family: var(--nl-font-num);
   font-weight: 700;
   width: 1em;
 }
 
-.d100-check.is-ok .d100-check-mark {
+.verify-check.is-ok .verify-check-mark {
   color: var(--nl-green);
 }
 
-.d100-evidence {
+.verify-evidence {
   flex: 1 1 100%;
   font-family: var(--nl-mono);
   font-size: 12px;
@@ -4043,7 +4071,7 @@ body[data-d100-page="on"] .devices {
   word-break: break-all;
 }
 
-.d100-finish .hint {
+.verify-finish .hint {
   margin: 0 0 4px;
 }
 

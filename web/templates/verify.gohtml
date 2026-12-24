@@ -1,0 +1,51 @@
+{{define "content"}}
+<div class="page verify-page" data-verify-version="{{version}}">
+  <header class="verify-head">
+    <div>
+      <h1 class="history-title">Trainer verification</h1>
+      <p class="hint">A guided check of any Bluetooth FTMS trainer: it sends the standard control commands, matches the expected log lines and writes a report. The script in <code>docs/d100-verification.md</code> is the long form of the same steps for the Van Rysel D100. Keep the report local: it holds device names and the whole GATT traffic.</p>
+    </div>
+    <a class="button is-small" href="/">Back to the app</a>
+  </header>
+
+  <div id="verify-warning" class="notice is-warning" role="alert" hidden>
+    <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+    <p><strong>This browser has no Web Bluetooth.</strong> The wizard can show the steps, but connecting needs Chrome, Edge or Opera on a computer or Android phone.</p>
+  </div>
+
+  <div class="verify-layout">
+    <ol class="verify-steps" id="verify-steps" aria-label="Verification steps"></ol>
+
+    <section class="panel verify-step" id="verify-step" aria-live="polite">
+      <header class="verify-step-head">
+        <p class="verify-step-count" id="verify-step-count"></p>
+        <h2 class="panel-title" id="verify-step-title">Loading…</h2>
+      </header>
+
+      <ul class="verify-todo" id="verify-todo"></ul>
+
+      <div class="verify-live" id="verify-live" aria-live="off"></div>
+
+      <div class="verify-actions">
+        <button type="button" class="button is-primary" id="verify-action" hidden></button>
+        <button type="button" class="button" id="verify-retry" hidden>Retry this step</button>
+        <button type="button" class="button" id="verify-skip" hidden>Skip step</button>
+        <span class="verify-countdown" id="verify-countdown" role="timer"></span>
+      </div>
+
+      <div id="verify-checks" class="verify-checks" aria-live="polite"></div>
+    </section>
+  </div>
+
+  <section class="panel verify-finish" id="verify-finish" hidden>
+    <h2 class="panel-title">Report</h2>
+    <p class="hint" id="verify-finish-summary"></p>
+    <div class="verify-actions">
+      <button type="button" class="button is-primary" id="verify-download">
+        <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download report</span>
+      </button>
+      <button type="button" class="button" id="verify-restart">Run again</button>
+    </div>
+  </section>
+</div>
+{{end}}

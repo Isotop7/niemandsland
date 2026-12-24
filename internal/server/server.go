@@ -70,7 +70,7 @@ type Server struct {
 	tpl         *template.Template
 	historyTpl  *template.Template
 	rideTpl     *template.Template
-	d100Tpl     *template.Template
+	verifyTpl   *template.Template
 	routes      *routes.Store
 	rides       *ride.Store
 	settings    *settings.Store
@@ -128,12 +128,12 @@ func New(cfg Config) (*Server, error) {
 	if _, err := rideTpl.ParseFS(web.FS, "templates/ride.gohtml"); err != nil {
 		return nil, fmt.Errorf("parse ride template: %w", err)
 	}
-	d100Tpl, err := tpl.Clone()
+	verifyTpl, err := tpl.Clone()
 	if err != nil {
 		return nil, fmt.Errorf("clone templates: %w", err)
 	}
-	if _, err := d100Tpl.ParseFS(web.FS, "templates/d100.gohtml"); err != nil {
-		return nil, fmt.Errorf("parse d100 template: %w", err)
+	if _, err := verifyTpl.ParseFS(web.FS, "templates/verify.gohtml"); err != nil {
+		return nil, fmt.Errorf("parse verify template: %w", err)
 	}
 	static, err := fs.Sub(web.FS, "static")
 	if err != nil {
@@ -151,7 +151,7 @@ func New(cfg Config) (*Server, error) {
 		tpl:         tpl,
 		historyTpl:  historyTpl,
 		rideTpl:     rideTpl,
-		d100Tpl:     d100Tpl,
+		verifyTpl:   verifyTpl,
 		routes:      routeStore,
 		rides:       rideStore,
 		settings:    settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
@@ -201,7 +201,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("DELETE /rides/{id}", s.handleRideDelete)
 
 	mux.HandleFunc("GET /history", s.handleHistory)
-	mux.HandleFunc("GET /d100", s.handleD100)
+	mux.HandleFunc("GET /verify", s.handleVerify)
 
 	mux.HandleFunc("GET /settings", s.handleSettings)
 	mux.HandleFunc("POST /settings", s.handleSettingsSave)
@@ -334,7 +334,7 @@ type pageData struct {
 	HistoryPage     bool
 	Ride            *ridePageData
 	RidePage        bool
-	D100Page        bool
+	VerifyPage      bool
 }
 
 type routeCardData struct {
@@ -1863,10 +1863,11 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleD100 renders the guided Van Rysel D100 verification wizard. The
-// page talks to the trainer over Web Bluetooth, so it needs the Bluetooth
-// layer and the debug log; the ride engine stays out.
-func (s *Server) handleD100(w http.ResponseWriter, r *http.Request) {
+// handleVerify renders the guided trainer verification wizard. It applies to
+// any trainer that speaks the standard Fitness Machine Service. The page
+// talks over Web Bluetooth, so it needs the Bluetooth layer and the debug
+// log; the ride engine stays out.
+func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 	set, setErr := s.loadSettings()
 	form := settingsFormData{Settings: set, Errors: map[string]string{}}
 	var warning string
@@ -1875,7 +1876,7 @@ func (s *Server) handleD100(w http.ResponseWriter, r *http.Request) {
 		form.Corrupt = errors.Is(setErr, settings.ErrCorrupt)
 		warning = "Saved settings could not be read; defaults are in use. Open Settings to reset them."
 	}
-	s.renderTpl(w, s.d100Tpl, "layout", pageData{
+	s.renderTpl(w, s.verifyTpl, "layout", pageData{
 		Boot:            bootJSON(set),
 		Theme:           themeFor(r),
 		Units:           unitsMode(set.Units),
@@ -1884,7 +1885,7 @@ func (s *Server) handleD100(w http.ResponseWriter, r *http.Request) {
 		RidesList:       ridesListData{},
 		SettingsForm:    form,
 		SettingsWarning: warning,
-		D100Page:        true,
+		VerifyPage:      true,
 	})
 }
 
