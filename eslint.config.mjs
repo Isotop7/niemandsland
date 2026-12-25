@@ -67,6 +67,7 @@ const nodeGlobals = {
 
 const serviceWorkerGlobals = {
   URL: 'readonly',
+  Response: 'readonly',
   caches: 'readonly',
   fetch: 'readonly',
   self: 'readonly',

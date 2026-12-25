@@ -2868,11 +2868,13 @@
     if (installButton) {
       installButton.addEventListener('click', function () {
         if (!deferredInstallPrompt) return;
-        deferredInstallPrompt.prompt();
-        deferredInstallPrompt.userChoice.then(function () {
-          deferredInstallPrompt = null;
-          installButton.hidden = true;
-        });
+        var promptEvent = deferredInstallPrompt;
+        deferredInstallPrompt = null;
+        installButton.hidden = true;
+        // prompt() and userChoice both return promises that reject when the
+        // user dismisses the dialog — swallow those rejections.
+        promptEvent.prompt().catch(function () {});
+        promptEvent.userChoice.then(function () {}).catch(function () {});
       });
     }
 

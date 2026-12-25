@@ -12,7 +12,7 @@ const https = require('https');
 const { spawn } = require('child_process');
 const { chromium } = require('playwright');
 
-const BASE = 'https://127.0.0.1:8556';
+const BASE = 'https://127.0.0.1:' + (process.env.NL_SHOT_PORT || '8556');
 const OUT = path.join(__dirname, '..', 'web', 'static', 'screenshots');
 const DATA = '.pwa-screenshot-data';
 
@@ -71,7 +71,10 @@ async function main() {
       ignoreHTTPSErrors: true,
     });
     const desktop = await desktopCtx.newPage();
-    await desktop.goto(BASE + '/', { waitUntil: 'networkidle' });
+    // networkidle never fires: the app polls on a 250ms timer and loads map
+    // tiles. Wait for the app shell to render instead.
+    await desktop.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    await desktop.waitForSelector('#route-form', { timeout: 10000 });
     await desktop.screenshot({ path: path.join(OUT, 'desktop.png') });
     console.log('captured desktop.png (1280x720)');
     await desktopCtx.close();
@@ -82,7 +85,8 @@ async function main() {
       ignoreHTTPSErrors: true,
     });
     const mobile = await mobileCtx.newPage();
-    await mobile.goto(BASE + '/', { waitUntil: 'networkidle' });
+    await mobile.goto(BASE + '/', { waitUntil: 'domcontentloaded' });
+    await mobile.waitForSelector('#route-form', { timeout: 10000 });
     await mobile.screenshot({ path: path.join(OUT, 'mobile.png') });
     console.log('captured mobile.png (540x720)');
     await mobileCtx.close();
