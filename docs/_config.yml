@@ -1,0 +1,15 @@
+theme: jekyll-theme-minimal
+title: Niemandsland
+description: A bike trainer controller for the browser
+
+markdown: kramdown
+kramdown:
+  input: GFM
+  hard_wrap: false
+
+plugins:
+  - jekyll-relative-links
+
+relative_links:
+  enabled: true
+  collections: true

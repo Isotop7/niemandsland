@@ -1,4 +1,10 @@
+---
+title: D100 verification
+---
+
 # Van Rysel D100 verification script
+
+[Back to index](index.md)
 
 **Status: not yet run on a physical Van Rysel D100.** The protocol code has
 only run against the simulated trainer in the test suite. Results go in the

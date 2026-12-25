@@ -1,6 +1,10 @@
+---
+title: Development
+---
+
 # Development
 
-Back to [README](../README.md).
+[Back to index](index.md)
 
 ## Files on disk
 
