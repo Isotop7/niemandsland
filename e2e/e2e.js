@@ -622,10 +622,35 @@ async function run() {
   check(swResp.status() === 200, 'the service worker is served');
   check((swResp.headers()['content-type'] || '').indexOf('javascript') >= 0, 'the service worker has a javascript content type');
   check(swResp.headers()['service-worker-allowed'] === '/', 'the service worker scope covers the whole app');
+  // navigator.serviceWorker.ready never rejects — if the SW fails to install
+  // (e.g. cache.addAll rejects on a failed asset fetch), the promise stays
+  // pending forever. Race it against a timeout and surface console errors so
+  // a broken SW fails the test instead of hanging the CI job.
   const swReady = await page.evaluate(function () {
     if (!('serviceWorker' in navigator)) return 'unsupported';
-    return navigator.serviceWorker.ready.then(function () { return 'ready'; }).catch(function () { return 'failed'; });
+    return Promise.race([
+      navigator.serviceWorker.ready.then(function () { return 'ready'; }),
+      new Promise(function (resolve) {
+        setTimeout(function () { resolve('timeout'); }, 10000);
+      }),
+    ]);
   });
+  if (swReady === 'timeout') {
+    const regs = await page.evaluate(function () {
+      return navigator.serviceWorker.getRegistrations().then(function (rs) {
+        return rs.map(function (r) {
+          return {
+            scope: r.scope,
+            active: r.active ? r.active.state : null,
+            installing: r.installing ? r.installing.state : null,
+            waiting: r.waiting ? r.waiting.state : null,
+          };
+        });
+      });
+    });
+    console.log('  SW registrations at timeout: ' + JSON.stringify(regs));
+    console.log('  Console errors: ' + JSON.stringify(consoleErrors));
+  }
   check(swReady === 'ready' || swReady === 'unsupported', 'the service worker registers: ' + swReady);
 
   const offlineResp = await page.request.get(BASE + '/offline');
