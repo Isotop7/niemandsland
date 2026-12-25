@@ -3,6 +3,8 @@
   "name": "Niemandsland",
   "short_name": "Niemandsland",
   "description": "Trainer control for indoor cycling.",
+  "lang": "en",
+  "categories": ["sports", "health"],
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

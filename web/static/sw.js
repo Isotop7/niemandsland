@@ -10,7 +10,7 @@
  */
 'use strict';
 
-const CACHE = 'niemandsland-shell-v3';
+const CACHE = 'niemandsland-shell-v4';
 const OFFLINE_URL = '/offline';
 
 // Static assets that make up the app shell. These are cached on install and
@@ -118,10 +118,13 @@ self.addEventListener('fetch', function (event) {
           return response;
         })
         .catch(function () {
+          // caches.match can itself reject (storage error). Chain a final
+          // .catch so the inline Response is always the last resort.
           return caches.match(request)
             .then(function (cached) {
               return cached || caches.match(OFFLINE_URL);
             })
+            .catch(function () { return undefined; })
             .then(function (response) {
               // Cache eviction under storage pressure can leave no offline
               // page. Fall back to a minimal inline response rather than

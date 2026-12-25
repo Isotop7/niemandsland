@@ -96,7 +96,7 @@ async function main() {
     fs.rmSync(DATA, { recursive: true, force: true });
   }
 
-  console.log('done — replace the placeholder screenshots with these real captures');
+  console.log('done — screenshots saved to ' + OUT);
 }
 
 main().catch(function (err) {

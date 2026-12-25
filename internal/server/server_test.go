@@ -318,8 +318,43 @@ func TestStaticFiles(t *testing.T) {
 	}
 }
 
-func TestManifest(t *testing.T) {
-	srv, _ := newTestApp(t)
+// manifestJSON mirrors the web app manifest structure for test validation.
+type manifestJSON struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	ShortName       string   `json:"short_name"`
+	Description     string   `json:"description"`
+	Lang            string   `json:"lang"`
+	Categories      []string `json:"categories"`
+	StartURL        string   `json:"start_url"`
+	Scope           string   `json:"scope"`
+	Display         string   `json:"display"`
+	BackgroundColor string   `json:"background_color"`
+	ThemeColor      string   `json:"theme_color"`
+	Icons           []struct {
+		Src     string `json:"src"`
+		Sizes   string `json:"sizes"`
+		Type    string `json:"type"`
+		Purpose string `json:"purpose"`
+	} `json:"icons"`
+	Screenshots []struct {
+		Src        string `json:"src"`
+		Sizes      string `json:"sizes"`
+		Type       string `json:"type"`
+		FormFactor string `json:"form_factor"`
+	} `json:"screenshots"`
+	Shortcuts []struct {
+		Name  string `json:"name"`
+		URL   string `json:"url"`
+		Icons []struct {
+			Src string `json:"src"`
+		} `json:"icons"`
+	} `json:"shortcuts"`
+}
+
+// fetchManifest GETs /manifest.webmanifest and unmarshals it.
+func fetchManifest(t *testing.T, srv *httptest.Server) manifestJSON {
+	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/manifest.webmanifest", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -339,59 +374,69 @@ func TestManifest(t *testing.T) {
 	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
 		t.Errorf("Cache-Control = %q, want no-cache", cc)
 	}
-	var manifest struct {
-		ID              string `json:"id"`
-		Name            string `json:"name"`
-		ShortName       string `json:"short_name"`
-		Description     string `json:"description"`
-		StartURL        string `json:"start_url"`
-		Scope           string `json:"scope"`
-		Display         string `json:"display"`
-		BackgroundColor string `json:"background_color"`
-		ThemeColor      string `json:"theme_color"`
-		Icons           []struct {
-			Src     string `json:"src"`
-			Sizes   string `json:"sizes"`
-			Type    string `json:"type"`
-			Purpose string `json:"purpose"`
-		} `json:"icons"`
-		Screenshots []struct {
-			Src        string `json:"src"`
-			Sizes      string `json:"sizes"`
-			Type       string `json:"type"`
-			FormFactor string `json:"form_factor"`
-		} `json:"screenshots"`
-		Shortcuts []struct {
-			Name  string `json:"name"`
-			URL   string `json:"url"`
-			Icons []struct {
-				Src string `json:"src"`
-			} `json:"icons"`
-		} `json:"shortcuts"`
-	}
-	if err := json.Unmarshal([]byte(body), &manifest); err != nil {
+	var m manifestJSON
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
 		t.Fatalf("manifest is not valid JSON: %v\n%s", err, body)
 	}
-	if manifest.ID != "/" {
-		t.Errorf("id = %q, want /", manifest.ID)
+	return m
+}
+
+// fetchPNG GETs a path and returns the body plus the decoded PNG dimensions.
+func fetchPNG(t *testing.T, srv *httptest.Server, path string) (body string, width, height int) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if manifest.Name == "" || manifest.ShortName == "" {
-		t.Errorf("manifest name = %q, short name = %q", manifest.Name, manifest.ShortName)
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if manifest.Description == "" {
-		t.Errorf("manifest description is empty")
+	defer func() { _ = resp.Body.Close() }()
+	body = read(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("%s: HTTP %d", path, resp.StatusCode)
+		return body, 0, 0
 	}
-	if manifest.StartURL != "/" || manifest.Scope != "/" {
-		t.Errorf("start_url = %q, scope = %q, want / and /", manifest.StartURL, manifest.Scope)
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "image/png") {
+		t.Errorf("%s: Content-Type %q", path, ct)
 	}
-	if manifest.Display != "standalone" {
-		t.Errorf("display = %q, want standalone", manifest.Display)
+	cfg, err := png.DecodeConfig(strings.NewReader(body))
+	if err != nil {
+		t.Errorf("%s is not a PNG: %v", path, err)
+		return body, 0, 0
 	}
-	if manifest.BackgroundColor == "" || manifest.ThemeColor == "" {
-		t.Errorf("background_color = %q, theme_color = %q", manifest.BackgroundColor, manifest.ThemeColor)
+	return body, cfg.Width, cfg.Height
+}
+
+func TestManifestFields(t *testing.T) {
+	srv, _ := newTestApp(t)
+	m := fetchManifest(t, srv)
+	if m.ID != "/" {
+		t.Errorf("id = %q, want /", m.ID)
 	}
+	if m.Name == "" || m.ShortName == "" {
+		t.Errorf("name = %q, short_name = %q", m.Name, m.ShortName)
+	}
+	if m.Description == "" {
+		t.Error("description is empty")
+	}
+	if m.StartURL != "/" || m.Scope != "/" {
+		t.Errorf("start_url = %q, scope = %q, want / and /", m.StartURL, m.Scope)
+	}
+	if m.Display != "standalone" {
+		t.Errorf("display = %q, want standalone", m.Display)
+	}
+	if m.BackgroundColor == "" || m.ThemeColor == "" {
+		t.Errorf("background_color = %q, theme_color = %q", m.BackgroundColor, m.ThemeColor)
+	}
+}
+
+func TestManifestIcons(t *testing.T) {
+	srv, _ := newTestApp(t)
+	m := fetchManifest(t, srv)
 	sizes := map[string]bool{}
-	for _, icon := range manifest.Icons {
+	for _, icon := range m.Icons {
 		if icon.Type != "image/png" || (icon.Purpose != "any" && icon.Purpose != "maskable") {
 			t.Errorf("icon %q has type %q and purpose %q", icon.Src, icon.Type, icon.Purpose)
 		}
@@ -404,30 +449,12 @@ func TestManifest(t *testing.T) {
 	// the declared size, and the manifest must offer an installable `any` icon
 	// plus a maskable one.
 	hasAny, hasMaskable := false, false
-	for _, icon := range manifest.Icons {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+icon.Src, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		iconResp, err := srv.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		iconBody := read(t, iconResp)
-		_ = iconResp.Body.Close()
-		if iconResp.StatusCode != http.StatusOK {
-			t.Errorf("icon %s: HTTP %d", icon.Src, iconResp.StatusCode)
+	for _, icon := range m.Icons {
+		_, w, h := fetchPNG(t, srv, icon.Src)
+		if w == 0 {
 			continue
 		}
-		if ct := iconResp.Header.Get("Content-Type"); !strings.Contains(ct, "image/png") {
-			t.Errorf("icon %s: Content-Type %q", icon.Src, ct)
-		}
-		cfg, err := png.DecodeConfig(strings.NewReader(iconBody))
-		if err != nil {
-			t.Errorf("icon %s is not a PNG: %v", icon.Src, err)
-			continue
-		}
-		if want := fmt.Sprintf("%dx%d", cfg.Width, cfg.Height); want != icon.Sizes {
+		if want := fmt.Sprintf("%dx%d", w, h); want != icon.Sizes {
 			t.Errorf("icon %s is %s, manifest says %q", icon.Src, want, icon.Sizes)
 		}
 		if icon.Purpose == "any" && (icon.Sizes == "192x192" || icon.Sizes == "512x512") {
@@ -440,11 +467,13 @@ func TestManifest(t *testing.T) {
 	if !hasAny || !hasMaskable {
 		t.Errorf("manifest needs an `any` 192/512 icon and a maskable 512 icon: any=%v maskable=%v", hasAny, hasMaskable)
 	}
+}
 
-	// Screenshots: at least one wide (desktop) and one narrow (mobile), each
-	// served as a PNG whose pixels match the declared size.
+func TestManifestScreenshots(t *testing.T) {
+	srv, _ := newTestApp(t)
+	m := fetchManifest(t, srv)
 	hasWide, hasNarrow := false, false
-	for _, shot := range manifest.Screenshots {
+	for _, shot := range m.Screenshots {
 		if shot.Type != "image/png" {
 			t.Errorf("screenshot %q has type %q", shot.Src, shot.Type)
 		}
@@ -454,38 +483,26 @@ func TestManifest(t *testing.T) {
 		if shot.FormFactor == "narrow" {
 			hasNarrow = true
 		}
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+shot.Src, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		shotResp, err := srv.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		shotBody := read(t, shotResp)
-		_ = shotResp.Body.Close()
-		if shotResp.StatusCode != http.StatusOK {
-			t.Errorf("screenshot %s: HTTP %d", shot.Src, shotResp.StatusCode)
+		_, w, h := fetchPNG(t, srv, shot.Src)
+		if w == 0 {
 			continue
 		}
-		cfg, err := png.DecodeConfig(strings.NewReader(shotBody))
-		if err != nil {
-			t.Errorf("screenshot %s is not a PNG: %v", shot.Src, err)
-			continue
-		}
-		if want := fmt.Sprintf("%dx%d", cfg.Width, cfg.Height); want != shot.Sizes {
+		if want := fmt.Sprintf("%dx%d", w, h); want != shot.Sizes {
 			t.Errorf("screenshot %s is %s, manifest says %q", shot.Src, want, shot.Sizes)
 		}
 	}
 	if !hasWide || !hasNarrow {
 		t.Errorf("manifest needs wide and narrow screenshots: wide=%v narrow=%v", hasWide, hasNarrow)
 	}
+}
 
-	// Shortcuts: each must have a name, a URL on this origin, and at least one icon.
-	if len(manifest.Shortcuts) == 0 {
+func TestManifestShortcuts(t *testing.T) {
+	srv, _ := newTestApp(t)
+	m := fetchManifest(t, srv)
+	if len(m.Shortcuts) == 0 {
 		t.Error("manifest has no shortcuts")
 	}
-	for _, sc := range manifest.Shortcuts {
+	for _, sc := range m.Shortcuts {
 		if sc.Name == "" {
 			t.Error("shortcut has empty name")
 		}

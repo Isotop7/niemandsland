@@ -2870,12 +2870,14 @@
     if (installButton) {
       installButton.addEventListener('click', function () {
         if (!deferredInstallPrompt) return;
-        var promptEvent = deferredInstallPrompt;
+        const promptEvent = deferredInstallPrompt;
         // Don't clear state or hide the button until the user responds —
         // if prompt() rejects for a non-dismissal reason (policy block,
         // missing user gesture), beforeinstallprompt won't fire again and
         // the button must stay available.
-        promptEvent.prompt().catch(function () {});
+        promptEvent.prompt().catch(function (err) {
+          console.warn('install prompt failed:', err);
+        });
         promptEvent.userChoice.then(function () {
           deferredInstallPrompt = null;
           installButton.hidden = true;
