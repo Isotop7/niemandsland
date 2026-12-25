@@ -5,7 +5,8 @@
 
   <div id="ble-warning" class="notice is-warning" role="alert" hidden>
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
-    <p><strong>This browser has no Web Bluetooth.</strong> Connect the trainer in Chrome, Edge or Opera on a computer or Android phone. On Linux, Chrome needs <code>chrome://flags/#enable-experimental-web-platform-features</code>. Planning routes, browsing rides and riding a route at reference power still work here.</p>
+    <p id="ble-warning-unsupported"><strong>This browser has no Web Bluetooth.</strong> Connect the trainer in Chrome, Edge or Opera on a computer or Android phone. On Linux, Chrome needs <code>chrome://flags/#enable-experimental-web-platform-features</code>. Planning routes, browsing rides and riding a route at reference power still work here.</p>
+    <p id="ble-warning-unavailable" hidden><strong>Bluetooth is not available on this machine.</strong> Switch Bluetooth on, or check the adapter: on Linux make sure bluetoothd is running and the browser is not sandboxed (Flatpak). Planning routes, browsing rides and riding a route at reference power still work here.</p>
   </div>
 
   {{with .SettingsWarning}}
