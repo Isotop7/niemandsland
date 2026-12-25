@@ -115,6 +115,14 @@ export default [
     },
   },
   {
+    files: ['scripts/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'script',
+      globals: nodeGlobals,
+    },
+  },
+  {
     files: ['e2e/**/*.js'],
     languageOptions: {
       ecmaVersion: 'latest',
