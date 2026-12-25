@@ -24,10 +24,10 @@
   }
 
   /* The desk is a planning screen, not a status board: the chips drop the
-     connection state and their names so six of them, the two Click pucks
-     included, stay on one row with the brand and the actions. */
-  body[data-ride="idle"] .device-state,
-  body[data-ride="idle"] .device-name {
+     connection state and keep their names as the button label, so six of
+     them, the two Click pucks included, stay on one row with the brand and
+     the actions. */
+  body[data-ride="idle"] .device-state {
     display: none;
   }
 
