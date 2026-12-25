@@ -2843,6 +2843,54 @@
     if (active) {
       window.htmx.ajax('GET', '/routes/' + encodeURIComponent(active), { target: '#route-result', swap: 'innerHTML' });
     }
+
+    // Register the service worker for offline shell caching. The server stays
+    // required for BLE and ride recording; the SW only caches the static
+    // shell and serves an offline page when the server is unreachable.
+    // Skip registration when a worker already controls the page — the
+    // browser deduplicates but the call is wasted on every navigation.
+    if ('serviceWorker' in navigator && !navigator.serviceWorker.controller) {
+      navigator.serviceWorker.register('/sw.js').catch(function (err) {
+        console.warn('service worker registration failed:', err);
+      });
+    }
+
+    // PWA install prompt: the browser fires beforeinstallprompt when the app
+    // meets the installability criteria. Stash the event and reveal the
+    // install button; the click handler calls prompt() on the stashed event.
+    let deferredInstallPrompt = null;
+    const installButton = $('#install-button');
+
+    window.addEventListener('beforeinstallprompt', function (event) {
+      event.preventDefault();
+      deferredInstallPrompt = event;
+      if (installButton) installButton.hidden = false;
+    });
+
+    if (installButton) {
+      installButton.addEventListener('click', function () {
+        if (!deferredInstallPrompt) return;
+        const promptEvent = deferredInstallPrompt;
+        // Don't clear state or hide the button until the user responds —
+        // if prompt() rejects for a non-dismissal reason (policy block,
+        // missing user gesture), beforeinstallprompt won't fire again and
+        // the button must stay available.
+        promptEvent.prompt().catch(function (err) {
+          console.warn('install prompt failed:', err);
+        });
+        promptEvent.userChoice.then(function () {
+          deferredInstallPrompt = null;
+          installButton.hidden = true;
+        }).catch(function (err) {
+          console.warn('install prompt userChoice failed:', err);
+        });
+      });
+    }
+
+    window.addEventListener('appinstalled', function () {
+      deferredInstallPrompt = null;
+      if (installButton) installButton.hidden = true;
+    });
   }
 
   boot();

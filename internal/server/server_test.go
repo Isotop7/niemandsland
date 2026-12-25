@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"image/png"
 	"io"
 	"math"
 	"net/http"
@@ -289,6 +290,8 @@ func TestStaticFiles(t *testing.T) {
 		{"/static/vendor/bulma.min.css", 200, "text/css", "public, max-age=86400"},
 		{"/static/vendor/fonts/fira-sans-latin-400-normal.woff2", 200, "font", "public, max-age=86400"},
 		{"/static/favicon.svg", 200, "image/svg+xml", "no-cache"},
+		{"/static/manifest.webmanifest", 200, "application/manifest+json", "no-cache"},
+		{"/static/icons/icon-180.png", 200, "image/png", "no-cache"},
 		{"/static/../templates/layout.gohtml", 404, "", ""},
 		{"/static/nope.js", 404, "", ""},
 	}
@@ -311,6 +314,281 @@ func TestStaticFiles(t *testing.T) {
 		}
 		if tc.cache != "" && resp.Header.Get("Cache-Control") != tc.cache {
 			t.Errorf("%s: Cache-Control %q, want %q", tc.path, resp.Header.Get("Cache-Control"), tc.cache)
+		}
+	}
+}
+
+// manifestJSON mirrors the web app manifest structure for test validation.
+type manifestJSON struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	ShortName       string   `json:"short_name"`
+	Description     string   `json:"description"`
+	Lang            string   `json:"lang"`
+	Categories      []string `json:"categories"`
+	StartURL        string   `json:"start_url"`
+	Scope           string   `json:"scope"`
+	Display         string   `json:"display"`
+	BackgroundColor string   `json:"background_color"`
+	ThemeColor      string   `json:"theme_color"`
+	Icons           []struct {
+		Src     string `json:"src"`
+		Sizes   string `json:"sizes"`
+		Type    string `json:"type"`
+		Purpose string `json:"purpose"`
+	} `json:"icons"`
+	Screenshots []struct {
+		Src        string `json:"src"`
+		Sizes      string `json:"sizes"`
+		Type       string `json:"type"`
+		FormFactor string `json:"form_factor"`
+	} `json:"screenshots"`
+	Shortcuts []struct {
+		Name  string `json:"name"`
+		URL   string `json:"url"`
+		Icons []struct {
+			Src string `json:"src"`
+		} `json:"icons"`
+	} `json:"shortcuts"`
+}
+
+// fetchManifest GETs /manifest.webmanifest and unmarshals it.
+func fetchManifest(t *testing.T, srv *httptest.Server) manifestJSON {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/manifest.webmanifest", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body := read(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/manifest+json") {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("Cache-Control = %q, want no-cache", cc)
+	}
+	var m manifestJSON
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		t.Fatalf("manifest is not valid JSON: %v\n%s", err, body)
+	}
+	return m
+}
+
+// fetchPNG GETs a path and returns the decoded PNG dimensions.
+func fetchPNG(t *testing.T, srv *httptest.Server, path string) (width, height int) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body := read(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("%s: HTTP %d", path, resp.StatusCode)
+		return 0, 0
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "image/png") {
+		t.Errorf("%s: Content-Type %q", path, ct)
+	}
+	cfg, err := png.DecodeConfig(strings.NewReader(body))
+	if err != nil {
+		t.Errorf("%s is not a PNG: %v", path, err)
+		return 0, 0
+	}
+	return cfg.Width, cfg.Height
+}
+
+func TestManifestFields(t *testing.T) {
+	srv, _ := newTestApp(t)
+	m := fetchManifest(t, srv)
+	if m.ID != "/" {
+		t.Errorf("id = %q, want /", m.ID)
+	}
+	if m.Name == "" || m.ShortName == "" {
+		t.Errorf("name = %q, short_name = %q", m.Name, m.ShortName)
+	}
+	if m.Description == "" {
+		t.Error("description is empty")
+	}
+	if m.Lang != "en" {
+		t.Errorf("lang = %q, want en", m.Lang)
+	}
+	if len(m.Categories) == 0 {
+		t.Error("categories is empty")
+	}
+	if m.StartURL != "/" || m.Scope != "/" {
+		t.Errorf("start_url = %q, scope = %q, want / and /", m.StartURL, m.Scope)
+	}
+	if m.Display != "standalone" {
+		t.Errorf("display = %q, want standalone", m.Display)
+	}
+	if m.BackgroundColor == "" || m.ThemeColor == "" {
+		t.Errorf("background_color = %q, theme_color = %q", m.BackgroundColor, m.ThemeColor)
+	}
+}
+
+func TestManifestIcons(t *testing.T) {
+	srv, _ := newTestApp(t)
+	m := fetchManifest(t, srv)
+	sizes := map[string]bool{}
+	for _, icon := range m.Icons {
+		if icon.Type != "image/png" || (icon.Purpose != "any" && icon.Purpose != "maskable") {
+			t.Errorf("icon %q has type %q and purpose %q", icon.Src, icon.Type, icon.Purpose)
+		}
+		sizes[icon.Sizes] = true
+	}
+	if !sizes["192x192"] || !sizes["512x512"] {
+		t.Errorf("manifest must have both 192x192 and 512x512 icons: %v", sizes)
+	}
+	// Every icon the manifest names must be served as a PNG whose pixels match
+	// the declared size, and the manifest must offer an installable `any` icon
+	// plus a maskable one.
+	hasAny, hasMaskable := false, false
+	for _, icon := range m.Icons {
+		w, h := fetchPNG(t, srv, icon.Src)
+		if w == 0 {
+			continue
+		}
+		if want := fmt.Sprintf("%dx%d", w, h); want != icon.Sizes {
+			t.Errorf("icon %s is %s, manifest says %q", icon.Src, want, icon.Sizes)
+		}
+		if icon.Purpose == "any" && (icon.Sizes == "192x192" || icon.Sizes == "512x512") {
+			hasAny = true
+		}
+		if icon.Purpose == "maskable" && icon.Sizes == "512x512" {
+			hasMaskable = true
+		}
+	}
+	if !hasAny || !hasMaskable {
+		t.Errorf("manifest needs an `any` 192/512 icon and a maskable 512 icon: any=%v maskable=%v", hasAny, hasMaskable)
+	}
+}
+
+func TestManifestScreenshots(t *testing.T) {
+	srv, _ := newTestApp(t)
+	m := fetchManifest(t, srv)
+	hasWide, hasNarrow := false, false
+	for _, shot := range m.Screenshots {
+		if shot.Type != "image/png" {
+			t.Errorf("screenshot %q has type %q", shot.Src, shot.Type)
+		}
+		if shot.FormFactor == "wide" {
+			hasWide = true
+		}
+		if shot.FormFactor == "narrow" {
+			hasNarrow = true
+		}
+		w, h := fetchPNG(t, srv, shot.Src)
+		if w == 0 {
+			continue
+		}
+		if want := fmt.Sprintf("%dx%d", w, h); want != shot.Sizes {
+			t.Errorf("screenshot %s is %s, manifest says %q", shot.Src, want, shot.Sizes)
+		}
+	}
+	if !hasWide || !hasNarrow {
+		t.Errorf("manifest needs wide and narrow screenshots: wide=%v narrow=%v", hasWide, hasNarrow)
+	}
+}
+
+func TestManifestShortcuts(t *testing.T) {
+	srv, _ := newTestApp(t)
+	m := fetchManifest(t, srv)
+	if len(m.Shortcuts) == 0 {
+		t.Error("manifest has no shortcuts")
+	}
+	for _, sc := range m.Shortcuts {
+		if sc.Name == "" {
+			t.Error("shortcut has empty name")
+		}
+		if sc.URL == "" || sc.URL[0] != '/' {
+			t.Errorf("shortcut %q has invalid URL %q", sc.Name, sc.URL)
+		}
+		if len(sc.Icons) == 0 {
+			t.Errorf("shortcut %q has no icons", sc.Name)
+		}
+	}
+}
+
+func TestIndexLinksManifest(t *testing.T) {
+	srv, _ := newTestApp(t)
+	resp := do(t, srv, http.MethodGet, "/", nil)
+	body := read(t, resp)
+	for _, want := range []string{
+		`<link rel="manifest" href="/manifest.webmanifest">`,
+		`<link rel="apple-touch-icon" href="/static/icons/icon-180.png">`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("index lacks %q", want)
+		}
+	}
+}
+
+func TestServiceWorker(t *testing.T) {
+	srv, _ := newTestApp(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/sw.js", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body := read(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Errorf("Content-Type = %q, want javascript", ct)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("Cache-Control = %q, want no-cache", cc)
+	}
+	if sla := resp.Header.Get("Service-Worker-Allowed"); sla != "/" {
+		t.Errorf("Service-Worker-Allowed = %q, want /", sla)
+	}
+	// The service worker must reference the offline fallback and the cache name.
+	for _, want := range []string{"offline", "niemandsland-shell", "addEventListener"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("service worker lacks %q", want)
+		}
+	}
+}
+
+func TestOfflinePage(t *testing.T) {
+	srv, _ := newTestApp(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/offline", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body := read(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Errorf("Content-Type = %q, want text/html", ct)
+	}
+	// The offline page must be self-contained and explain the situation.
+	for _, want := range []string{"Server unreachable", "Retry", "<!DOCTYPE html>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("offline page lacks %q", want)
 		}
 	}
 }

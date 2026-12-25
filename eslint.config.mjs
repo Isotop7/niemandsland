@@ -65,6 +65,14 @@ const nodeGlobals = {
   structuredClone: 'readonly',
 };
 
+const serviceWorkerGlobals = {
+  URL: 'readonly',
+  Response: 'readonly',
+  caches: 'readonly',
+  fetch: 'readonly',
+  self: 'readonly',
+};
+
 export default [
   {
     ignores: ['node_modules/**', 'web/static/vendor/**', 'data/**', '.e2e-data/**'],
@@ -96,6 +104,22 @@ export default [
   {
     files: ['web/static/js/*.test.js'],
     languageOptions: {
+      globals: nodeGlobals,
+    },
+  },
+  {
+    files: ['web/static/sw.js'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'script',
+      globals: serviceWorkerGlobals,
+    },
+  },
+  {
+    files: ['scripts/**/*.js'],
+    languageOptions: {
+      ecmaVersion: 'latest',
+      sourceType: 'script',
       globals: nodeGlobals,
     },
   },

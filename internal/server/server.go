@@ -15,6 +15,7 @@ import (
 	"log"
 	"math"
 	"math/rand"
+	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -139,6 +140,10 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("static files: %w", err)
 	}
+	// The system mime table does not know the manifest extension everywhere.
+	if err := mime.AddExtensionType(".webmanifest", "application/manifest+json"); err != nil {
+		return nil, fmt.Errorf("manifest mime type: %w", err)
+	}
 
 	bearing := cfg.SuggestBearing
 	if bearing == nil {
@@ -168,6 +173,9 @@ func New(cfg Config) (*Server, error) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.Handle("GET /static/", cacheStatic(http.StripPrefix("/static/", http.FileServerFS(static))))
+	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
+	mux.HandleFunc("GET /sw.js", s.handleServiceWorker)
+	mux.HandleFunc("GET /offline", s.handleOffline)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
@@ -1977,6 +1985,54 @@ func (s *Server) handleSettingsReset(w http.ResponseWriter, r *http.Request) {
 	}
 	s.invalidateUnitsCache()
 	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: bootJSON(set)})
+}
+
+const manifestPath = "static/manifest.webmanifest"
+const serviceWorkerPath = "static/sw.js"
+const offlinePath = "static/offline.html"
+
+// serveEmbeddedFile reads a file from the embedded static tree and writes it
+// with the given content type and extra headers. All three PWA endpoints
+// (manifest, service worker, offline page) follow this pattern.
+func (s *Server) serveEmbeddedFile(w http.ResponseWriter, path, contentType, notFoundMsg string, extraHeaders map[string]string) {
+	data, err := web.FS.ReadFile(path)
+	if err != nil {
+		writeErrorPage(w, http.StatusNotFound, notFoundMsg)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "no-cache")
+	for k, v := range extraHeaders {
+		w.Header().Set(k, v)
+	}
+	if _, err := w.Write(data); err != nil {
+		s.log.Printf("write %s: %v", path, err)
+	}
+}
+
+// handleManifest serves the web app manifest. The file lives in the static
+// tree, but it is answered from the root, so the scope and the start URL
+// match the app. The content type is set by hand: the Go mime table does
+// not know the extension on every system.
+func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	s.serveEmbeddedFile(w, manifestPath, "application/manifest+json", "manifest not found", nil)
+}
+
+// handleServiceWorker serves the service worker from the root so its scope
+// covers the whole app. The Service-Worker-Allowed header is required because
+// the script lives under /static/ but must control pages at /.
+func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
+	s.serveEmbeddedFile(w, serviceWorkerPath, "application/javascript; charset=utf-8", "service worker not found", map[string]string{
+		"Service-Worker-Allowed": "/",
+	})
+}
+
+// handleOffline serves the offline fallback page. The service worker caches
+// this page during install and serves it when a navigation fails because the
+// server is unreachable. It is a self-contained static file so it renders
+// without any server round-trip.
+func (s *Server) handleOffline(w http.ResponseWriter, r *http.Request) {
+	s.serveEmbeddedFile(w, offlinePath, "text/html; charset=utf-8", "offline page not found", nil)
 }
 
 // --- middleware ------------------------------------------------------------

@@ -600,6 +600,38 @@ async function run() {
   check(await page.locator('#key-hints').isHidden(), 'no keyboard shortcut line while idle');
   check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug') === null; }), 'no stored logging choice on first load');
   check(await page.locator('#ble-debug-log').textContent() === 'Logging is off.', 'the debug log says it is off');
+
+  console.log('== web app manifest');
+  check(await page.locator('link[rel="manifest"]').count() === 1, 'the page links a manifest');
+  const manifestResp = await page.request.get(BASE + '/manifest.webmanifest');
+  const manifestBody = await manifestResp.text();
+  check(manifestResp.status() === 200, 'the manifest is served');
+  check((manifestResp.headers()['content-type'] || '').indexOf('application/manifest+json') >= 0, 'the manifest has the manifest content type');
+  let manifest = null;
+  try {
+    manifest = JSON.parse(manifestBody);
+  } catch (err) {
+    check(false, 'the manifest is valid JSON: ' + err.message);
+  }
+  check(manifest?.display === 'standalone', 'the manifest asks for a standalone window');
+  check(manifest?.start_url === '/' && manifest?.scope === '/', 'the manifest covers the whole app');
+  check(Array.isArray(manifest?.icons) && manifest.icons.length >= 2, 'the manifest names icons');
+
+  console.log('== service worker');
+  const swResp = await page.request.get(BASE + '/sw.js');
+  check(swResp.status() === 200, 'the service worker is served');
+  check((swResp.headers()['content-type'] || '').indexOf('javascript') >= 0, 'the service worker has a javascript content type');
+  check(swResp.headers()['service-worker-allowed'] === '/', 'the service worker scope covers the whole app');
+  const swReady = await page.evaluate(function () {
+    if (!('serviceWorker' in navigator)) return 'unsupported';
+    return navigator.serviceWorker.ready.then(function () { return 'ready'; }).catch(function () { return 'failed'; });
+  });
+  check(swReady === 'ready' || swReady === 'unsupported', 'the service worker registers: ' + swReady);
+
+  const offlineResp = await page.request.get(BASE + '/offline');
+  check(offlineResp.status() === 200, 'the offline page is served');
+  check((offlineResp.headers()['content-type'] || '').indexOf('text/html') >= 0, 'the offline page has an html content type');
+
   await page.screenshot({ path: path.join(SHOTS, '01-desktop-empty.png'), fullPage: true });
   await layoutAudit(page, 'desktop empty');
   await deskFit(page, 'desktop empty', {});

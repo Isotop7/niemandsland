@@ -1,0 +1,96 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#0b0d10">
+  <title>Niemandsland · offline</title>
+  <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+  <style>
+    :root {
+      --nl-bg: #0b0d10;
+      --nl-surface: #14181d;
+      --nl-text: #e8eaed;
+      --nl-muted: #9aa0a6;
+      --nl-accent: #ff6b35;
+      --nl-border: #2a2f35;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        --nl-bg: #f1f4f8;
+        --nl-surface: #ffffff;
+        --nl-text: #1a1d21;
+        --nl-muted: #5f6368;
+        --nl-border: #d0d5db;
+      }
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--nl-bg);
+      color: var(--nl-text);
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2rem;
+    }
+    .offline-card {
+      background: var(--nl-surface);
+      border: 1px solid var(--nl-border);
+      border-radius: 12px;
+      padding: 3rem 2.5rem;
+      max-width: 420px;
+      text-align: center;
+    }
+    .offline-icon {
+      width: 64px;
+      height: 64px;
+      margin: 0 auto 1.5rem;
+      color: var(--nl-accent);
+    }
+    .offline-icon line {
+      stroke: var(--nl-muted);
+    }
+    h1 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      margin-bottom: 0.75rem;
+    }
+    p {
+      color: var(--nl-muted);
+      font-size: 0.95rem;
+      line-height: 1.6;
+      margin-bottom: 1.5rem;
+    }
+    .retry {
+      display: inline-block;
+      background: var(--nl-accent);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 0.75rem 2rem;
+      font-size: 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .retry:hover { filter: brightness(1.1); }
+  </style>
+</head>
+<body>
+  <div class="offline-card">
+    <svg class="offline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M6 13V3l12 10V3"/><path d="M2 21l4-4 3 3 3-3.5 3 4.5h7"/>
+      <line x1="2" y1="2" x2="22" y2="22"/>
+    </svg>
+    <h1>Server unreachable</h1>
+    <p>
+      The Niemandsland server cannot be reached. Make sure it is running on
+      your computer or Raspberry&nbsp;Pi, then try again.
+    </p>
+    <a class="retry" href="/">Retry</a>
+  </div>
+</body>
+</html>

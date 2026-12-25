@@ -1,0 +1,77 @@
+{
+  "id": "/",
+  "name": "Niemandsland",
+  "short_name": "Niemandsland",
+  "description": "Trainer control for indoor cycling.",
+  "lang": "en",
+  "categories": ["sports", "health"],
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0b0d10",
+  "theme_color": "#0b0d10",
+  "icons": [
+    {
+      "src": "/static/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/static/icons/icon-512-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "screenshots": [
+    {
+      "src": "/static/screenshots/desktop.png",
+      "sizes": "1280x720",
+      "type": "image/png",
+      "form_factor": "wide",
+      "label": "Niemandsland desktop cockpit"
+    },
+    {
+      "src": "/static/screenshots/mobile.png",
+      "sizes": "540x720",
+      "type": "image/png",
+      "form_factor": "narrow",
+      "label": "Niemandsland on a phone"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Ride history",
+      "short_name": "History",
+      "description": "View saved rides and upload to Strava.",
+      "url": "/history",
+      "icons": [
+        {
+          "src": "/static/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    },
+    {
+      "name": "Verify trainer",
+      "short_name": "Verify",
+      "description": "Run the guided trainer verification wizard.",
+      "url": "/verify",
+      "icons": [
+        {
+          "src": "/static/icons/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
+    }
+  ]
+}
