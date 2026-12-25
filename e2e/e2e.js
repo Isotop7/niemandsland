@@ -559,7 +559,11 @@ async function deskFit(page, label, want) {
 
 async function run() {
   const server = await startServer();
-  const browser = await chromium.launch();
+  // The context's ignoreHTTPSErrors only covers page targets; Chromium fetches
+  // the service worker script through the network service's own certificate
+  // verifier, which honors only the browser-wide flag. Without it the SW
+  // registration fails against the self-signed certificate.
+  const browser = await chromium.launch({ args: ['--ignore-certificate-errors'] });
   // Every map tile the browser asks for; the app proxies them. The status
   // of each answer decides whether the map really loaded.
   const tileRequests = [];
