@@ -2823,6 +2823,18 @@
       $$('.device button').forEach(function (button) {
         button.disabled = true;
       });
+    } else if (typeof navigator.bluetooth.getAvailability === 'function') {
+      // The API exists but no adapter may be usable (powered off, bluetoothd
+      // stopped, sandboxed browser). This only informs the notice: the Connect
+      // buttons stay enabled because availability can change after boot.
+      navigator.bluetooth.getAvailability().then(function (available) {
+        if (available) return;
+        $('#ble-warning-unsupported').hidden = true;
+        $('#ble-warning-unavailable').hidden = false;
+        $('#ble-warning').hidden = false;
+      }).catch(function () {
+        // Availability unknown: leave the notice hidden.
+      });
     }
 
     renderMode(Ride.getState().mode);

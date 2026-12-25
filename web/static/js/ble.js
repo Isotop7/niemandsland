@@ -170,6 +170,11 @@
         return 'Bluetooth is switched off or unavailable.';
       case 'NotSupportedError':
         return 'This device does not offer the expected Bluetooth service.';
+      case 'NotFoundError':
+        // Chromium uses this name for a missing adapter, a disabled API and
+        // more; the browser message says which. manualConnect filters the
+        // cancelled chooser out before fail() ever sees it.
+        return err.message || 'No Bluetooth device found.';
       default:
         return err.message || String(err);
     }
@@ -890,7 +895,12 @@
       device = await navigator.bluetooth.requestDevice(options);
     } catch (err) {
       if (stale(d, gen)) return;
-      if (err && err.name === 'NotFoundError') {
+      // Chromium reports every chooser failure as NotFoundError: a cancelled
+      // chooser, but also a missing adapter, a disabled API or an unsupported
+      // platform. Only the cancellation stays silent; the message says which
+      // one it was, and the rest must surface through fail().
+      const msg = (err && err.message) || '';
+      if (err && err.name === 'NotFoundError' && /cancelled/i.test(msg)) {
         trace('connect', '', null, 'chooser cancelled');
         setState(d, 'off', '');
         return;

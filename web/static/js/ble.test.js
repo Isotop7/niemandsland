@@ -126,7 +126,8 @@ function fakeTrainer() {
 
 // Load ble.js against a fake navigator. The control code reads FTMS,
 // navigator.bluetooth and the timers from globalThis at call time. A list
-// of fakes hands out one device per chooser open, in order.
+// of fakes hands out one device per chooser open, in order; an Error fake
+// makes requestDevice reject with it, like a failed or cancelled chooser.
 let lastRequest = null;
 function loadBLE(fake) {
   delete require.cache[BLE_FILE];
@@ -147,7 +148,9 @@ function loadBLE(fake) {
       bluetooth: {
         requestDevice(options) {
           lastRequest = options;
-          return Promise.resolve(next());
+          const f = next();
+          if (f instanceof Error) return Promise.reject(f);
+          return Promise.resolve(f);
         },
       },
     },
@@ -445,6 +448,34 @@ test('an incompatible device fails once instead of retrying forever', async () =
     assert.equal(timers.length, 0, 'no reconnect timer for an incompatible device');
   } finally {
     globalThis.setTimeout = realSetTimeout;
+    cleanupBLE();
+  }
+});
+
+test('a cancelled chooser stays silent', async () => {
+  const err = new Error('User cancelled the requestDevice() chooser.');
+  err.name = 'NotFoundError';
+  const BLE = loadBLE(err);
+  try {
+    await BLE.connectTrainer(false);
+    assert.equal(BLE.devices.trainer.state, 'off');
+    assert.equal(BLE.devices.trainer.error, '');
+  } finally {
+    cleanupBLE();
+  }
+});
+
+test('a NotFoundError that is not a cancellation surfaces the real failure', async () => {
+  // Chromium reports a missing adapter, a disabled API and an unsupported
+  // platform as NotFoundError too; only the message tells them apart.
+  const err = new Error('Bluetooth adapter not available.');
+  err.name = 'NotFoundError';
+  const BLE = loadBLE(err);
+  try {
+    await BLE.connectTrainer(false);
+    assert.equal(BLE.devices.trainer.state, 'error');
+    assert.match(BLE.devices.trainer.error, /adapter not available/i);
+  } finally {
     cleanupBLE();
   }
 });

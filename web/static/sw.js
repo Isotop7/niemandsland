@@ -10,7 +10,7 @@
  */
 'use strict';
 
-const CACHE = 'niemandsland-shell-v5';
+const CACHE = 'niemandsland-shell-v6';
 const OFFLINE_URL = '/offline';
 
 // Static assets that make up the app shell. These are cached on install and
@@ -68,7 +68,18 @@ const SHELL_ASSETS = [
 self.addEventListener('install', function (event) {
   event.waitUntil(
     caches.open(CACHE)
-      .then(function (cache) { return cache.addAll(SHELL_ASSETS); })
+      .then(function (cache) {
+        // Cache each asset independently. cache.addAll is all-or-nothing:
+        // one failed fetch (a 404, a TLS error, a timeout) rejects the entire
+        // install, the worker goes redundant, and navigator.serviceWorker.ready
+        // never resolves — hanging any caller that awaits it. A partial shell
+        // is strictly better than no worker at all.
+        return Promise.all(
+          SHELL_ASSETS.map(function (url) {
+            return cache.add(url).catch(function () { /* skip failed asset */ });
+          })
+        );
+      })
   );
 });
 
