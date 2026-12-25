@@ -174,6 +174,8 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.Handle("GET /static/", cacheStatic(http.StripPrefix("/static/", http.FileServerFS(static))))
 	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
+	mux.HandleFunc("GET /sw.js", s.handleServiceWorker)
+	mux.HandleFunc("GET /offline", s.handleOffline)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
@@ -1986,6 +1988,8 @@ func (s *Server) handleSettingsReset(w http.ResponseWriter, r *http.Request) {
 }
 
 const manifestPath = "static/manifest.webmanifest"
+const serviceWorkerPath = "static/sw.js"
+const offlinePath = "static/offline.html"
 
 // handleManifest serves the web app manifest. The file lives in the static
 // tree, but it is answered from the root, so the scope and the start URL
@@ -2001,6 +2005,40 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	if _, err := w.Write(data); err != nil {
 		s.log.Printf("write manifest: %v", err)
+	}
+}
+
+// handleServiceWorker serves the service worker from the root so its scope
+// covers the whole app. The Service-Worker-Allowed header is required because
+// the script lives under /static/ but must control pages at /.
+func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
+	data, err := web.FS.ReadFile(serviceWorkerPath)
+	if err != nil {
+		writeErrorPage(w, http.StatusNotFound, "service worker not found")
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Service-Worker-Allowed", "/")
+	if _, err := w.Write(data); err != nil {
+		s.log.Printf("write service worker: %v", err)
+	}
+}
+
+// handleOffline serves the offline fallback page. The service worker caches
+// this page during install and serves it when a navigation fails because the
+// server is unreachable. It is a self-contained static file so it renders
+// without any server round-trip.
+func (s *Server) handleOffline(w http.ResponseWriter, r *http.Request) {
+	data, err := web.FS.ReadFile(offlinePath)
+	if err != nil {
+		writeErrorPage(w, http.StatusNotFound, "offline page not found")
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	if _, err := w.Write(data); err != nil {
+		s.log.Printf("write offline page: %v", err)
 	}
 }
 

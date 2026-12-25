@@ -355,6 +355,19 @@ func TestManifest(t *testing.T) {
 			Type    string `json:"type"`
 			Purpose string `json:"purpose"`
 		} `json:"icons"`
+		Screenshots []struct {
+			Src        string `json:"src"`
+			Sizes      string `json:"sizes"`
+			Type       string `json:"type"`
+			FormFactor string `json:"form_factor"`
+		} `json:"screenshots"`
+		Shortcuts []struct {
+			Name  string `json:"name"`
+			URL   string `json:"url"`
+			Icons []struct {
+				Src string `json:"src"`
+			} `json:"icons"`
+		} `json:"shortcuts"`
 	}
 	if err := json.Unmarshal([]byte(body), &manifest); err != nil {
 		t.Fatalf("manifest is not valid JSON: %v\n%s", err, body)
@@ -427,6 +440,62 @@ func TestManifest(t *testing.T) {
 	if !hasAny || !hasMaskable {
 		t.Errorf("manifest needs an `any` 192/512 icon and a maskable 512 icon: any=%v maskable=%v", hasAny, hasMaskable)
 	}
+
+	// Screenshots: at least one wide (desktop) and one narrow (mobile), each
+	// served as a PNG whose pixels match the declared size.
+	hasWide, hasNarrow := false, false
+	for _, shot := range manifest.Screenshots {
+		if shot.Type != "image/png" {
+			t.Errorf("screenshot %q has type %q", shot.Src, shot.Type)
+		}
+		if shot.FormFactor == "wide" {
+			hasWide = true
+		}
+		if shot.FormFactor == "narrow" {
+			hasNarrow = true
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+shot.Src, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shotResp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shotBody := read(t, shotResp)
+		_ = shotResp.Body.Close()
+		if shotResp.StatusCode != http.StatusOK {
+			t.Errorf("screenshot %s: HTTP %d", shot.Src, shotResp.StatusCode)
+			continue
+		}
+		cfg, err := png.DecodeConfig(strings.NewReader(shotBody))
+		if err != nil {
+			t.Errorf("screenshot %s is not a PNG: %v", shot.Src, err)
+			continue
+		}
+		if want := fmt.Sprintf("%dx%d", cfg.Width, cfg.Height); want != shot.Sizes {
+			t.Errorf("screenshot %s is %s, manifest says %q", shot.Src, want, shot.Sizes)
+		}
+	}
+	if !hasWide || !hasNarrow {
+		t.Errorf("manifest needs wide and narrow screenshots: wide=%v narrow=%v", hasWide, hasNarrow)
+	}
+
+	// Shortcuts: each must have a name, a URL on this origin, and at least one icon.
+	if len(manifest.Shortcuts) == 0 {
+		t.Error("manifest has no shortcuts")
+	}
+	for _, sc := range manifest.Shortcuts {
+		if sc.Name == "" {
+			t.Error("shortcut has empty name")
+		}
+		if sc.URL == "" || sc.URL[0] != '/' {
+			t.Errorf("shortcut %q has invalid URL %q", sc.Name, sc.URL)
+		}
+		if len(sc.Icons) == 0 {
+			t.Errorf("shortcut %q has no icons", sc.Name)
+		}
+	}
 }
 
 func TestIndexLinksManifest(t *testing.T) {
@@ -439,6 +508,64 @@ func TestIndexLinksManifest(t *testing.T) {
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("index lacks %q", want)
+		}
+	}
+}
+
+func TestServiceWorker(t *testing.T) {
+	srv, _ := newTestApp(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/sw.js", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body := read(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Errorf("Content-Type = %q, want javascript", ct)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
+		t.Errorf("Cache-Control = %q, want no-cache", cc)
+	}
+	if sla := resp.Header.Get("Service-Worker-Allowed"); sla != "/" {
+		t.Errorf("Service-Worker-Allowed = %q, want /", sla)
+	}
+	// The service worker must reference the offline fallback and the cache name.
+	for _, want := range []string{"offline", "niemandsland-shell", "addEventListener"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("service worker lacks %q", want)
+		}
+	}
+}
+
+func TestOfflinePage(t *testing.T) {
+	srv, _ := newTestApp(t)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/offline", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body := read(t, resp)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "text/html") {
+		t.Errorf("Content-Type = %q, want text/html", ct)
+	}
+	// The offline page must be self-contained and explain the situation.
+	for _, want := range []string{"Server unreachable", "Retry", "<!DOCTYPE html>"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("offline page lacks %q", want)
 		}
 	}
 }

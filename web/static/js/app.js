@@ -2843,6 +2843,43 @@
     if (active) {
       window.htmx.ajax('GET', '/routes/' + encodeURIComponent(active), { target: '#route-result', swap: 'innerHTML' });
     }
+
+    // Register the service worker for offline shell caching. The server stays
+    // required for BLE and ride recording; the SW only caches the static
+    // shell and serves an offline page when the server is unreachable.
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(function (err) {
+        console.warn('service worker registration failed:', err);
+      });
+    }
+
+    // PWA install prompt: the browser fires beforeinstallprompt when the app
+    // meets the installability criteria. Stash the event and reveal the
+    // install button; the click handler calls prompt() on the stashed event.
+    let deferredInstallPrompt = null;
+    const installButton = $('#install-button');
+
+    window.addEventListener('beforeinstallprompt', function (event) {
+      event.preventDefault();
+      deferredInstallPrompt = event;
+      if (installButton) installButton.hidden = false;
+    });
+
+    if (installButton) {
+      installButton.addEventListener('click', function () {
+        if (!deferredInstallPrompt) return;
+        deferredInstallPrompt.prompt();
+        deferredInstallPrompt.userChoice.then(function () {
+          deferredInstallPrompt = null;
+          installButton.hidden = true;
+        });
+      });
+    }
+
+    window.addEventListener('appinstalled', function () {
+      deferredInstallPrompt = null;
+      if (installButton) installButton.hidden = true;
+    });
   }
 
   boot();
