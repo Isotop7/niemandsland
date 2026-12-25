@@ -10,7 +10,7 @@ pkgs.mkShell {
     export PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
     # Point Playwright at the nixpkgs Chromium (version may differ from npm).
     # Find the chromium-* directory dynamically since the revision varies.
-    CHROMIUM_DIR=$(ls -d ${pkgs.playwright-driver.browsers}/chromium-*/chrome-linux64/chrome 2>/dev/null | head -1)
+    CHROMIUM_DIR=$(ls -d ${pkgs.playwright-driver.browsers}/chromium-*/chrome-linux64/chrome 2>/dev/null | sort -V | tail -1)
     if [ -n "$CHROMIUM_DIR" ]; then
       export PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH="$CHROMIUM_DIR"
       echo "Playwright Chromium: $CHROMIUM_DIR"

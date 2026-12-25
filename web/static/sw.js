@@ -10,7 +10,7 @@
  */
 'use strict';
 
-const CACHE = 'niemandsland-shell-v2';
+const CACHE = 'niemandsland-shell-v3';
 const OFFLINE_URL = '/offline';
 
 // Static assets that make up the app shell. These are cached on install and
@@ -69,7 +69,6 @@ self.addEventListener('install', function (event) {
   event.waitUntil(
     caches.open(CACHE)
       .then(function (cache) { return cache.addAll(SHELL_ASSETS); })
-      .then(function () { return self.skipWaiting(); })
   );
 });
 
@@ -88,12 +87,16 @@ self.addEventListener('activate', function (event) {
 
 // Cache a response, waiting for the put to complete before resolving.
 // Fire-and-forget cache.put inside respondWith can be killed when the
-// worker is terminated, losing the entry.
+// worker is terminated, losing the entry. Cache write errors (quota,
+// storage pressure) are swallowed — the response must still reach the
+// page; a failed cache put must not turn a successful fetch into an
+// offline page.
 function cachePut(request, response) {
   if (!response.ok) return Promise.resolve(response);
-  var copy = response.clone();
+  const copy = response.clone();
   return caches.open(CACHE)
     .then(function (cache) { return cache.put(request, copy); })
+    .catch(function () { /* cache write failed — serve the response anyway */ })
     .then(function () { return response; });
 }
 

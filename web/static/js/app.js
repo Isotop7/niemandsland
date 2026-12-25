@@ -2847,7 +2847,9 @@
     // Register the service worker for offline shell caching. The server stays
     // required for BLE and ride recording; the SW only caches the static
     // shell and serves an offline page when the server is unreachable.
-    if ('serviceWorker' in navigator) {
+    // Skip registration when a worker already controls the page — the
+    // browser deduplicates but the call is wasted on every navigation.
+    if ('serviceWorker' in navigator && !navigator.serviceWorker.controller) {
       navigator.serviceWorker.register('/sw.js').catch(function (err) {
         console.warn('service worker registration failed:', err);
       });
@@ -2869,12 +2871,15 @@
       installButton.addEventListener('click', function () {
         if (!deferredInstallPrompt) return;
         var promptEvent = deferredInstallPrompt;
-        deferredInstallPrompt = null;
-        installButton.hidden = true;
-        // prompt() and userChoice both return promises that reject when the
-        // user dismisses the dialog — swallow those rejections.
+        // Don't clear state or hide the button until the user responds —
+        // if prompt() rejects for a non-dismissal reason (policy block,
+        // missing user gesture), beforeinstallprompt won't fire again and
+        // the button must stay available.
         promptEvent.prompt().catch(function () {});
-        promptEvent.userChoice.then(function () {}).catch(function () {});
+        promptEvent.userChoice.then(function () {
+          deferredInstallPrompt = null;
+          installButton.hidden = true;
+        }).catch(function () {});
       });
     }
 
