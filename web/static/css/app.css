@@ -716,6 +716,13 @@ body {
   font-weight: 600;
 }
 
+/* The connect button is labelled by the device name; the action word only
+   appears where the name is hidden (phones, below). The aria-label always
+   carries the full "Connect/Disconnect <device>" name. */
+.device-action {
+  display: none;
+}
+
 .device-state {
   max-width: 24ch;
   overflow: hidden;
@@ -797,17 +804,15 @@ body {
   background: var(--nl-surface-2);
 }
 
+/* One segmented group: Bulma's .buttons.has-addons owns the layout and the
+   joined radii, so only the auto margin stays here. */
 .topbar-actions {
-  display: flex;
-  gap: 8px;
   margin-left: auto;
 }
 
-/* The theme switch shows the theme it switches to. */
+/* The theme switch shows the theme it switches to: icon plus label. */
 .button.theme-toggle {
-  width: 44px;
-  padding-inline: 0;
-  justify-content: center;
+  gap: 8px;
 }
 
 /* Below 1366 the topbar runs out of room once the six device chips and the
@@ -2983,7 +2988,6 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
     padding-left: 10px;
   }
 
-  .device-name,
   .device[data-state="off"] .device-state {
     display: none;
   }
@@ -3033,8 +3037,16 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
     order: 3;
     flex: 1 1 100%;
   }
+}
 
+/* Phones: the chip drops the device name and the connect button shows the
+   action word instead; the aria-label keeps the full accessible name. */
+@media (max-width: 699px) {
   .device-name {
+    display: none;
+  }
+
+  .device-action {
     display: inline;
   }
 }

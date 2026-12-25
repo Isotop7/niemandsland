@@ -87,45 +87,39 @@
       <div class="devices" role="group" aria-label="Bluetooth devices">
         <div class="device" id="dev-trainer" data-kind="trainer" data-label="trainer" data-state="off">
           <svg class="icon" aria-hidden="true"><use href="#i-bluetooth"/></svg>
-          <span class="device-name">Trainer</span>
+          <button type="button" class="button is-small" data-action="connect" aria-label="Connect trainer"><span class="device-name">Trainer</span><span class="device-action">Connect</span></button>
           <span class="device-state">not connected</span>
-          <button type="button" class="button is-small" data-action="connect">Connect</button>
           <button type="button" class="device-alt" data-action="scan-trainer" title="For trainers that do not advertise the fitness machine service">Scan all</button>
           <button type="button" class="device-alt" id="retry-control" data-action="retry-control" hidden>Retry control</button>
         </div>
         <div class="device" id="dev-hr" data-kind="hr" data-label="heart rate sensor" data-state="off">
           <svg class="icon" aria-hidden="true"><use href="#i-heart"/></svg>
-          <span class="device-name">Heart rate</span>
+          <button type="button" class="button is-small" data-action="connect" aria-label="Connect heart rate sensor"><span class="device-name">Heart rate</span><span class="device-action">Connect</span></button>
           <span class="device-state">not connected</span>
-          <button type="button" class="button is-small" data-action="connect">Connect</button>
         </div>
         <div class="device" id="dev-csc" data-kind="csc" data-label="cadence sensor" data-state="off">
           <svg class="icon" aria-hidden="true"><use href="#i-rotate"/></svg>
-          <span class="device-name">Cadence</span>
+          <button type="button" class="button is-small" data-action="connect" aria-label="Connect cadence sensor"><span class="device-name">Cadence</span><span class="device-action">Connect</span></button>
           <span class="device-state">not connected</span>
-          <button type="button" class="button is-small" data-action="connect">Connect</button>
         </div>
         <div class="device" id="dev-power" data-kind="power" data-label="power meter" data-state="off">
           <svg class="icon" aria-hidden="true"><use href="#i-zap"/></svg>
-          <span class="device-name">Power</span>
+          <button type="button" class="button is-small" data-action="connect" aria-label="Connect power meter"><span class="device-name">Power</span><span class="device-action">Connect</span></button>
           <span class="device-state">not connected</span>
-          <button type="button" class="button is-small" data-action="connect">Connect</button>
         </div>
         <div class="device" id="dev-click" data-kind="click" data-label="Zwift Click" data-state="off">
           <svg class="icon" aria-hidden="true"><use href="#i-bluetooth"/></svg>
-          <span class="device-name">Click</span>
+          <button type="button" class="button is-small" data-action="connect" aria-label="Connect Zwift Click"><span class="device-name">Click</span><span class="device-action">Connect</span></button>
           <span class="device-state">not connected</span>
-          <button type="button" class="button is-small" data-action="connect">Connect</button>
         </div>
         <div class="device" id="dev-click-2" data-kind="click-2" data-label="Zwift Click 2" data-state="off">
           <svg class="icon" aria-hidden="true"><use href="#i-bluetooth"/></svg>
-          <span class="device-name">Click 2</span>
+          <button type="button" class="button is-small" data-action="connect" aria-label="Connect Zwift Click 2"><span class="device-name">Click 2</span><span class="device-action">Connect</span></button>
           <span class="device-state">not connected</span>
-          <button type="button" class="button is-small" data-action="connect">Connect</button>
         </div>
       </div>
 
-      <div class="topbar-actions">
+      <div class="topbar-actions buttons has-addons">
         <button type="button" class="button is-small" id="install-button" data-action="install-pwa" aria-label="Install app" hidden>
           <svg class="icon topbar-action-icon" aria-hidden="true"><use href="#i-download"/></svg><span class="topbar-label">Install</span>
         </button>
@@ -140,6 +134,7 @@
                 title="Switch to {{if eq .Theme "light"}}dark{{else}}light{{end}} mode">
           <span class="theme-icon is-sun"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg></span>
           <span class="theme-icon is-moon"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></span>
+          <span class="topbar-label">{{if eq .Theme "light"}}Dark{{else}}Light{{end}}</span>
         </button>
         <button type="button" class="button is-small" data-action="open-settings" aria-haspopup="dialog" aria-controls="settings-modal" aria-label="Settings">
           <svg class="icon topbar-action-icon" aria-hidden="true"><use href="#i-sliders"/></svg><span class="topbar-label">Settings</span>

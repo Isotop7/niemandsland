@@ -175,9 +175,13 @@
     state.title = label;
     const connected = e.state === 'on' || e.state === 'sleeping';
     const button = $('button[data-action="connect"]', el);
-    button.textContent = connected ? 'Disconnect' : e.state === 'connecting' ? 'Connecting…' : 'Connect';
+    // The button is labelled by the device name; only the action word lives
+    // in the inner span (visible on phones where the name is hidden).
+    $('.device-action', button).textContent = connected ? 'Disconnect' : e.state === 'connecting' ? 'Connecting…' : 'Connect';
     button.disabled = e.state === 'connecting' || !BLE.supported();
-    button.setAttribute('aria-label', (connected ? 'Disconnect ' : 'Connect ') + el.dataset.label);
+    const action = (connected ? 'Disconnect ' : 'Connect ') + el.dataset.label;
+    button.setAttribute('aria-label', action);
+    button.title = action;
     const scan = $('button[data-action="scan-trainer"]', el);
     if (scan) scan.hidden = connected || e.state === 'connecting';
   }
@@ -2724,6 +2728,8 @@
       const next = theme === 'light' ? 'dark' : 'light';
       themeButton.setAttribute('aria-label', 'Switch to ' + next + ' mode');
       themeButton.setAttribute('title', 'Switch to ' + next + ' mode');
+      const label = $('.topbar-label', themeButton);
+      if (label) label.textContent = next === 'dark' ? 'Dark' : 'Light';
     }
   }
 
