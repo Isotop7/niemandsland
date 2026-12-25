@@ -5,6 +5,8 @@
     <p class="hint">Totals from saved ride summaries. Weeks run Monday to Sunday in each ride's time zone.</p>
   </header>
 
+  {{if .Demo}}{{template "demo_notice"}}{{end}}
+
   {{with .SettingsWarning}}
   <div id="settings-warning" class="notice is-warning" role="alert">
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>

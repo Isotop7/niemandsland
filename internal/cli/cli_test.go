@@ -3,6 +3,8 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -211,5 +213,52 @@ func TestDeprecatedEnvironment(t *testing.T) {
 	}
 	if opts.AllowPrivateBRouter || len(warnings) != 0 {
 		t.Fatalf("new variable did not win: %#v, warnings %q", opts, warnings)
+	}
+}
+
+func TestDemoFlag(t *testing.T) {
+	opts, _, err := Parse([]string{"--demo"}, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opts.Demo || opts.DataDir != "data-demo" {
+		t.Fatalf("--demo: %#v, want Demo and data-demo", opts)
+	}
+
+	opts, _, err = Parse(nil, env(map[string]string{"NL_DEMO": "on"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opts.Demo || opts.DataDir != "data-demo" {
+		t.Fatalf("NL_DEMO: %#v, want Demo and data-demo", opts)
+	}
+
+	dir := filepath.Join(t.TempDir(), "demo-data")
+	opts, _, err = Parse([]string{"--demo", "--data", dir}, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.DataDir != dir {
+		t.Fatalf("explicit data dir = %q, want %q", opts.DataDir, dir)
+	}
+}
+
+func TestDemoRefusesRealData(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Parse([]string{"--demo", "--data", dir}, env(nil)); err == nil || !strings.Contains(err.Error(), "refuses") {
+		t.Fatalf("real data dir: err = %v, want refusal", err)
+	}
+	marked := t.TempDir()
+	if err := os.WriteFile(filepath.Join(marked, ".demo"), []byte("demo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(marked, "settings.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Parse([]string{"--demo", "--data", marked}, env(nil)); err != nil {
+		t.Fatalf("marked demo dir refused: %v", err)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	_ "time/tzdata"
 
 	"niemandsland/internal/cli"
+	"niemandsland/internal/demo"
 	"niemandsland/internal/server"
 	"niemandsland/internal/settings"
 	"niemandsland/internal/tlscert"
@@ -44,6 +45,12 @@ func main() {
 	logOptions(logger, opts)
 	logSettings(logger, opts.DataDir)
 
+	if opts.Demo {
+		if err := demo.CheckAndMarkDataDir(opts.DataDir); err != nil {
+			logger.Fatalf("demo: %v", err)
+		}
+	}
+
 	cert, key, err := certificate(opts.CertFile, opts.KeyFile, opts.DataDir, logger)
 	if err != nil {
 		logger.Fatalf("certificate: %v", err)
@@ -52,6 +59,9 @@ func main() {
 		logger.Printf("Certificate file: %s", cert)
 		return
 	}
+	if opts.Demo {
+		logger.Printf("Demo mode: simulated trainer, sample route in %s", opts.DataDir)
+	}
 
 	app, err := server.New(server.Config{
 		DataDir:             opts.DataDir,
@@ -59,6 +69,7 @@ func main() {
 		Logger:              logger,
 		AllowedHosts:        opts.AllowedHosts,
 		AllowPrivateBRouter: opts.AllowPrivateBRouter,
+		Demo:                opts.Demo,
 	})
 	if err != nil {
 		logger.Fatalf("start: %v", err)
@@ -101,9 +112,9 @@ func main() {
 
 // logOptions dumps the resolved startup options.
 func logOptions(logger *log.Logger, opts cli.Options) {
-	logger.Printf("config: addr=%q data=%q photon=%q cert=%q key=%q cert-info=%t allowed-hosts=%q allow-private-brouter=%t",
+	logger.Printf("config: addr=%q data=%q photon=%q cert=%q key=%q cert-info=%t allowed-hosts=%q allow-private-brouter=%t demo=%t",
 		opts.Addr, opts.DataDir, opts.PhotonURL, opts.CertFile, opts.KeyFile, opts.CertInfo,
-		strings.Join(opts.AllowedHosts, ","), opts.AllowPrivateBRouter)
+		strings.Join(opts.AllowedHosts, ","), opts.AllowPrivateBRouter, opts.Demo)
 }
 
 // logSettings dumps the stored rider settings. A read error is logged and the

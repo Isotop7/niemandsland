@@ -13,9 +13,23 @@
 
 A bike trainer controller for the browser. Plan a route, ride its gradient on a smart trainer over Web Bluetooth, and keep the ride as a FIT file for Strava. No game layer: route profile, live numbers, recording.
 
+**[Try it in your browser](https://nl-demo.hr94.de)** — no trainer needed, a simulated trainer and sample route are built in.
+
 - No account, no subscription. BRouter and Photon are free services and need no API key.
 - Your rides, routes and settings stay in a local `data` directory on your own machine.
 - Built for the Van Rysel D100, but it speaks the standard Bluetooth Fitness Machine Service, so any FTMS trainer works.
+
+## Try the demo
+
+No trainer at hand? Open **<https://nl-demo.hr94.de>** and press *Connect* — a simulated trainer, heart rate strap and Click plus a sample route are served inside the page. Route planning and place search are off in the hosted demo; pick the saved sample route to ride.
+
+To run the demo locally instead:
+
+```sh
+go run ./cmd/niemandsland --demo
+```
+
+Then open <https://127.0.0.1:8443> and press *Connect*. Demo mode uses its own `data-demo` directory and refuses a `--data` directory that holds real rides, routes or settings, so it never touches your data.
 
 ## Screenshots
 
