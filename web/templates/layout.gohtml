@@ -26,7 +26,11 @@
   <script src="/static/js/history.js" defer></script>
   <script src="/static/js/ftms.js" defer></script>
   <script src="/static/js/blelog.js" defer></script>
+  {{if eq .BLEMode "server"}}
+  <script src="/static/js/serverble.js" defer></script>
+  {{else}}
   <script src="/static/js/ble.js" defer></script>
+  {{end}}
   <script src="/static/js/verify.js" defer></script>
   <script src="/static/js/verifypage.js" defer></script>
   {{else}}
@@ -38,7 +42,11 @@
   <script src="/static/js/profiles.js" defer></script>
   <script src="/static/js/workouts.js" defer></script>
   <script src="/static/js/looplength.js" defer></script>
+  {{if eq .BLEMode "server"}}
+  <script src="/static/js/serverble.js" defer></script>
+  {{else}}
   <script src="/static/js/ble.js" defer></script>
+  {{end}}
   <script src="/static/js/ride.js" defer></script>
   <script src="/static/js/chart.js" defer></script>
   <script src="/static/js/livechart.js" defer></script>
@@ -204,6 +212,22 @@
         <button type="button" class="button is-danger is-outlined" id="ride-summary-discard">
           <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg><span>Discard</span>
         </button>
+      </footer>
+    </div>
+  </div>
+
+  <div id="ble-picker" class="modal" role="dialog" aria-modal="true" aria-labelledby="ble-picker-title" hidden>
+    <div class="modal-background" data-action="ble-picker-cancel"></div>
+    <div class="modal-card" role="document" tabindex="-1">
+      <header class="modal-card-head">
+        <h2 class="modal-card-title" id="ble-picker-title">Connect device</h2>
+      </header>
+      <section class="modal-card-body">
+        <p id="ble-picker-status">Scanning for devices…</p>
+        <div id="ble-picker-list" class="ble-picker-list"></div>
+      </section>
+      <footer class="modal-card-foot">
+        <button type="button" class="button" data-action="ble-picker-cancel">Cancel</button>
       </footer>
     </div>
   </div>

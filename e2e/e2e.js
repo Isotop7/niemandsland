@@ -563,7 +563,13 @@ async function run() {
   // the service worker script through the network service's own certificate
   // verifier, which honors only the browser-wide flag. Without it the SW
   // registration fails against the self-signed certificate.
-  const browser = await chromium.launch({ args: ['--ignore-certificate-errors'] });
+  // PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH lets a Nix shell point Playwright at
+  // the nixpkgs Chromium (RPATHs baked in, no system libraries needed);
+  // shell.nix sets it. Without it Playwright uses its own downloaded build.
+  const browser = await chromium.launch({
+    args: ['--ignore-certificate-errors'],
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || undefined,
+  });
   // Every map tile the browser asks for; the app proxies them. The status
   // of each answer decides whether the map really loaded.
   const tileRequests = [];

@@ -77,6 +77,7 @@ Dark left to light right: the desktop ride view in both themes.
   - *Route*: trainer simulate gradient of route at your position.
   - *ERG*: hold target power.
   - *Free*: hold resistance level, or follow one of two time-based grade profiles: *Rolling hills* (flat and climb blocks for set duration) and *Staged intervals* (flat, rising or pyramid, with optional warm-up and cool-down). Workout end by itself and is saved.
+- **Server-side Bluetooth** (optional, `--ble server`): the host's Bluetooth adapter does the GATT work instead of the browser, so a browser without Web Bluetooth — Safari on an iPad, a phone against a headless server — can still ride the trainer. The page keeps the same ride engine and talks to the server over an event stream. Needs a Linux host with BlueZ; see [Running](docs/running.md) for the setup.
 - **Calibration**: spin down calibration in a collapsed Control section, only when the trainer advertises it (FTMS Spin Down Control 0x13, status 0x14). Last result is remembered per trainer in the browser.
 - **Sensors**: heart rate strap (Bluetooth HRS), optional cadence sensor (CSC), optional power meter (Cycling Power Service, 0x1818): when connected it is the recorded power source while the trainer still controls resistance. Heart rate RR intervals are recorded with the samples (200–3000 ms, up to 16 per second). Every field the trainer sends is shown in the *Bluetooth data* panel, with raw packets under *Older packet views*.
 - **Recording**: one sample per second. Ride end → server write FIT file; download it, upload to Strava.
@@ -87,8 +88,8 @@ Dark left to light right: the desktop ride view in both themes.
 
 ## Requirements
 
-- Go 1.27.5 or newer, or Docker. The server uses only the standard library.
-- Chromium-based browser on a computer or an Android phone: Chrome, Edge or Opera. Web Bluetooth does not exist in Firefox or Safari. On Linux it is still experimental: enable `chrome://flags/#enable-experimental-web-platform-features`.
+- Go 1.27.5 or newer, or Docker. The server uses only the standard library, plus `tinygo.org/x/bluetooth` (BlueZ over D-Bus) for the optional server-side Bluetooth mode (`--ble server`, issue #86); the binary itself stays self-contained.
+- Chromium-based browser on a computer or an Android phone: Chrome, Edge or Opera. Web Bluetooth does not exist in Firefox or Safari. On Linux it is still experimental: enable `chrome://flags/#enable-experimental-web-platform-features`. Alternatively run the server with `--ble server` on a Linux host with BlueZ and use any browser, including Safari and iPadOS.
 - Trainer with Bluetooth FTMS, plus a Bluetooth heart rate strap if you want heart rate in the recording. An optional Bluetooth power meter (Cycling Power Service) can supply the recorded power instead of the trainer.
 
 Go development tools (Node 22, ESLint, Playwright) are only needed for tests and the browser test; see [Development](docs/development.md).
