@@ -25,9 +25,11 @@ func TestDefaults(t *testing.T) {
 		t.Fatalf("warnings = %q", warnings)
 	}
 	want := Options{
-		Addr:      "127.0.0.1:8443",
-		DataDir:   "data",
-		PhotonURL: geo.DefaultPhotonURL,
+		Addr:       "127.0.0.1:8443",
+		DataDir:    "data",
+		PhotonURL:  geo.DefaultPhotonURL,
+		BLE:        "browser",
+		BLEAdapter: "hci0",
 	}
 	if !reflect.DeepEqual(opts, want) {
 		t.Fatalf("options = %#v, want %#v", opts, want)
@@ -44,6 +46,8 @@ func TestEnvironment(t *testing.T) {
 		"NL_CERT_INFO":             "YES",
 		"NL_ALLOWED_HOSTS":         " ride.example , phone.example:8443 ,,",
 		"NL_ALLOW_PRIVATE_BROUTER": "on",
+		"NL_BLE":                   "server",
+		"NL_BLE_ADAPTER":           "hci1",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -60,6 +64,8 @@ func TestEnvironment(t *testing.T) {
 		CertInfo:            true,
 		AllowedHosts:        []string{"ride.example", "phone.example:8443"},
 		AllowPrivateBRouter: true,
+		BLE:                 "server",
+		BLEAdapter:          "hci1",
 	}
 	if !reflect.DeepEqual(opts, want) {
 		t.Fatalf("options = %#v, want %#v", opts, want)
@@ -156,6 +162,37 @@ func TestParseErrors(t *testing.T) {
 	}
 }
 
+func TestBLEFlag(t *testing.T) {
+	for _, value := range []string{"browser", "server", "auto"} {
+		opts, _, err := Parse([]string{"--ble", value}, env(nil))
+		if err != nil {
+			t.Fatalf("--ble %s: %v", value, err)
+		}
+		if opts.BLE != value {
+			t.Errorf("--ble %s: got %q", value, opts.BLE)
+		}
+	}
+	opts, _, err := Parse(nil, env(map[string]string{"NL_BLE": "server"}))
+	if err != nil || opts.BLE != "server" {
+		t.Errorf("NL_BLE: opts %#v, err %v", opts, err)
+	}
+	if _, _, err := Parse([]string{"--ble", "sideways"}, env(nil)); err == nil {
+		t.Error("--ble sideways accepted")
+	}
+
+	opts, _, err = Parse([]string{"--ble-adapter", "hci2"}, env(nil))
+	if err != nil || opts.BLEAdapter != "hci2" {
+		t.Errorf("--ble-adapter: opts %#v, err %v", opts, err)
+	}
+	opts, _, err = Parse(nil, env(map[string]string{"NL_BLE_ADAPTER": "hci3"}))
+	if err != nil || opts.BLEAdapter != "hci3" {
+		t.Errorf("NL_BLE_ADAPTER: opts %#v, err %v", opts, err)
+	}
+	if _, _, err := Parse([]string{"--ble-adapter", ""}, env(nil)); err == nil {
+		t.Error("empty --ble-adapter accepted")
+	}
+}
+
 func TestHelp(t *testing.T) {
 	_, _, err := Parse([]string{"--help"}, env(nil))
 	if !errors.Is(err, ErrHelp) {
@@ -164,7 +201,7 @@ func TestHelp(t *testing.T) {
 	var buf bytes.Buffer
 	Usage(&buf)
 	out := buf.String()
-	for _, want := range []string{"--addr", "NL_ADDR", "--allow-private-brouter", "NL_ALLOW_PRIVATE_BROUTER", "127.0.0.1:8443"} {
+	for _, want := range []string{"--addr", "NL_ADDR", "--allow-private-brouter", "NL_ALLOW_PRIVATE_BROUTER", "127.0.0.1:8443", "--ble", "NL_BLE", "--ble-adapter", "NL_BLE_ADAPTER"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("usage missing %q:\n%s", want, out)
 		}

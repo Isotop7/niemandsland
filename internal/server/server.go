@@ -26,6 +26,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"niemandsland/internal/ble"
+	"niemandsland/internal/blelink"
 	"niemandsland/internal/chart"
 	"niemandsland/internal/climbs"
 	"niemandsland/internal/demo"
@@ -66,6 +68,15 @@ type Config struct {
 	AllowPrivateBRouter bool
 	// Demo marks the page as a demo and loads the mock Bluetooth stack.
 	Demo bool
+	// BLE picks the Bluetooth mode: "browser" (Web Bluetooth, the default),
+	// "server" (the host's BlueZ adapter) or "auto" (server when the adapter
+	// answers, else browser). Demo always stays on browser mode.
+	BLE string
+	// BLEAdapter names the BlueZ adapter for server mode (hci0 when empty).
+	BLEAdapter string
+	// BLECentral is the Bluetooth central for server mode. Nil means the
+	// platform central; tests inject the blelink Fake.
+	BLECentral blelink.Central
 }
 
 // Server wires the stores, the upstream services and the templates.
@@ -89,6 +100,14 @@ type Server struct {
 	log         *log.Logger
 	unitsMu     sync.RWMutex
 	unitsCache  string
+
+	// Server-side Bluetooth (issue #86). ble is nil in browser mode;
+	// bleMode is what the boot JSON tells the page to load.
+	ble     *ble.Session
+	bleMode string
+	bleErr  string
+	done    chan struct{}
+	closed  sync.Once
 }
 
 // New builds a Server.
@@ -176,6 +195,38 @@ func New(cfg Config) (*Server, error) {
 		bearing:     bearing,
 		allowed:     allowed,
 		log:         logger,
+		bleMode:     "browser",
+		done:        make(chan struct{}),
+	}
+
+	// Resolve the Bluetooth mode. Server mode needs the host's BlueZ
+	// adapter to answer; when it does not, the app still starts (route
+	// planning works without Bluetooth) and falls back to browser mode
+	// with the reason in the boot JSON. Auto mode probes the same way.
+	mode := cfg.BLE
+	if mode == "" {
+		mode = "browser"
+	}
+	if cfg.Demo {
+		mode = "browser"
+	}
+	if mode == "server" || mode == "auto" {
+		central := cfg.BLECentral
+		if central == nil {
+			central = blelink.New(cfg.BLEAdapter)
+		}
+		if err := central.Probe(); err != nil {
+			logger.Printf("ble: server mode unavailable, using browser mode: %v", err)
+			s.bleErr = err.Error()
+		} else {
+			s.ble = ble.NewSession(central)
+			s.bleMode = "server"
+			adapter := cfg.BLEAdapter
+			if adapter == "" {
+				adapter = "hci0"
+			}
+			logger.Printf("ble: server mode on adapter %s", adapter)
+		}
 	}
 
 	mux := http.NewServeMux()
@@ -226,6 +277,14 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /workouts", s.handleWorkoutsList)
 	mux.HandleFunc("POST /workouts", s.handleWorkoutCreate)
 	mux.HandleFunc("DELETE /workouts/{id}", s.handleWorkoutDelete)
+
+	// Server-side Bluetooth: the event stream and the command endpoints.
+	// In browser mode they answer 409; the page never calls them there.
+	mux.HandleFunc("GET /ble/events", s.handleBLEEvents)
+	mux.HandleFunc("POST /ble/scan", s.handleBLEScan)
+	mux.HandleFunc("POST /ble/connect", s.handleBLEConnect)
+	mux.HandleFunc("POST /ble/disconnect", s.handleBLEDisconnect)
+	mux.HandleFunc("POST /ble/control", s.handleBLEControl)
 
 	// Map tiles come from a fixed OpenStreetMap URL through the app; its
 	// disk cache under data/tiles/osm serves them again without a network.
@@ -341,6 +400,7 @@ type pageData struct {
 	Units           string
 	Demo            bool
 	DemoRoute       string
+	BLEMode         string
 	Profiles        []profileOption
 	RoutesList      routesListData
 	RouteImport     routeImportData
@@ -475,8 +535,11 @@ var templateFuncs = template.FuncMap{
 	},
 }
 
-// bootJSON is the settings the browser needs for the simulation.
-func bootJSON(set settings.Settings) string {
+// bootJSON is the settings the browser needs for the simulation, plus the
+// Bluetooth mode so the page loads the right client (ble.js or
+// serverble.js). It travels in #boot and is swapped back in after settings
+// saves, so the mode must be part of it.
+func (s *Server) bootJSON(set settings.Settings) string {
 	data, err := json.Marshal(struct {
 		RiderKG   float64 `json:"riderKg"`
 		BikeKG    float64 `json:"bikeKg"`
@@ -486,11 +549,26 @@ func bootJSON(set settings.Settings) string {
 		EstPowerW float64 `json:"estPowerW"`
 		FTPW      float64 `json:"ftpW"`
 		Units     string  `json:"units"`
-	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.FTPW, unitsMode(set.Units)})
+		BLEMode   string  `json:"bleMode"`
+		BLEError  string  `json:"bleError,omitempty"`
+	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.FTPW, unitsMode(set.Units), s.bleMode, s.bleErr})
 	if err != nil {
 		return "{}"
 	}
 	return string(data)
+}
+
+// Close stops the Bluetooth session and the event streams. The HTTP server
+// shutdown calls it so long-lived SSE connections end instead of waiting
+// out the shutdown timeout.
+func (s *Server) Close() error {
+	s.closed.Do(func() {
+		close(s.done)
+		if s.ble != nil {
+			s.ble.Close()
+		}
+	})
+	return nil
 }
 
 // --- helpers ---------------------------------------------------------------
@@ -641,11 +719,12 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	}
 	mode := unitsMode(set.Units)
 	s.render(w, "layout", pageData{
-		Boot:            bootJSON(set),
+		Boot:            s.bootJSON(set),
 		Theme:           themeFor(r),
 		Units:           mode,
 		Demo:            s.cfg.Demo,
 		DemoRoute:       s.demoRoute(),
+		BLEMode:         s.bleMode,
 		Profiles:        profileOptions,
 		RoutesList:      s.routesList(mode, false),
 		RidesList:       s.ridesList(mode, false),
@@ -1747,10 +1826,11 @@ func (s *Server) handleRidePage(w http.ResponseWriter, r *http.Request) {
 		warning = "Saved settings could not be read; defaults are in use. Open Settings to reset them."
 	}
 	s.renderTpl(w, s.rideTpl, "layout", pageData{
-		Boot:            bootJSON(set),
+		Boot:            s.bootJSON(set),
 		Theme:           themeFor(r),
 		Units:           mode,
 		Demo:            s.cfg.Demo,
+		BLEMode:         s.bleMode,
 		Profiles:        profileOptions,
 		RoutesList:      routesListData{},
 		RidesList:       ridesListData{},
@@ -1901,10 +1981,11 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	data.HRLine = chart.Lines(hr, recentLabels, format0)
 
 	s.renderTpl(w, s.historyTpl, "layout", pageData{
-		Boot:            bootJSON(set),
+		Boot:            s.bootJSON(set),
 		Theme:           themeFor(r),
 		Units:           mode,
 		Demo:            s.cfg.Demo,
+		BLEMode:         s.bleMode,
 		Profiles:        profileOptions,
 		RoutesList:      routesListData{},
 		RidesList:       ridesList,
@@ -1929,9 +2010,10 @@ func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		warning = "Saved settings could not be read; defaults are in use. Open Settings to reset them."
 	}
 	s.renderTpl(w, s.verifyTpl, "layout", pageData{
-		Boot:            bootJSON(set),
+		Boot:            s.bootJSON(set),
 		Theme:           themeFor(r),
 		Units:           unitsMode(set.Units),
+		BLEMode:         s.bleMode,
 		Profiles:        profileOptions,
 		RoutesList:      routesListData{},
 		RidesList:       ridesListData{},
@@ -2002,7 +2084,7 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.invalidateUnitsCache()
-	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: bootJSON(set)})
+	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: s.bootJSON(set)})
 }
 
 // handleSettingsReset is the only way to replace an unreadable settings
@@ -2028,7 +2110,7 @@ func (s *Server) handleSettingsReset(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.invalidateUnitsCache()
-	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: bootJSON(set)})
+	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: s.bootJSON(set)})
 }
 
 const manifestPath = "static/manifest.webmanifest"

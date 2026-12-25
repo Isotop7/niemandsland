@@ -680,7 +680,7 @@ func (s *Server) applyBackup(ctx context.Context, report *backupReport, plan bac
 			s.log.Printf("import settings: installed without durable sync: %v", serr)
 			undo = append(undo, before.restore)
 			report.Settings = true
-			report.Boot = bootJSON(*plan.settings)
+			report.Boot = s.bootJSON(*plan.settings)
 		case serr != nil:
 			s.log.Printf("import settings: %v", serr)
 			rollback()
@@ -688,7 +688,7 @@ func (s *Server) applyBackup(ctx context.Context, report *backupReport, plan bac
 		default:
 			undo = append(undo, before.restore)
 			report.Settings = true
-			report.Boot = bootJSON(*plan.settings)
+			report.Boot = s.bootJSON(*plan.settings)
 		}
 	}
 

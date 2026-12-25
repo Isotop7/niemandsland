@@ -38,6 +38,8 @@ task build
 | `--allowed-hosts` | `NL_ALLOWED_HOSTS` | loopback only | Comma-separated Host names (optionally `host:port`) the app answers |
 | `--allow-private-brouter` | `NL_ALLOW_PRIVATE_BROUTER` | off | Allow BRouter URLs on localhost or private networks |
 | `--demo` | `NL_DEMO` | off | Serve the demo: simulated trainer and a sample route, no hardware. Uses `data-demo` unless `--data` is given, and refuses a directory that is not empty and not a demo directory |
+| `--ble` | `NL_BLE` | `browser` | Bluetooth mode: `browser` (Web Bluetooth in the page), `server` (the host's BlueZ adapter) or `auto` (server when the adapter answers and is powered, else browser) |
+| `--ble-adapter` | `NL_BLE_ADAPTER` | `hci0` | BlueZ adapter name for `--ble server` mode; list adapters with `bluetoothctl list` |
 
 A flag wins over an environment variable, which wins over the default. An empty variable counts as unset. Booleans accept `true/false`, `1/0`, `yes/no` and `on/off`; lists are comma-separated. Flags use two dashes and accept `--name value` or `--name=value`; single-dash flags are rejected. `--help` prints the same reference. `NIEMANDSLAND_ALLOW_PRIVATE_BROUTER` still works as a deprecated fallback when `NL_ALLOW_PRIVATE_BROUTER` is unset.
 
@@ -87,3 +89,36 @@ docker run --rm -p 8443:8443 -v "$PWD/data:/data" ghcr.io/isotop7/niemandsland:l
 The image is built for `linux/amd64` and `linux/arm64`, so it runs on Raspberry Pi and arm64 NAS devices too.
 
 Pull requests to `main` build the image and start it once, but not publish it. Tests, static analysis and the browser test run first; the image is built only when they all pass, and a push to `main` is published only after the smoke test of that exact image succeeds.
+
+## Server-side Bluetooth
+
+With `--ble server` the host's Bluetooth adapter does the GATT work and the page drives it over an event stream, so browsers without Web Bluetooth — Safari, iPadOS, a phone against a headless machine — can ride the trainer. The ride engine, the FTMS and Click protocols and the Bluetooth data panel are the same; only the link lives on the server. `--ble auto` probes the adapter at startup and falls back to browser mode with the reason in the log and the page's boot data. Demo mode always stays on browser mode. Hosts with several adapters pick one with `--ble-adapter` (default `hci0`).
+
+The host needs:
+
+1. **BlueZ running**: `bluetoothd` active, the adapter not blocked by rfkill (`rfkill list`), usually `systemctl enable --now bluetooth`.
+2. **BlueZ ≥ 5.64** (Debian 12, Ubuntu 24.04, Alpine 3.20+): the packaged D-Bus policy already allows sending to `org.bluez`. On older BlueZ add `/etc/dbus-1/system.d/niemandsland.conf`:
+
+   ```xml
+   <busconfig>
+     <policy group="bluetooth">
+       <allow send_destination="org.bluez"/>
+     </policy>
+   </busconfig>
+   ```
+
+3. **A D-Bus user matching the process uid**: the bus resolves the peer's uid through the host's `/etc/passwd`; a uid with no entry there is refused and the app only sees a timeout. Run as an existing host user, or create the uid the process uses.
+
+With Docker, mount only the system bus socket and run as a uid that exists on the host:
+
+```sh
+docker run --rm -p 8443:8443 \
+  -v "$PWD/data:/data" \
+  -v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket \
+  --user 1000:1000 \
+  ghcr.io/isotop7/niemandsland:latest --ble server
+```
+
+No `--network host`, no `--privileged`, no device mounts: the app talks to `bluetoothd` over the socket, and `bluetoothd` on the host touches the adapter. The container does not need the `bluez` package. `--group-add <gid of bluetooth>` is only needed for the older-BlueZ policy above.
+
+One adapter serves one rider at a time, and the Click and the trainer still cannot share one host BLE session — the same limits as in the browser. Server mode is Linux only; other platforms report the mode as unavailable and stay on browser mode. Like the browser path, it has been run against simulated trainers only, not a physical D100.

@@ -25,6 +25,8 @@ type Options struct {
 	AllowedHosts        []string
 	AllowPrivateBRouter bool
 	Demo                bool
+	BLE                 string
+	BLEAdapter          string
 }
 
 type kind int
@@ -53,6 +55,8 @@ var options = []option{
 	{flag: "allowed-hosts", env: "NL_ALLOWED_HOSTS", kind: listValue, meaning: "comma-separated Host names (optionally host:port) the app answers; default loopback only"},
 	{flag: "allow-private-brouter", env: "NL_ALLOW_PRIVATE_BROUTER", kind: boolValue, def: "false", meaning: "allow BRouter URLs on localhost or private networks"},
 	{flag: "demo", env: "NL_DEMO", kind: boolValue, def: "false", meaning: "serve the demo: simulated trainer and a sample route, no hardware; uses its own data directory and refuses one that already holds rides or a settings file"},
+	{flag: "ble", env: "NL_BLE", kind: stringValue, def: "browser", meaning: "Bluetooth mode: browser (Web Bluetooth in the page), server (the host's BlueZ adapter, for browsers without Web Bluetooth) or auto (server when the adapter answers and is powered, else browser)"},
+	{flag: "ble-adapter", env: "NL_BLE_ADAPTER", kind: stringValue, def: "hci0", meaning: "BlueZ adapter name for --ble server mode (list adapters with bluetoothctl list)"},
 }
 
 // Parse resolves the options. An explicit flag beats a non-empty environment
@@ -103,6 +107,14 @@ func Parse(args []string, getenv func(string) string) (Options, []string, error)
 	}
 	if opts.PhotonURL == "" {
 		return Options{}, nil, errors.New("--photon must not be empty")
+	}
+	switch opts.BLE {
+	case "browser", "server", "auto":
+	default:
+		return Options{}, nil, fmt.Errorf("--ble must be browser, server or auto, not %q", opts.BLE)
+	}
+	if opts.BLEAdapter == "" {
+		return Options{}, nil, errors.New("--ble-adapter must not be empty")
 	}
 	if (opts.CertFile == "") != (opts.KeyFile == "") {
 		return Options{}, nil, errors.New("--cert and --key must be given together")
@@ -191,6 +203,10 @@ func assign(opts *Options, o option, value string) error {
 		opts.AllowPrivateBRouter = converted == "true"
 	case "demo":
 		opts.Demo = converted == "true"
+	case "ble":
+		opts.BLE = converted
+	case "ble-adapter":
+		opts.BLEAdapter = converted
 	}
 	return nil
 }
