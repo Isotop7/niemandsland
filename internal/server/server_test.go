@@ -381,8 +381,8 @@ func fetchManifest(t *testing.T, srv *httptest.Server) manifestJSON {
 	return m
 }
 
-// fetchPNG GETs a path and returns the body plus the decoded PNG dimensions.
-func fetchPNG(t *testing.T, srv *httptest.Server, path string) (body string, width, height int) {
+// fetchPNG GETs a path and returns the decoded PNG dimensions.
+func fetchPNG(t *testing.T, srv *httptest.Server, path string) (width, height int) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
 	if err != nil {
@@ -393,10 +393,10 @@ func fetchPNG(t *testing.T, srv *httptest.Server, path string) (body string, wid
 		t.Fatal(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body = read(t, resp)
+	body := read(t, resp)
 	if resp.StatusCode != http.StatusOK {
 		t.Errorf("%s: HTTP %d", path, resp.StatusCode)
-		return body, 0, 0
+		return 0, 0
 	}
 	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "image/png") {
 		t.Errorf("%s: Content-Type %q", path, ct)
@@ -404,9 +404,9 @@ func fetchPNG(t *testing.T, srv *httptest.Server, path string) (body string, wid
 	cfg, err := png.DecodeConfig(strings.NewReader(body))
 	if err != nil {
 		t.Errorf("%s is not a PNG: %v", path, err)
-		return body, 0, 0
+		return 0, 0
 	}
-	return body, cfg.Width, cfg.Height
+	return cfg.Width, cfg.Height
 }
 
 func TestManifestFields(t *testing.T) {
@@ -420,6 +420,12 @@ func TestManifestFields(t *testing.T) {
 	}
 	if m.Description == "" {
 		t.Error("description is empty")
+	}
+	if m.Lang != "en" {
+		t.Errorf("lang = %q, want en", m.Lang)
+	}
+	if len(m.Categories) == 0 {
+		t.Error("categories is empty")
 	}
 	if m.StartURL != "/" || m.Scope != "/" {
 		t.Errorf("start_url = %q, scope = %q, want / and /", m.StartURL, m.Scope)
@@ -450,7 +456,7 @@ func TestManifestIcons(t *testing.T) {
 	// plus a maskable one.
 	hasAny, hasMaskable := false, false
 	for _, icon := range m.Icons {
-		_, w, h := fetchPNG(t, srv, icon.Src)
+		w, h := fetchPNG(t, srv, icon.Src)
 		if w == 0 {
 			continue
 		}
@@ -483,7 +489,7 @@ func TestManifestScreenshots(t *testing.T) {
 		if shot.FormFactor == "narrow" {
 			hasNarrow = true
 		}
-		_, w, h := fetchPNG(t, srv, shot.Src)
+		w, h := fetchPNG(t, srv, shot.Src)
 		if w == 0 {
 			continue
 		}

@@ -1,5 +1,3 @@
-# Uses the nixos-25.05 channel. For fully reproducible builds, pin to a
-# specific revision with fetchTarball and a sha256.
 { pkgs ? import <nixpkgs> {} }:
 
 pkgs.mkShell {

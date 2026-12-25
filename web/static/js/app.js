@@ -2881,7 +2881,9 @@
         promptEvent.userChoice.then(function () {
           deferredInstallPrompt = null;
           installButton.hidden = true;
-        }).catch(function () {});
+        }).catch(function (err) {
+          console.warn('install prompt userChoice failed:', err);
+        });
       });
     }
 

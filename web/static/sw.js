@@ -10,7 +10,7 @@
  */
 'use strict';
 
-const CACHE = 'niemandsland-shell-v4';
+const CACHE = 'niemandsland-shell-v5';
 const OFFLINE_URL = '/offline';
 
 // Static assets that make up the app shell. These are cached on install and
@@ -142,11 +142,13 @@ self.addEventListener('fetch', function (event) {
   // Static assets: cache-first, falling back to network.
   if (url.pathname.startsWith('/static/') || url.pathname === '/manifest.webmanifest') {
     event.respondWith(
-      caches.match(request).then(function (cached) {
-        return cached || fetch(request).then(function (response) {
-          return cachePut(request, response);
-        });
-      })
+      caches.match(request)
+        .catch(function () { return undefined; })
+        .then(function (cached) {
+          return cached || fetch(request).then(function (response) {
+            return cachePut(request, response);
+          });
+        })
     );
     return;
   }
