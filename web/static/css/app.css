@@ -810,6 +810,29 @@ body {
   justify-content: center;
 }
 
+/* Below 1366 the topbar runs out of room once the six device chips and the
+   actions share one row, so the actions drop their labels and keep their
+   icons (plus aria-label) until there is space again. */
+.topbar-action-icon {
+  display: none;
+}
+
+@media (max-width: 1365px) {
+  .topbar-actions .topbar-label {
+    display: none;
+  }
+
+  .topbar-actions .button {
+    width: 44px;
+    padding-inline: 0;
+    justify-content: center;
+  }
+
+  .topbar-actions .topbar-action-icon {
+    display: block;
+  }
+}
+
 .theme-icon {
   display: none;
   align-items: center;
@@ -3858,8 +3881,198 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 
 /* The history page has its own document flow, not the fixed desk. */
 body[data-history="on"] .devices,
-body[data-ride-page="on"] .devices {
+body[data-ride-page="on"] .devices,
+body[data-verify-page="on"] .devices {
   display: none;
+}
+
+/* --- Trainer verification wizard ----------------------------------- */
+
+.verify-page {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.verify-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.verify-head .hint {
+  margin: 4px 0 0;
+  max-width: 68ch;
+}
+
+.verify-layout {
+  display: grid;
+  grid-template-columns: minmax(200px, 240px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 767px) {
+  .verify-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.verify-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.verify-step-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius);
+  background: var(--nl-surface);
+  color: var(--nl-text-muted);
+  font-size: 14px;
+}
+
+.verify-step-item[data-state="current"] {
+  border-color: var(--nl-accent);
+  color: var(--nl-text);
+  font-weight: 600;
+}
+
+.verify-step-item[data-state="done"] {
+  color: var(--nl-text);
+}
+
+.verify-step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--nl-surface-3);
+  font-family: var(--nl-font-num);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.verify-step-item[data-state="current"] .verify-step-num {
+  background: var(--nl-accent);
+  color: var(--nl-accent-ink);
+}
+
+.verify-step-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.verify-step-count {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--nl-text-muted);
+}
+
+.verify-todo {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.verify-live {
+  margin-top: 12px;
+  padding: 8px 12px;
+  background: var(--nl-bg);
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius);
+  font-size: 13px;
+  color: var(--nl-text-muted);
+}
+
+.verify-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.verify-countdown {
+  font-family: var(--nl-font-num);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--nl-text);
+}
+
+.verify-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.verify-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius);
+  background: var(--nl-surface);
+  font-size: 14px;
+}
+
+.verify-check.is-ok {
+  border-color: color-mix(in srgb, var(--nl-green) 45%, var(--nl-border));
+}
+
+.verify-check.is-wait {
+  border-color: color-mix(in srgb, var(--nl-amber) 40%, var(--nl-border));
+}
+
+.verify-check.is-skip {
+  border-style: dashed;
+  color: var(--nl-text-muted);
+}
+
+.verify-check-mark {
+  font-family: var(--nl-font-num);
+  font-weight: 700;
+  width: 1em;
+}
+
+.verify-check.is-ok .verify-check-mark {
+  color: var(--nl-green);
+}
+
+.verify-evidence {
+  flex: 1 1 100%;
+  font-family: var(--nl-mono);
+  font-size: 12px;
+  color: var(--nl-text-muted);
+  word-break: break-all;
+}
+
+.verify-finish .hint {
+  margin: 0 0 4px;
 }
 
 /* Stacked rides: the route head and a ride row have too many controls for

@@ -70,6 +70,7 @@ type Server struct {
 	tpl         *template.Template
 	historyTpl  *template.Template
 	rideTpl     *template.Template
+	verifyTpl   *template.Template
 	routes      *routes.Store
 	rides       *ride.Store
 	settings    *settings.Store
@@ -127,6 +128,13 @@ func New(cfg Config) (*Server, error) {
 	if _, err := rideTpl.ParseFS(web.FS, "templates/ride.gohtml"); err != nil {
 		return nil, fmt.Errorf("parse ride template: %w", err)
 	}
+	verifyTpl, err := tpl.Clone()
+	if err != nil {
+		return nil, fmt.Errorf("clone templates: %w", err)
+	}
+	if _, err := verifyTpl.ParseFS(web.FS, "templates/verify.gohtml"); err != nil {
+		return nil, fmt.Errorf("parse verify template: %w", err)
+	}
 	static, err := fs.Sub(web.FS, "static")
 	if err != nil {
 		return nil, fmt.Errorf("static files: %w", err)
@@ -143,6 +151,7 @@ func New(cfg Config) (*Server, error) {
 		tpl:         tpl,
 		historyTpl:  historyTpl,
 		rideTpl:     rideTpl,
+		verifyTpl:   verifyTpl,
 		routes:      routeStore,
 		rides:       rideStore,
 		settings:    settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
@@ -192,6 +201,7 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("DELETE /rides/{id}", s.handleRideDelete)
 
 	mux.HandleFunc("GET /history", s.handleHistory)
+	mux.HandleFunc("GET /verify", s.handleVerify)
 
 	mux.HandleFunc("GET /settings", s.handleSettings)
 	mux.HandleFunc("POST /settings", s.handleSettingsSave)
@@ -324,6 +334,7 @@ type pageData struct {
 	HistoryPage     bool
 	Ride            *ridePageData
 	RidePage        bool
+	VerifyPage      bool
 }
 
 type routeCardData struct {
@@ -1849,6 +1860,32 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		SettingsWarning: warning,
 		History:         data,
 		HistoryPage:     true,
+	})
+}
+
+// handleVerify renders the guided trainer verification wizard. It applies to
+// any trainer that speaks the standard Fitness Machine Service. The page
+// talks over Web Bluetooth, so it needs the Bluetooth layer and the debug
+// log; the ride engine stays out.
+func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
+	set, setErr := s.loadSettings()
+	form := settingsFormData{Settings: set, Errors: map[string]string{}}
+	var warning string
+	if setErr != nil {
+		form.LoadError = "The saved settings could not be read. The values below are defaults."
+		form.Corrupt = errors.Is(setErr, settings.ErrCorrupt)
+		warning = "Saved settings could not be read; defaults are in use. Open Settings to reset them."
+	}
+	s.renderTpl(w, s.verifyTpl, "layout", pageData{
+		Boot:            bootJSON(set),
+		Theme:           themeFor(r),
+		Units:           unitsMode(set.Units),
+		Profiles:        profileOptions,
+		RoutesList:      routesListData{},
+		RidesList:       ridesListData{},
+		SettingsForm:    form,
+		SettingsWarning: warning,
+		VerifyPage:      true,
 	})
 }
 

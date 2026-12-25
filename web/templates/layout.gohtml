@@ -16,6 +16,13 @@
   <script src="/static/vendor/leaflet/leaflet.js" defer></script>
   {{if or .HistoryPage .RidePage}}
   <script src="/static/js/history.js" defer></script>
+  {{else if .VerifyPage}}
+  <script src="/static/js/history.js" defer></script>
+  <script src="/static/js/ftms.js" defer></script>
+  <script src="/static/js/blelog.js" defer></script>
+  <script src="/static/js/ble.js" defer></script>
+  <script src="/static/js/verify.js" defer></script>
+  <script src="/static/js/verifypage.js" defer></script>
   {{else}}
   <script src="/static/js/units.js" defer></script>
   <script src="/static/js/ftms.js" defer></script>
@@ -33,7 +40,7 @@
   <script src="/static/js/app.js" defer></script>
   {{end}}
 </head>
-<body{{if .HistoryPage}} data-history="on"{{else if .RidePage}} data-ride-page="on"{{else}} data-ride="idle"{{end}} data-units="{{.Units}}">
+<body{{if .HistoryPage}} data-history="on"{{else if .RidePage}} data-ride-page="on"{{else if .VerifyPage}} data-verify-page="on"{{else}} data-ride="idle"{{end}} data-units="{{.Units}}">
   <a class="skip-link" href="#main">Skip to main content</a>
   <span id="boot" data-boot="{{.Boot}}" hidden></span>
 
@@ -113,15 +120,20 @@
       </div>
 
       <div class="topbar-actions">
-        <a class="button is-small" href="/history">History</a>
+        <a class="button is-small" href="/history" aria-label="History">
+          <svg class="icon topbar-action-icon" aria-hidden="true"><use href="#i-timer"/></svg><span class="topbar-label">History</span>
+        </a>
+        <a class="button is-small" href="/verify" aria-label="Verify trainer">
+          <svg class="icon topbar-action-icon" aria-hidden="true"><use href="#i-finish"/></svg><span class="topbar-label">Verify</span>
+        </a>
         <button type="button" class="button is-small theme-toggle" data-action="toggle-theme"
                 aria-label="Switch to {{if eq .Theme "light"}}dark{{else}}light{{end}} mode"
                 title="Switch to {{if eq .Theme "light"}}dark{{else}}light{{end}} mode">
           <span class="theme-icon is-sun"><svg class="icon" aria-hidden="true"><use href="#i-sun"/></svg></span>
           <span class="theme-icon is-moon"><svg class="icon" aria-hidden="true"><use href="#i-moon"/></svg></span>
         </button>
-        <button type="button" class="button is-small" data-action="open-settings" aria-haspopup="dialog" aria-controls="settings-modal">
-          <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>Settings</span>
+        <button type="button" class="button is-small" data-action="open-settings" aria-haspopup="dialog" aria-controls="settings-modal" aria-label="Settings">
+          <svg class="icon topbar-action-icon" aria-hidden="true"><use href="#i-sliders"/></svg><span class="topbar-label">Settings</span>
         </button>
       </div>
     </div>
