@@ -1,6 +1,10 @@
+---
+title: Status and limits
+---
+
 # Status and limits
 
-Back to [README](../README.md).
+[Back to index](index.md)
 
 - Protocol code follow Bluetooth SIG Fitness Machine Service 1.0 specification and GATT characteristic definitions. Run against simulated trainer in Chromium only; a physical Van Rysel D100 has **not** been verified yet. The script and the Bluetooth-log evidence to review are in [docs/d100-verification.md](d100-verification.md); the result table there is empty until someone runs it. Trainer behave differently? Turn on logging in the *Bluetooth data* panel and download the full traffic.
 - FIT files checked with independent decoder (Python `fitparse`, with CRC validation). Route rides are written as virtual rides (`sub_sport` 58) so Strava has the track and the right type; free and ERG rides stay indoor cycling. How Strava classifies a hand-uploaded file is not documented by Strava and was not verified here.
