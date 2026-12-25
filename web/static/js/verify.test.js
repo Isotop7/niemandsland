@@ -7,8 +7,8 @@ const assert = require('node:assert/strict');
 const Verify = require('./verify.js');
 
 // A log line the way blelog.js builds it: kind, dir, text.
-function entry(kind, dir, text) {
-  return { seq: 1, t: 0, kind: kind, dir: dir || '', line: kind.padEnd(9) + ' ' + (dir || '--').padEnd(2) + ' ' + text };
+function entry(kind, dir, text, seq) {
+  return { seq: seq || 1, t: 0, kind: kind, dir: dir || '', line: kind.padEnd(9) + ' ' + (dir || '--').padEnd(2) + ' ' + text };
 }
 
 // cap is the capability blob BLE.capabilities() returns for the mock D100:
@@ -213,6 +213,29 @@ test('reconnect fails on the first link alone', function () {
   assert.equal(checks.find(function (c) { return c.id === 'back'; }).ok, false);
   assert.equal(checks.find(function (c) { return c.id === 'control'; }).ok, false);
   assert.equal(Verify.allPassed(checks), false);
+});
+
+test('reconnect ignores a drop from before the step started', function () {
+  const step = Verify.stepById('reconnect');
+  // A complete drop and auto-reconnect from an earlier step: the log spans
+  // the whole run, so without the step anchor this would pass the step.
+  const earlier = [
+    entry('state', '', 'gattserverdisconnected kind=trainer reconnect=true', 1),
+    entry('state', '', 'reconnect scheduled kind=trainer attempt=1 delay=2000', 2),
+    entry('connect', '', 'gatt connected device=VAN RYSEL D100', 3),
+    entry('control', 'tx', '00 request control', 4),
+  ];
+  assert.equal(Verify.allPassed(Verify.assess(step, ctx(earlier, { since: 4 }))), false);
+  // A fresh power cycle inside the step still passes.
+  const fresh = earlier.concat([
+    entry('state', '', 'gattserverdisconnected kind=trainer reconnect=true', 5),
+    entry('state', '', 'reconnect scheduled kind=trainer attempt=1 delay=2000', 6),
+    entry('connect', '', 'gatt connected device=VAN RYSEL D100', 7),
+    entry('control', 'tx', '00 request control', 8),
+  ]);
+  assert.equal(Verify.allPassed(Verify.assess(step, ctx(fresh, { since: 4 }))), true);
+  // No since anchor: the whole log counts, as before.
+  assert.equal(Verify.allPassed(Verify.assess(step, ctx(earlier))), true);
 });
 
 test('buildReport keeps the checks, the device info and the log verbatim', function () {

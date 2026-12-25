@@ -35,12 +35,22 @@
     index: 0,
     startedAt: new Date().toISOString(),
     results: {},
-    live: { power: null, ergTarget: null, ergNear: false, simPath: '', spinDown: '' },
+    live: { power: null, ergTarget: null, ergNear: false, simPath: '', spinDown: '', lastError: '' },
     stepStarted: 0,
     remaining: 0,
     confirmLeft: 0,
     running: false,
     busy: false,
+    // Log evidence anchor: the seq of the newest log entry when the current
+    // step was entered, and the step index it belongs to. Checks that scan
+    // the log (the reconnect step) only count entries after this mark, so an
+    // earlier step's evidence cannot pass them. A retry of the same step
+    // keeps the mark, so a second attempt adds to the same evidence.
+    since: 0,
+    markIndex: -1,
+    // The rider's Bluetooth log setting before the wizard switched capture
+    // on; finish() restores it so a visit never leaves the main app logging.
+    logWasOn: false,
   };
 
   let tickTimer = null;
@@ -110,6 +120,7 @@
       supported: BLE.supported(),
       logOn: BLELog.enabled(),
       boot: boot,
+      since: state.since,
     };
   }
 
@@ -151,7 +162,9 @@
     action.hidden = !s.button;
     if (s.button) action.textContent = s.button;
     $('#verify-skip').hidden = s.id !== 'reconnect' && s.id !== 'spindown' && s.id !== 'erg' && s.id !== 'grade' && s.id !== 'resistance';
-    $('#verify-retry').hidden = s.id !== 'reconnect';
+    // Retry re-arms the step clock and the live flags, so it is offered on
+    // every timed step, not only where a skip is also possible.
+    $('#verify-retry').hidden = !s.budget;
     renderChecks();
     renderLive();
   }
@@ -215,9 +228,20 @@
     state.index = 0;
     state.startedAt = new Date().toISOString();
     state.results = {};
-    state.live = { power: null, ergTarget: null, ergNear: false, simPath: '', spinDown: '' };
+    state.live = { power: null, ergTarget: null, ergNear: false, simPath: '', spinDown: '', lastError: '' };
+    state.since = 0;
+    state.markIndex = -1;
     state.running = true;
     $('#verify-finish').hidden = true;
+    state.logWasOn = BLELog.enabled();
+    // A new run starts from a clean slate. A link the previous run left up
+    // must be dropped first: manualConnect no-ops while the trainer is
+    // connected, so the connect step could never produce fresh evidence.
+    // The log is cleared so no stale line can pass this run's checks; the
+    // previous run's report is hidden from here on either way.
+    const trainer = BLE.devices.trainer;
+    if (trainer && trainer.server && trainer.server.connected) BLE.disconnect('trainer');
+    BLELog.clear();
     BLELog.setEnabled(true);
     document.body.dataset.bleLog = 'on';
     enterStep();
@@ -253,6 +277,13 @@
       skipStep(reason);
       return;
     }
+    // Anchor the log evidence to this step. A retry re-enters the same index
+    // and keeps the anchor, so both attempts stay visible to the checks.
+    if (state.markIndex !== state.index) {
+      state.markIndex = state.index;
+      const entries = BLELog.entries();
+      state.since = entries.length ? entries[entries.length - 1].seq : 0;
+    }
     state.stepStarted = Date.now();
     state.remaining = step().budget || 0;
     state.confirmLeft = 0;
@@ -278,6 +309,15 @@
   function tick() {
     if (!state.running) return;
     const s = step();
+    // Freeze the step clock while an action is in flight: the action may
+    // still be sending commands (e.g. the ERG step-up loop) and writing its
+    // own status into the countdown, and advancing here would let those
+    // commands leak into the next step.
+    if (state.busy) {
+      renderChecks();
+      renderLive();
+      return;
+    }
     if (state.confirmLeft > 0) {
       state.confirmLeft -= 0.5;
       $('#verify-countdown').textContent = 'All checks green. Next step in ' + Math.max(0, Math.ceil(state.confirmLeft)) + ' s';
@@ -294,7 +334,7 @@
         const left = Math.max(0, s.budget - spent);
         $('#verify-countdown').textContent = left > 0
           ? 'Time left ' + fmtSeconds(left)
-          : 'Time budget reached — check the log, use Retry or Skip';
+          : 'Time budget reached — check the log, then Retry' + ($('#verify-skip').hidden ? '.' : ' or Skip.');
       }
     }
     renderChecks();
@@ -332,6 +372,10 @@
     state.running = false;
     stopTicking();
     neutralize();
+    // Restore the rider's log setting: the wizard enabled capture for the
+    // run, but the visit must not leave the main app logging GATT traffic.
+    BLELog.setEnabled(state.logWasOn);
+    document.body.dataset.bleLog = state.logWasOn ? 'on' : 'off';
     state.results.finish = {
       id: 'finish',
       title: 'Finish and download',
@@ -388,7 +432,7 @@
     document.body.append(link);
     link.click();
     link.remove();
-    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
   }
 
   // --- step actions ---------------------------------------------------------
@@ -399,7 +443,7 @@
       document.body.dataset.bleLog = 'on';
     },
     connect: function () {
-      BLE.connectTrainer(false);
+      return BLE.connectTrainer(false);
     },
     spindown: function () {
       return BLE.control.spinDown('start');
@@ -417,11 +461,16 @@
       };
       $('#verify-countdown').textContent = 'Setting ' + base + ' W…';
       await setTarget(base);
+      state.live.lastError = '';
       const deadline = Date.now() + 30000;
-      while (!state.live.ergNear && Date.now() < deadline) {
+      while (!state.live.ergNear && !state.live.lastError && Date.now() < deadline) {
         $('#verify-countdown').textContent = 'Waiting for power to reach ' + base + ' W (' + Math.max(0, Math.ceil((deadline - Date.now()) / 1000)) + ' s)';
         await new Promise(function (r) { setTimeout(r, 500); });
         renderLive();
+      }
+      if (state.live.lastError) {
+        toast('Trainer error during ERG: ' + state.live.lastError, 'danger');
+        return;
       }
       if (!state.live.ergNear) {
         toast('Power did not settle within 15 W of ' + base + ' W in 30 s.', 'danger');
@@ -454,11 +503,9 @@
     // and the second control request.
     reconnect: function () {
       if (!BLE.devices.trainer.server || !BLE.devices.trainer.server.connected) {
-        BLE.connectTrainer(false);
+        return BLE.connectTrainer(false);
       }
-    },
-    finish: function () {
-      download();
+      return Promise.resolve();
     },
   };
 
@@ -490,7 +537,7 @@
 
   $('#verify-action').addEventListener('click', runAction);
   $('#verify-skip').addEventListener('click', function () {
-    if (!state.running) return;
+    if (!state.running || state.busy) return;
     const s = step();
     state.results[s.id] = Object.assign(record(), { status: 'skipped', result: 'skipped by the rider' });
     state.index = Math.min(state.index + 1, Verify.STEPS.length - 1);
@@ -498,13 +545,25 @@
     else enterStep();
   });
   $('#verify-retry').addEventListener('click', function () {
+    if (state.busy) return;
     // Keep the log: a second attempt adds to the same evidence, so the
-    // checks see the whole run.
-    state.live.lastError = '';
+    // checks see the whole run. Reset the live flags so a previous attempt's
+    // latched values (ergNear, simPath, spinDown) cannot pass the checks
+    // without fresh evidence.
+    state.live = { power: null, ergTarget: null, ergNear: false, simPath: '', spinDown: '', lastError: '' };
     enterStep();
   });
   $('#verify-download').addEventListener('click', download);
   $('#verify-restart').addEventListener('click', startRun);
+
+  // Leaving the page mid-run must not leave Bluetooth capture on in the
+  // main app. A bfcache freeze keeps the page alive, so only a real unload
+  // restores the rider's setting; finish() already did it for completed
+  // runs (state.running is false then).
+  window.addEventListener('pagehide', function (event) {
+    if (event.persisted || !state.running) return;
+    BLELog.setEnabled(state.logWasOn);
+  });
 
   if (!BLE.supported()) {
     $('#verify-warning').hidden = false;

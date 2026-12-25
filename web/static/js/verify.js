@@ -39,8 +39,15 @@
     return -1;
   }
 
-  function indexOfLine(entries, fn) {
-    return indexAfter(entries, -1, fn);
+  // sinceIndex returns the array index to scan from so that only entries
+  // newer than the given log seq count. -1 scans the whole log; when no
+  // entry is newer yet, the last index scans nothing.
+  function sinceIndex(entries, since) {
+    if (!since) return -1;
+    for (let i = 0; i < entries.length; i++) {
+      if (entries[i].seq > since) return i - 1;
+    }
+    return entries.length - 1;
   }
 
   function controlTx(entries, re) {
@@ -58,12 +65,6 @@
   function statusLine(entries, re) {
     return firstLine(entries, function (e) {
       return e.kind === 'status' && e.dir === 'rx' && re.test(text(e));
-    });
-  }
-
-  function stateLine(entries, re) {
-    return firstLine(entries, function (e) {
-      return e.kind === 'state' && re.test(text(e));
     });
   }
 
@@ -336,14 +337,23 @@
       ],
       checks: function (ctx) {
         const entries = ctx.entries;
+        // Only a drop inside this step counts: the log spans the whole run,
+        // so an earlier drop and its auto-reconnect must not pass the step
+        // without a fresh power cycle. ctx.since is the log seq recorded when
+        // the step was entered; a retry keeps it, so both attempts count.
         // Everything after the drop proves the reconnect; a check that only
         // matched the first link would pass even if the link never came back.
-        const drop = indexOfLine(entries, function (e) {
+        const drop = indexAfter(entries, sinceIndex(entries, ctx.since), function (e) {
           return e.kind === 'state' && /gattserverdisconnected/.test(text(e));
         });
+        let scheduled = '';
         let back = '';
         let control = '';
         if (drop >= 0) {
+          const schedAt = indexAfter(entries, drop, function (e) {
+            return e.kind === 'state' && /reconnect scheduled/.test(text(e));
+          });
+          scheduled = schedAt >= 0 ? text(entries[schedAt]) : '';
           const backAt = indexAfter(entries, drop, function (e) {
             return e.kind === 'connect' && /gatt connected/.test(text(e));
           });
@@ -357,22 +367,20 @@
         }
         return [
           check('drop', 'gattserverdisconnected', drop >= 0 ? text(entries[drop]) : ''),
-          check('scheduled', 'reconnect scheduled', stateLine(entries, /reconnect scheduled/)),
+          check('scheduled', 'reconnect scheduled', scheduled),
           check('back', 'gatt connected again after the drop', back),
           check('control', 'request control sent again after the reconnect', control),
         ];
       },
     },
     {
+      // The finish step is never rendered through enterStep() — nextStep(),
+      // skipStep() and the skip button all call finish() directly. Only id,
+      // title and checks are read (by renderSteps, build and the step-shape
+      // test); button and todo would be dead code.
       id: 'finish',
       title: 'Finish and download',
       budget: 0,
-      button: 'Download report',
-      todo: [
-        'The wizard neutralises the trainer and writes the report.',
-        'Download the report: it holds every check with its log line and the whole Bluetooth log.',
-        'Keep the file local. It contains device names and the complete GATT traffic.',
-      ],
       checks: function () {
         return [];
       },

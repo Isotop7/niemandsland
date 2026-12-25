@@ -2044,6 +2044,63 @@ async function run() {
   }
   await historyPage.close();
 
+  console.log('== verify page');
+  const verifyPage = await context.newPage();
+  verifyPage.on('console', function (m) { if (m.type() === 'error' || m.type() === 'warning') consoleErrors.push(m.type() + ': ' + m.text()); });
+  verifyPage.on('pageerror', function (e) { consoleErrors.push('pageerror: ' + e.message); });
+  await verifyPage.setViewportSize({ width: 1280, height: 900 });
+  await verifyPage.goto(BASE + '/verify', { waitUntil: 'networkidle' });
+
+  // Page structure: step list, action button, no ride engine.
+  check(await verifyPage.locator('#verify-steps .verify-step-item').count() === 8, 'verify page lists 8 steps');
+  check(await verifyPage.locator('#verify-action').isVisible(), 'verify page shows the action button');
+  check(await verifyPage.locator('#verify-warning').isHidden(), 'no Web Bluetooth warning when supported');
+  check(await verifyPage.evaluate(function () {
+    return !document.querySelector('script[src*="ride.js"]') && !document.querySelector('script[src*="app.js"]');
+  }), 'verify page does not load the ride engine');
+
+  // Prepare step: click Start test to advance to connect.
+  check((await verifyPage.locator('#verify-step-title').textContent()) === 'Before starting', 'verify starts on the prepare step');
+  await verifyPage.click('#verify-action');
+  await verifyPage.waitForFunction(function () {
+    return document.querySelector('#verify-step-title').textContent === 'Connect and inspect features';
+  }, null, { timeout: 5000 });
+  check(true, 'prepare advances to connect');
+
+  // Connect the mock trainer through the wizard's own button.
+  await verifyPage.click('#verify-action');
+  await verifyPage.waitForFunction(function () {
+    const checks = document.querySelectorAll('#verify-checks .verify-check.is-ok');
+    return checks.length >= 6;
+  }, null, { timeout: 15000 });
+  check(true, 'connect step: all 6 checks pass against the mock trainer');
+
+  // All checks green starts a 5 s countdown, then auto-advances to spindown.
+  await verifyPage.waitForFunction(function () {
+    return document.querySelector('#verify-step-title').textContent === 'Spin down calibration';
+  }, null, { timeout: 10000 });
+  check(true, 'connect auto-advances to spindown after the countdown');
+
+  // Skip through the remaining steps to reach the report. Skip is offered on
+  // spindown, erg, grade, resistance and reconnect.
+  const skipable = ['Spin down calibration', 'ERG mode', 'Route grade simulation', 'Free resistance', 'Reconnect and power cycle'];
+  for (const title of skipable) {
+    await verifyPage.waitForFunction(function (t) {
+      return document.querySelector('#verify-step-title').textContent === t;
+    }, title, { timeout: 5000 });
+    const skipVisible = await verifyPage.locator('#verify-skip').isVisible();
+    check(skipVisible, 'skip offered on: ' + title);
+    await verifyPage.click('#verify-skip');
+  }
+
+  // After the last skip the report section appears.
+  await verifyPage.waitForSelector('#verify-finish:not([hidden])', { timeout: 5000 });
+  check(true, 'skipping all steps reaches the report');
+  check(await verifyPage.locator('#verify-download').isVisible(), 'report download button is visible');
+  const summary = await verifyPage.locator('#verify-finish-summary').textContent();
+  check(/passed/.test(summary) && /skipped/.test(summary), 'report summary counts passed and skipped: ' + summary);
+  await verifyPage.close();
+
   // A failed tile is a real problem now: only the tile handler answers 502,
   // and the checks above demand that every tile loads.
   const unexpected = consoleErrors.filter(function (e) {
