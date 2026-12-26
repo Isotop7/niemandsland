@@ -589,21 +589,6 @@ body {
   gap: 10px;
 }
 
-.shortcut-list kbd {
-  display: inline-block;
-  min-width: 44px;
-  padding: 1px 5px;
-  border: 1px solid var(--nl-border);
-  border-radius: 4px;
-  background: var(--nl-surface-2);
-  color: var(--nl-text);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1.4;
-  text-align: center;
-}
-
 /* --- trainer details ------------------------------------------------------ */
 
 .trainer-facts {
@@ -1249,7 +1234,8 @@ body[data-source="reference"] .source-chip::before {
   display: none;
 }
 
-.key-hints kbd {
+.key-hints kbd,
+.shortcut-list kbd {
   display: inline-block;
   min-width: 20px;
   padding: 1px 5px;
@@ -1262,6 +1248,10 @@ body[data-source="reference"] .source-chip::before {
   font-weight: 600;
   line-height: 1.4;
   text-align: center;
+}
+
+.shortcut-list kbd {
+  min-width: 44px;
 }
 
 .panel-subtitle {

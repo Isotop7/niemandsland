@@ -1378,9 +1378,9 @@ async function run() {
   // opens it for touch, the list matches the handler and Escape returns focus.
   const handlerKeys = (function () {
     const src = fs.readFileSync(path.join(__dirname, '..', 'web', 'static', 'js', 'app.js'), 'utf8');
-    const block = src.match(/const SHORTCUT_KEYS = \[([\s\S]*?)\n {2}\];/);
+    const block = src.match(/const SHORTCUT_KEYS = \[([\s\S]*?)\n\s*\];/);
     if (!block) return [];
-    return Array.from(block[1].matchAll(/\['([^']+)',/g), function (m) { return m[1]; });
+    return Array.from(block[1].matchAll(/^\s*\[\s*['"]([^'"]+)['"]/gm), function (m) { return m[1]; });
   })();
   check(await page.locator('#shortcuts-help').isVisible(), 'the Control head has a shortcut help button');
   await page.keyboard.press('?');
@@ -1410,6 +1410,10 @@ async function run() {
   check(await page.locator('#shortcuts-modal').isVisible(), 'h opens the shortcut dialog');
   await page.keyboard.press('Escape');
   check(await page.locator('#shortcuts-modal').isHidden(), 'Escape closes the dialog opened with h');
+  await page.keyboard.press('Shift+KeyH');
+  check(await page.locator('#shortcuts-modal').isVisible(), 'the help key H works with Shift');
+  await page.keyboard.press('Escape');
+  check(await page.locator('#shortcuts-modal').isHidden(), 'Escape closes the dialog opened with H');
   await page.keyboard.press('Space');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
   check(await page.locator('#btn-start').isDisabled(), 'shortcuts still work after the dialog closes');

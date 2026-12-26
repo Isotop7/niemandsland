@@ -2525,9 +2525,9 @@
   function openSummary(s) {
     const sum = s.summary;
     if (!sum) return;
-    summaryOpener = document.activeElement;
     closeSettings();
     closeShortcuts();
+    summaryOpener = document.activeElement;
     summaryTitle.textContent = sum.reason === 'route' ? 'Route complete'
       : sum.reason === 'profile' || sum.reason === 'workout' ? 'Workout complete' : 'Ride finished';
     summaryName.textContent = sum.name;
@@ -2791,12 +2791,13 @@
   let helpOpener = null;
 
   function openShortcuts() {
-    if (helpModal.hidden === false) return;
+    if (!helpModal.hidden) return;
     // One dialog at a time: the summary, the trainer details and Settings
     // own the screen first; while they are open the trigger is inert anyway.
     if (!summaryModal.hidden || !trainerModal.hidden || !modal.hidden) return;
     helpOpener = document.activeElement;
     setDevices(false, false);
+    if (rideToolsOpen()) setRideTools(false, false);
     closeSuggestions();
     helpModal.hidden = false;
     helpModal.classList.add('is-active');
@@ -2809,13 +2810,19 @@
     helpModal.hidden = true;
     helpModal.classList.remove('is-active');
     pageShell.forEach(function (el) { el.inert = false; });
-    const opener = helpOpener;
-    helpOpener = null;
-    if (opener && opener.isConnected && opener.focus) opener.focus();
-    else if (document.activeElement === document.body) {
-      const button = $('#shortcuts-help');
-      if (button) button.focus();
+    // Walk to a focusable control: the opener may have been disabled or
+    // hidden while the dialog was open.
+    const candidates = [helpOpener, $('#shortcuts-help')];
+    let target = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (el && el.isConnected && !el.disabled && !el.hidden && typeof el.focus === 'function') {
+        target = el;
+        break;
+      }
     }
+    helpOpener = null;
+    if (target) target.focus();
   }
 
   helpModal.addEventListener('keydown', trapTab);
@@ -2903,9 +2910,9 @@
 
   document.addEventListener('keydown', function (event) {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    // A question mark needs Shift on every layout; no other shortcut takes
-    // a modifier at all.
-    if (event.shiftKey && event.key !== '?') return;
+    // A question mark needs Shift on every layout, and the dialog names the
+    // help key H; no other shortcut takes a modifier at all.
+    if (event.shiftKey && event.key !== '?' && event.key !== 'H') return;
     if (event.repeat || event.isComposing) return;
     const key = event.key;
     let name = null;
