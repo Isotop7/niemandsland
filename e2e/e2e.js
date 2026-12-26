@@ -1900,9 +1900,19 @@ async function run() {
   for (const vp of [{ name: 'laptop', width: 1366, height: 650 }, { name: 'tablet', width: 768, height: 1024 }, { name: 'mobile', width: 375, height: 812 }, { name: 'nexus4', width: 384, height: 640 }, { name: 'nexus4-landscape', width: 640, height: 384 }, { name: 'phone-landscape', width: 812, height: 375 }]) {
     console.log('== ' + vp.name);
     await page.setViewportSize({ width: vp.width, height: vp.height });
+    // A reload must not inherit a scroll offset from the last step: only the
+    // page's own boot may move it.
+    await page.evaluate(function () { window.scrollTo(0, 0); });
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
+    const top = await page.evaluate(function () { return Math.round(window.scrollY); });
+    check(top === 0, vp.name + ': loading the active route leaves the page at the top, scrollY=' + top);
     await openDevices(page);
+    const panel = await page.evaluate(function () {
+      const r = document.querySelector('#devices-panel').getBoundingClientRect();
+      return { left: Math.round(r.left), right: Math.round(r.right), width: window.innerWidth };
+    });
+    check(panel.left >= 0 && panel.right <= panel.width + 1, vp.name + ': the devices panel stays inside the viewport ' + JSON.stringify(panel));
     await page.click('#dev-trainer button[data-action="connect"]');
     await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
     await page.click('#dev-hr button[data-action="connect"]');
