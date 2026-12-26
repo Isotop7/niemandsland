@@ -715,12 +715,87 @@ body {
   color: var(--nl-orange);
 }
 
-.devices {
+/* One Devices button carries the six device rows. The panel opens under it
+   and overlays the page, so the header stays one row with full action labels
+   from 1024 up. */
+.devices-menu {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.devices-toggle {
+  gap: 6px;
+}
+
+.devices-count {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--nl-text-muted);
+}
+
+.devices-menu[data-state="on"] > .devices-toggle {
+  border-color: color-mix(in srgb, var(--nl-green) 45%, var(--nl-border));
+}
+
+.devices-menu[data-state="on"] > .devices-toggle .devices-toggle-icon {
+  color: var(--nl-green);
+}
+
+.devices-menu[data-state="sleeping"] > .devices-toggle {
+  border-color: color-mix(in srgb, var(--nl-warn) 35%, var(--nl-border));
+}
+
+.devices-menu[data-state="sleeping"] > .devices-toggle .devices-toggle-icon {
+  color: var(--nl-warn);
+}
+
+.devices-menu[data-state="error"] > .devices-toggle {
+  border-color: color-mix(in srgb, var(--nl-red) 55%, var(--nl-border));
+  color: var(--nl-red-text);
+}
+
+.devices-menu[data-state="error"] > .devices-toggle .devices-toggle-icon {
+  color: var(--nl-red);
+}
+
+.devices-menu .devices {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 50;
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: max-content;
+  min-width: 280px;
+  max-width: min(360px, calc(100vw - 24px));
+  padding: 8px;
+  background: var(--nl-surface);
+  border: 1px solid var(--nl-border-strong);
+  border-radius: 12px;
+  box-shadow: var(--nl-shadow);
+}
+
+/* The display above must not beat the hidden attribute. */
+.devices-menu .devices[hidden] {
+  display: none;
+}
+
+/* Rows in the panel: the name button stays compact on the left, the state
+   text takes the remaining width. Every state shows its text; the old
+   six-chip row hid it on the desk, which buried connection errors. */
+.devices-menu .device {
+  display: flex;
+  width: 100%;
+  border-radius: 10px;
+}
+
+.devices-menu .device-state {
   flex: 1 1 auto;
   min-width: 0;
+  max-width: none;
+  text-align: right;
 }
 
 .device {
@@ -743,13 +818,6 @@ body {
 .device-name {
   font-size: 14px;
   font-weight: 600;
-}
-
-/* The connect button is labelled by the device name; the action word only
-   appears where the name is hidden (phones, below). The aria-label always
-   carries the full "Connect/Disconnect <device>" name. */
-.device-action {
-  display: none;
 }
 
 .device-state {
@@ -844,14 +912,13 @@ body {
   gap: 8px;
 }
 
-/* Below 1366 the topbar runs out of room once the six device chips and the
-   actions share one row, so the actions drop their labels and keep their
-   icons (plus aria-label) until there is space again. */
+/* On stacked pages the actions drop their labels and keep their icons (plus
+   aria-label); from 1024 up the Devices button leaves room for the labels. */
 .topbar-action-icon {
   display: none;
 }
 
-@media (max-width: 1365px) {
+@media (max-width: 1023px) {
   .topbar-actions .topbar-label {
     display: none;
   }
@@ -3006,19 +3073,13 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
     order: 2;
   }
 
-  .devices {
+  .devices-menu {
     order: 3;
-    flex: 1 1 100%;
-    gap: 6px;
   }
 
   .device {
     gap: 6px;
     padding-left: 10px;
-  }
-
-  .device[data-state="off"] .device-state {
-    display: none;
   }
 
   .device .button.is-small {
@@ -3062,21 +3123,8 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
     order: 2;
   }
 
-  .devices {
+  .devices-menu {
     order: 3;
-    flex: 1 1 100%;
-  }
-}
-
-/* Phones: the chip drops the device name and the connect button shows the
-   action word instead; the aria-label keeps the full accessible name. */
-@media (max-width: 699px) {
-  .device-name {
-    display: none;
-  }
-
-  .device-action {
-    display: inline;
   }
 }
 
@@ -3131,9 +3179,9 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
     min-height: 44px;
   }
 
-  /* A phone on the bars, ride active: the device chips give up their
+  /* A phone on the bars, ride active: the devices button gives up its
      row so the metrics and the chart get the height. */
-  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .devices {
+  body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) .devices-menu {
     display: none;
   }
 }
@@ -3931,9 +3979,9 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 }
 
 /* The history page has its own document flow, not the fixed desk. */
-body[data-history="on"] .devices,
-body[data-ride-page="on"] .devices,
-body[data-verify-page="on"] .devices {
+body[data-history="on"] .devices-menu,
+body[data-ride-page="on"] .devices-menu,
+body[data-verify-page="on"] .devices-menu {
   display: none;
 }
 

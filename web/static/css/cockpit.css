@@ -269,9 +269,21 @@ body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data
     padding: 4px 12px;
   }
 
-  /* Full chips in the drawer, even on a narrow desktop or a short window. */
-  body[data-ride-tools="on"] .topbar .devices {
+  /* Full rows in the drawer, even on a narrow desktop or a short window: the
+     Devices menu takes its own row and the open panel joins the drawer flow,
+     so the drawer grows instead of clipping an absolute child. */
+  body[data-ride-tools="on"] .topbar .devices-menu {
     display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    flex: 1 1 100%;
+    order: 3;
+  }
+
+  body[data-ride-tools="on"] .topbar .devices {
+    position: static;
+    margin-top: 6px;
+    box-shadow: none;
   }
 
   body:is([data-ride="running"], [data-ride="paused"], [data-ride="saving"], [data-ride="finished"]) #ride-tools {

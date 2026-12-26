@@ -23,23 +23,8 @@
     min-height: 0;
   }
 
-  /* The desk is a planning screen, not a status board: the chips drop the
-     connection state and keep their names as the button label, so six of
-     them, the two Click pucks included, stay on one row with the brand and
-     the actions. */
-  body[data-ride="idle"] .device-state {
-    display: none;
-  }
-
-  body[data-ride="idle"] .devices {
-    gap: 6px;
-  }
-
-  body[data-ride="idle"] .device {
-    gap: 6px;
-    padding-left: 10px;
-  }
-
+  /* The device rows live in the Devices popover, which shows every state at
+     desktop widths too; the header only carries the Devices button. */
   body[data-ride="idle"] .page {
     height: 100%;
     min-height: 0;
