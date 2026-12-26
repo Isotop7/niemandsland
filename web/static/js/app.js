@@ -1405,6 +1405,7 @@
       if (box && box.children.length) dismissSuggestions();
     }
     syncSummary(s);
+    if (!trainerModal.hidden) renderTrainerPanel();
   }
 
   // Live values only change while a ride runs or a sensor streams. With no
@@ -2233,6 +2234,11 @@
       dismissSummary();
       return;
     }
+    if (!trainerModal.hidden) {
+      event.preventDefault();
+      closeTrainerDetails();
+      return;
+    }
     // A place list or dialog sits above a desk sheet; close that first.
     const settingsWasOpen = !modal.hidden;
     closeSuggestions();
@@ -2623,6 +2629,151 @@
     toast('Ride discarded.');
   });
 
+  // --- trainer details dialog ----------------------------------------------
+
+  // Everything shown here is already on the client: the GATT reads from the
+  // connect step, the FTMS feature and range characteristics, the control
+  // state and the spin-down result in localStorage. Both BLE stacks (the
+  // browser one and the server mirror) fill the same fields, so this dialog
+  // has no server route and no mode switch.
+  const trainerModal = $('#trainer-modal');
+  const trainerCard = $('.modal-card', trainerModal);
+  const trainerEmpty = $('#trainer-empty');
+  const trainerFacts = $('#trainer-facts');
+  let trainerOpener = null;
+
+  function setTrainerFact(name, text) {
+    const row = $('[data-trainer-row="' + name + '"]', trainerFacts);
+    if (!row) return;
+    row.hidden = !text;
+    if (text) $('dd', row).textContent = text;
+  }
+
+  function featureList(features, group) {
+    const flags = features && features[group];
+    if (!flags) return '';
+    return Object.keys(flags).filter(function (k) { return flags[k]; }).join(', ');
+  }
+
+  function trimmedNum(v) {
+    return String(Math.round(v * 100) / 100);
+  }
+
+  function rangeText(range, unit) {
+    if (!range || !Number.isFinite(range.min) || !Number.isFinite(range.max)) return '';
+    const suffix = unit ? ' ' + unit : '';
+    let text = trimmedNum(range.min) + ' – ' + trimmedNum(range.max) + suffix;
+    if (Number.isFinite(range.inc) && range.inc > 0) text += ' · step ' + trimmedNum(range.inc) + suffix;
+    return text;
+  }
+
+  function trainerStateText(d) {
+    switch (d.state) {
+      case 'on':
+        return 'connected';
+      case 'connecting':
+        return d.detail || 'connecting…';
+      case 'sleeping':
+        return d.detail || 'asleep — press a button to wake';
+      case 'error':
+        return d.error || d.detail || 'connection problem';
+      default:
+        return 'not connected';
+    }
+  }
+
+  function trainerSpinDownText(name) {
+    if (!name) return '';
+    const record = loadCalibrationRecords().byTrainer[name];
+    if (!record || !record.at) return '';
+    const when = new Date(record.at);
+    const date = isNaN(when.getTime())
+      ? ''
+      : when.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+    let text = record.result === 'success' ? 'passed' : record.result === 'failure' ? 'failed' : record.result;
+    if (record.detail) text += ' · ' + record.detail;
+    if (date) text += ' · ' + date;
+    return text;
+  }
+
+  function renderTrainerPanel() {
+    const d = BLE.devices && BLE.devices.trainer;
+    if (!d) return;
+    if (d.state !== 'on') {
+      trainerFacts.hidden = true;
+      trainerEmpty.hidden = false;
+      const detail = d.state === 'error'
+        ? (d.error || d.detail || '')
+        : d.state === 'connecting' ? (d.detail || '') : '';
+      trainerEmpty.textContent = 'No trainer connected.' + (detail ? ' ' + detail : '');
+      return;
+    }
+    const info = d.info || {};
+    const ranges = d.ranges || {};
+    const features = d.features || null;
+    const s = Ride.getState();
+    const name = d.device && d.device.name ? d.device.name : '';
+    trainerEmpty.hidden = true;
+    trainerFacts.hidden = false;
+    setTrainerFact('connection', trainerStateText(d));
+    setTrainerFact('device', name);
+    setTrainerFact('manufacturer', info.manufacturer || '');
+    setTrainerFact('model', info.model || '');
+    setTrainerFact('firmware', info.firmware || '');
+    setTrainerFact('battery', typeof info.battery === 'number' ? info.battery + ' %' : '');
+    setTrainerFact('targets', featureList(features, 'target'));
+    setTrainerFact('machine', featureList(features, 'machine'));
+    setTrainerFact('power', rangeText(ranges.power, 'W'));
+    setTrainerFact('inclination', rangeText(ranges.inclination, '%'));
+    setTrainerFact('resistance', rangeText(ranges.resistance, ''));
+    const speed = ranges.speed;
+    if (speed && Number.isFinite(speed.min) && Number.isFinite(speed.max)) {
+      setTrainerFact('speed', rangeText({
+        min: asTrainerSpeed(speed.min),
+        max: asTrainerSpeed(speed.max),
+        inc: Number.isFinite(speed.inc) ? asTrainerSpeed(speed.inc) : NaN,
+      }, unitLabel('speed')));
+    } else {
+      setTrainerFact('speed', '');
+    }
+    let control = statusParts.control || (BLE.control.hasControl() ? 'control held' : 'no control');
+    if (s.controlError) control += ' · ' + s.controlError;
+    setTrainerFact('control', control);
+    setTrainerFact('spindown', trainerSpinDownText(name));
+  }
+
+  function openTrainerDetails() {
+    if (summaryModal && !summaryModal.hidden) return;
+    // The popover closes under the dialog; focus returns to the Devices
+    // button, which stays visible, not to a row inside the hidden panel.
+    trainerOpener = devicesMenu.contains(document.activeElement) ? devicesToggle : document.activeElement;
+    setDevices(false, false);
+    closeSuggestions();
+    renderTrainerPanel();
+    trainerModal.hidden = false;
+    trainerModal.classList.add('is-active');
+    pageShell.forEach(function (el) { el.inert = true; });
+    trainerCard.focus();
+  }
+
+  function closeTrainerDetails() {
+    if (trainerModal.hidden) return;
+    trainerModal.hidden = true;
+    trainerModal.classList.remove('is-active');
+    pageShell.forEach(function (el) { el.inert = false; });
+    if (trainerOpener && trainerOpener.focus) trainerOpener.focus();
+  }
+
+  trainerModal.addEventListener('keydown', trapTab);
+
+  document.addEventListener('click', function (event) {
+    if (event.target.closest('[data-action="trainer-details"]')) {
+      openTrainerDetails();
+      return;
+    }
+    if (event.target.closest('[data-action="close-trainer"]')) closeTrainerDetails();
+  });
+
   // --- keyboard shortcuts and fullscreen -----------------------------------
 
   // Keys drive the cockpit from across the room. They never fire while the
@@ -2635,6 +2786,7 @@
 
   function modalLayerOpen() {
     if (!modal.hidden) return true;
+    if (!trainerModal.hidden) return true;
     return !!(summaryModal && !summaryModal.hidden);
   }
 

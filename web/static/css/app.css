@@ -573,6 +573,41 @@ body {
   background: var(--nl-surface);
 }
 
+/* --- trainer details ------------------------------------------------------ */
+
+.trainer-facts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.trainer-facts[hidden] {
+  display: none;
+}
+
+.trainer-fact {
+  display: grid;
+  grid-template-columns: minmax(120px, 150px) minmax(0, 1fr);
+  gap: 4px 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--nl-border);
+}
+
+.trainer-fact:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.trainer-fact dt {
+  color: var(--nl-text-muted);
+  font-size: 13px;
+}
+
+.trainer-fact dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
 /* Server-mode device picker (serverble.js): the scan result list. */
 .ble-picker-list {
   display: flex;
@@ -796,6 +831,18 @@ body {
   min-width: 0;
   max-width: none;
   text-align: right;
+}
+
+/* The trainer facts dialog sits behind this footer button, so the popover
+   keeps its six rows and one clear way into the details. */
+.devices-footer {
+  border-top: 1px solid var(--nl-border);
+  padding-top: 6px;
+}
+
+.devices-details {
+  width: 100%;
+  justify-content: flex-start;
 }
 
 .device {
