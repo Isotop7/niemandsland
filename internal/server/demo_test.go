@@ -48,7 +48,7 @@ func TestDemoIndex(t *testing.T) {
 		`<script src="/static/js/demo-mock.js" defer></script>`,
 		`<script src="/static/js/demo.js" defer></script>`,
 		`id="demo-banner"`,
-		`12 plans, 3 loop suggestions and 60 place searches a minute`,
+		`6/min route plans, 1/min loop suggestions, 30/min place searches`,
 		`data-demo-route="` + demo.SampleID + `"`,
 		demo.SampleName,
 	} {

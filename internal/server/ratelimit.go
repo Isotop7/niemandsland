@@ -16,12 +16,12 @@ import (
 // Loop suggestions are the strictest because one request fans out into up to
 // six BRouter calls.
 const (
-	demoGeocodePerMinute = 60
-	demoGeocodeBurst     = 20
-	demoPlanPerMinute    = 12
-	demoPlanBurst        = 4
-	demoSuggestPerMinute = 3
-	demoSuggestBurst     = 2
+	demoGeocodePerMinute = 30
+	demoGeocodeBurst     = 10
+	demoPlanPerMinute    = 6
+	demoPlanBurst        = 2
+	demoSuggestPerMinute = 1
+	demoSuggestBurst     = 1
 )
 
 // rateLimiter is a per-key token bucket. A key starts with burst tokens and
@@ -90,15 +90,15 @@ func (l *rateLimiter) sweep(now time.Time) {
 // demo rate limit, so the rider does not read it as the public services being
 // down.
 func demoPlanLimitNote() string {
-	return fmt.Sprintf("The demo allows %d route plans a minute. Try again in a moment, or pick the sample route from the saved routes.", demoPlanPerMinute)
+	return fmt.Sprintf("Demo route planning is limited to %d a minute. Try again in a moment, or pick the sample route from the saved routes.", demoPlanPerMinute)
 }
 
 func demoSuggestLimitNote() string {
-	return fmt.Sprintf("The demo allows %d loop suggestions a minute. Try again in a moment.", demoSuggestPerMinute)
+	return fmt.Sprintf("Demo loop suggestions are limited to %d a minute. Try again in a moment.", demoSuggestPerMinute)
 }
 
 func demoGeocodeLimitNote() string {
-	return fmt.Sprintf("The demo allows %d place searches a minute. Try again in a moment.", demoGeocodePerMinute)
+	return fmt.Sprintf("Demo place searches are limited to %d a minute. Try again in a moment.", demoGeocodePerMinute)
 }
 
 // clientIP returns the address a demo request counts against. Behind a

@@ -37,7 +37,7 @@ task build
 | `--cert-info` | `NL_CERT_INFO` | off | Ensure the certificate, print its fingerprint and exit |
 | `--allowed-hosts` | `NL_ALLOWED_HOSTS` | loopback only | Comma-separated Host names (optionally `host:port`) the app answers |
 | `--allow-private-brouter` | `NL_ALLOW_PRIVATE_BROUTER` | off | Allow BRouter URLs on localhost or private networks |
-| `--demo` | `NL_DEMO` | off | Serve the demo: simulated trainer, sample route and route planning limited per client address (12 plans, 3 loop suggestions and 60 place searches a minute), no hardware. Planning needs outbound HTTPS to BRouter and Photon. Uses `data-demo` unless `--data` is given, and refuses a directory that is not empty and not a demo directory |
+| `--demo` | `NL_DEMO` | off | Serve the demo: simulated trainer, sample route and route planning limited per client address (6 route plans, 1 loop suggestion and 30 place searches a minute), no hardware. Planning needs outbound HTTPS to BRouter and Photon. Uses `data-demo` unless `--data` is given, and refuses a directory that is not empty and not a demo directory |
 | `--ble` | `NL_BLE` | `browser` | Bluetooth mode: `browser` (Web Bluetooth in the page), `server` (the host's BlueZ adapter) or `auto` (server when the adapter answers and is powered, else browser) |
 | `--ble-adapter` | `NL_BLE_ADAPTER` | `hci0` | BlueZ adapter name for `--ble server` mode; list adapters with `bluetoothctl list` |
 
