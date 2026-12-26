@@ -2,10 +2,12 @@ package server
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -206,18 +208,155 @@ func TestBLEAutoFallsBackWhenProbeFails(t *testing.T) {
 	if app.bleMode != "browser" {
 		t.Errorf("bleMode = %q, want browser fallback", app.bleMode)
 	}
-	if app.bleErr == "" {
-		t.Error("bleErr empty after failed probe")
+	if !app.bleProbeFailed {
+		t.Error("bleProbeFailed false after failed probe")
 	}
 	var boot struct {
-		BLEMode  string `json:"bleMode"`
-		BLEError string `json:"bleError"`
+		BLEMode string `json:"bleMode"`
 	}
 	if err := json.Unmarshal([]byte(app.bootJSON(settings.Defaults())), &boot); err != nil {
 		t.Fatal(err)
 	}
-	if boot.BLEMode != "browser" || boot.BLEError == "" {
+	if boot.BLEMode != "browser" {
 		t.Errorf("boot = %+v", boot)
+	}
+}
+
+// newBLEAppWithLog builds the app with a captured log, for the tests that
+// check the operator still sees the full error while clients do not.
+func newBLEAppWithLog(t *testing.T, mode string, central blelink.Central) (*httptest.Server, *Server, *bytes.Buffer) {
+	t.Helper()
+	var logs bytes.Buffer
+	app, err := New(Config{
+		DataDir:    t.TempDir(),
+		BLE:        mode,
+		BLECentral: central,
+		Logger:     log.New(&logs, "", 0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = app.Close() })
+	srv := httptest.NewServer(app)
+	t.Cleanup(srv.Close)
+	return srv, app, &logs
+}
+
+// readBody drains a response body as text.
+func readBody(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	defer func() { _ = resp.Body.Close() }()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// The probe error names D-Bus sockets and paths; it belongs in the startup
+// log, not in the boot JSON, the page or a 409 (issue #103).
+func TestBLEProbeFailureKeepsReasonInLog(t *testing.T) {
+	const detail = "dial unix /run/dbus/system_bus_socket: connect: no such file or directory"
+	f := blelink.NewFake()
+	f.ProbeErr = errors.New(detail)
+	srv, app, logs := newBLEAppWithLog(t, "auto", f)
+
+	if boot := app.bootJSON(settings.Defaults()); strings.Contains(boot, detail) || strings.Contains(boot, "bleError") {
+		t.Errorf("boot JSON = %s", boot)
+	}
+
+	resp, err := srv.Client().Do(mustRequest(t, srv.URL+"/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := readBody(t, resp)
+	if strings.Contains(page, detail) || strings.Contains(page, "/run/dbus") {
+		t.Error("index page carries the probe error")
+	}
+
+	resp2 := postJSON(t, srv, "/ble/scan", map[string]any{"slot": "trainer"})
+	if resp2.StatusCode != http.StatusConflict {
+		t.Errorf("status = %d, want 409", resp2.StatusCode)
+	}
+	body := readBody(t, resp2)
+	if strings.Contains(body, detail) || strings.Contains(body, "/run/dbus") || strings.Contains(body, "dial unix") {
+		t.Errorf("409 body = %s", body)
+	}
+	if !strings.Contains(body, "unavailable") {
+		t.Errorf("409 body = %s, want the unavailable hint", body)
+	}
+
+	if !strings.Contains(logs.String(), detail) {
+		t.Errorf("log = %q, want the probe error", logs.String())
+	}
+}
+
+// A failed scan answers a fixed message; the BlueZ text goes to the log.
+func TestBLEScanFailureHidesTransportError(t *testing.T) {
+	const detail = "blelink: scan: org.bluez.Error.NotReady: /run/dbus/system_bus_socket missing"
+	f, _, _ := bleTrainerFake()
+	f.ScanErr = errors.New(detail)
+	srv, _, logs := newBLEAppWithLog(t, "server", f)
+
+	resp := postJSON(t, srv, "/ble/scan", map[string]any{"slot": "trainer", "seconds": 1})
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Errorf("status = %d, want 502", resp.StatusCode)
+	}
+	body := decodeBody[map[string]string](t, resp)
+	if body["error"] != "The scan failed." {
+		t.Errorf("error = %q", body["error"])
+	}
+	if !strings.Contains(logs.String(), detail) {
+		t.Errorf("log = %q, want the scan error", logs.String())
+	}
+}
+
+// Connect and control keep the session's rider-facing messages but never the
+// wrapped BlueZ error (issue #103).
+func TestBLEConnectAndControlHideTransportErrors(t *testing.T) {
+	const detail = "blelink: connect AA:BB:CC:DD:EE:FF: org.bluez.Error.Failed: /run/dbus/system_bus_socket"
+	f, _, cp := bleTrainerFake()
+	f.ConnectErr = errors.New(detail)
+	srv, _, logs := newBLEAppWithLog(t, "server", f)
+
+	resp := postJSON(t, srv, "/ble/connect", map[string]any{"slot": "trainer", "id": "AA:BB:CC:DD:EE:FF"})
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("connect status = %d, want 400", resp.StatusCode)
+	}
+	body := decodeBody[map[string]string](t, resp)
+	if body["error"] != "The device could not be connected." {
+		t.Errorf("connect error = %q", body["error"])
+	}
+	if strings.Contains(body["error"], "blelink") || strings.Contains(body["error"], "/run/dbus") {
+		t.Errorf("connect error leaks transport text: %q", body["error"])
+	}
+
+	// A working link whose control point write fails with a BlueZ error.
+	f.ConnectErr = nil
+	resp2 := postJSON(t, srv, "/ble/connect", map[string]any{"slot": "trainer", "id": "AA:BB:CC:DD:EE:FF"})
+	decodeBody[map[string]any](t, resp2)
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("connect status = %d", resp2.StatusCode)
+	}
+	cp.WriteErr = errors.New(detail)
+	resp3 := postJSON(t, srv, "/ble/control", map[string]any{"op": "setPower", "watts": 200})
+	if resp3.StatusCode != http.StatusBadRequest {
+		t.Errorf("control status = %d, want 400", resp3.StatusCode)
+	}
+	body3 := decodeBody[map[string]string](t, resp3)
+	if body3["error"] != "The trainer did not accept the command." {
+		t.Errorf("control error = %q", body3["error"])
+	}
+
+	// The session's own message still reaches the rider.
+	resp4 := postJSON(t, srv, "/ble/control", map[string]any{"op": "bogus"})
+	body4 := decodeBody[map[string]string](t, resp4)
+	if resp4.StatusCode != http.StatusBadRequest || body4["error"] != `Unknown control op "bogus".` {
+		t.Errorf("bogus op = %d %q", resp4.StatusCode, body4["error"])
+	}
+
+	if !strings.Contains(logs.String(), detail) {
+		t.Errorf("log = %q, want the transport error", logs.String())
 	}
 }
 

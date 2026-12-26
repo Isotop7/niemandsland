@@ -2,6 +2,7 @@ package ble
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -530,6 +531,30 @@ func TestConnectFailureReturnsError(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if state := slotState(s, "trainer"); state != StateError {
 		t.Errorf("state changed to %q after failed connect", state)
+	}
+}
+
+// A transport error (BlueZ, D-Bus) must not reach the device event; the
+// slot reports a fixed message while the returned error keeps the detail
+// for the server log (issue #103).
+func TestConnectFailureHidesTransportText(t *testing.T) {
+	const detail = "blelink: connect AA:BB:CC:DD:EE:FF: org.bluez.Error.Failed: /run/dbus/system_bus_socket"
+	f := blelink.NewFake()
+	f.ConnectErr = errors.New(detail)
+	s := newTestSession(f)
+	defer s.Close()
+	err := s.Connect("trainer", trainerID)
+	if err == nil || !strings.Contains(err.Error(), detail) {
+		t.Fatalf("Connect error = %v, want the transport text", err)
+	}
+	s.mu.Lock()
+	got := s.slots["trainer"].Error
+	s.mu.Unlock()
+	if strings.Contains(got, "blelink") || strings.Contains(got, "/run/dbus") {
+		t.Errorf("slot error = %q, leaks transport text", got)
+	}
+	if got != "The device could not be connected." {
+		t.Errorf("slot error = %q, want the fixed message", got)
 	}
 }
 

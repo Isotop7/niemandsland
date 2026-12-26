@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -30,17 +31,30 @@ var bleScanFilters = map[string]string{
 	"click-2": "",
 }
 
-// bleUnavailable answers the endpoints when server mode is off.
+// bleUnavailable answers the endpoints when server mode is off. The probe
+// error that put the app into browser mode names D-Bus sockets and paths; it
+// stays in the startup log, and every client gets a fixed message.
 func (s *Server) bleUnavailable(w http.ResponseWriter) bool {
 	if s.ble != nil {
 		return false
 	}
 	message := "Server Bluetooth mode is off; start the app with --ble server."
-	if s.bleErr != "" {
-		message = "Server Bluetooth mode is unavailable: " + s.bleErr
+	if s.bleProbeFailed {
+		message = "Server Bluetooth mode is unavailable; the adapter could not be reached."
 	}
 	writeJSONError(w, http.StatusConflict, message)
 	return true
+}
+
+// bleClientMessage returns the session's rider-facing text for a PublicError
+// and the fixed fallback for anything else. Transport errors (BlueZ, D-Bus)
+// are logged by the caller and never sent to the client.
+func bleClientMessage(err error, fallback string) string {
+	var pe *ble.PublicError
+	if errors.As(err, &pe) {
+		return sentence(pe.Error())
+	}
+	return fallback
 }
 
 // handleBLEEvents streams the session events as SSE. The snapshot comes
@@ -138,7 +152,8 @@ func (s *Server) handleBLEScan(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	devices, err := s.ble.Scan(ctx, filter)
 	if err != nil {
-		writeJSONError(w, http.StatusBadGateway, "The scan failed: "+err.Error())
+		s.log.Printf("ble scan %s: %v", req.Slot, err)
+		writeJSONError(w, http.StatusBadGateway, "The scan failed.")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"devices": devices})
@@ -166,7 +181,8 @@ func (s *Server) handleBLEConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.ble.Connect(req.Slot, req.ID); err != nil {
-		writeJSONError(w, http.StatusBadRequest, sentence(err.Error()))
+		s.log.Printf("ble connect %s %s: %v", req.Slot, req.ID, err)
+		writeJSONError(w, http.StatusBadRequest, bleClientMessage(err, "The device could not be connected."))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -227,7 +243,8 @@ func (s *Server) handleBLEControl(w http.ResponseWriter, r *http.Request) {
 		Cancel:    req.Cancel,
 	})
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, sentence(err.Error()))
+		s.log.Printf("ble control %s: %v", req.Op, err)
+		writeJSONError(w, http.StatusBadRequest, bleClientMessage(err, "The trainer did not accept the command."))
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

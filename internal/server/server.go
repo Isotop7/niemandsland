@@ -106,12 +106,15 @@ type Server struct {
 	serviceWorker []byte
 
 	// Server-side Bluetooth (issue #86). ble is nil in browser mode;
-	// bleMode is what the boot JSON tells the page to load.
-	ble     *ble.Session
-	bleMode string
-	bleErr  string
-	done    chan struct{}
-	closed  sync.Once
+	// bleMode is what the boot JSON tells the page to load. bleProbeFailed
+	// records that server mode was asked for and the adapter did not
+	// answer, so the 409 can say which of the two it is; the probe error
+	// itself (D-Bus paths) only goes to the log (issue #103).
+	ble            *ble.Session
+	bleMode        string
+	bleProbeFailed bool
+	done           chan struct{}
+	closed         sync.Once
 
 	// Demo rate limits, per client address, guarding the endpoints that call
 	// BRouter or Photon. All three are nil outside demo mode.
@@ -246,7 +249,7 @@ func New(cfg Config) (*Server, error) {
 		}
 		if err := central.Probe(); err != nil {
 			logger.Printf("ble: server mode unavailable, using browser mode: %v", err)
-			s.bleErr = err.Error()
+			s.bleProbeFailed = true
 		} else {
 			s.ble = ble.NewSession(central)
 			s.bleMode = "server"
@@ -582,8 +585,7 @@ func (s *Server) bootJSON(set settings.Settings) string {
 		FTPW      float64 `json:"ftpW"`
 		Units     string  `json:"units"`
 		BLEMode   string  `json:"bleMode"`
-		BLEError  string  `json:"bleError,omitempty"`
-	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.FTPW, unitsMode(set.Units), s.bleMode, s.bleErr})
+	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.FTPW, unitsMode(set.Units), s.bleMode})
 	if err != nil {
 		return "{}"
 	}
