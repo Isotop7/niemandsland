@@ -220,6 +220,32 @@
     </div>
   </div>
 
+  <div id="shortcuts-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" hidden>
+    <div class="modal-background" data-action="close-shortcuts"></div>
+    <div class="modal-card" role="document" tabindex="-1">
+      <header class="modal-card-head">
+        <h2 class="modal-card-title" id="shortcuts-title">Keyboard shortcuts</h2>
+        <button type="button" class="button is-small" data-action="close-shortcuts" aria-label="Close keyboard shortcuts">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
+      </header>
+      <section class="modal-card-body">
+        <p class="hint">While a ride is running or paused. Keys are ignored while typing and while a dialog or the devices drawer is open.</p>
+        <ul class="shortcut-list" id="shortcut-list">
+          <li data-shortcut="Space"><kbd>Space</kbd><span>Pause or resume the ride</span></li>
+          <li data-shortcut="ArrowUp"><kbd>↑</kbd><span>Power +10 W</span></li>
+          <li data-shortcut="ArrowDown"><kbd>↓</kbd><span>Power −10 W</span></li>
+          <li data-shortcut="F"><kbd>F</kbd><span>Toggle fullscreen</span></li>
+          <li data-shortcut="L"><kbd>L</kbd><span>Start a new lap</span></li>
+          <li data-shortcut="E"><kbd>E</kbd><span>Finish the ride and open the summary</span></li>
+          <li data-shortcut="?"><kbd>?</kbd><span>Show this list</span></li>
+          <li data-shortcut="H"><kbd>H</kbd><span>Show this list</span></li>
+        </ul>
+        <p class="hint">Escape closes a dialog. After E the summary returns to the paused ride with Escape or Keep riding.</p>
+      </section>
+    </div>
+  </div>
+
   <div id="ride-summary-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="ride-summary-title" hidden>
     <div class="modal-background" data-action="ride-summary-dismiss"></div>
     <div class="modal-card" role="document" tabindex="-1">

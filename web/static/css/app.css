@@ -573,6 +573,37 @@ body {
   background: var(--nl-surface);
 }
 
+/* --- shortcut help -------------------------------------------------------- */
+
+.shortcut-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shortcut-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.shortcut-list kbd {
+  display: inline-block;
+  min-width: 44px;
+  padding: 1px 5px;
+  border: 1px solid var(--nl-border);
+  border-radius: 4px;
+  background: var(--nl-surface-2);
+  color: var(--nl-text);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-align: center;
+}
+
 /* --- trainer details ------------------------------------------------------ */
 
 .trainer-facts {
@@ -1200,6 +1231,16 @@ body[data-source="reference"] .source-chip::before {
 
 #ride-tools {
   display: none;
+}
+
+/* The shortcut help trigger stays in every layout: the key line hides in
+   short windows and on touch screens there is no keyboard at all. */
+#shortcuts-help {
+  display: inline-flex;
+  min-width: 44px;
+  padding-inline: 0;
+  justify-content: center;
+  font-weight: 700;
 }
 
 /* Keyboard shortcuts belong to the cockpit; the idle desk keeps pointer

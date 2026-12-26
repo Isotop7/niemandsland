@@ -1374,6 +1374,47 @@ async function run() {
   await page.keyboard.press('f');
   check(await page.evaluate(function () { return window.__fsCalls; }) === 1, 'F asks the browser for fullscreen');
   await page.evaluate(function () { delete document.documentElement.requestFullscreen; });
+  // Shortcut help dialog: ? and h open it, the ? button in the Control head
+  // opens it for touch, the list matches the handler and Escape returns focus.
+  const handlerKeys = (function () {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'web', 'static', 'js', 'app.js'), 'utf8');
+    const block = src.match(/const SHORTCUT_KEYS = \[([\s\S]*?)\n {2}\];/);
+    if (!block) return [];
+    return Array.from(block[1].matchAll(/\['([^']+)',/g), function (m) { return m[1]; });
+  })();
+  check(await page.locator('#shortcuts-help').isVisible(), 'the Control head has a shortcut help button');
+  await page.keyboard.press('?');
+  check(await page.locator('#shortcuts-modal').isVisible(), '? opens the shortcut dialog');
+  const dialogKeys = await page.$$eval('#shortcut-list [data-shortcut]', function (els) {
+    return els.map(function (el) { return el.dataset.shortcut; });
+  });
+  check(handlerKeys.length > 0 && handlerKeys.slice().sort().join(',') === dialogKeys.slice().sort().join(','),
+    'the dialog lists every key the handler implements: ' + dialogKeys.join(',') + ' vs ' + handlerKeys.join(','));
+  check(await page.evaluate(function () { return document.querySelector('#main').inert; }),
+    'the page behind the shortcut dialog is inert');
+  const lapsBeforeHelp = await page.locator('[data-metric="lapCount"]').textContent();
+  await page.keyboard.press('l');
+  check(await page.locator('[data-metric="lapCount"]').textContent() === lapsBeforeHelp,
+    'shortcuts stay silent while the shortcut dialog is open');
+  await page.keyboard.press('Escape');
+  check(await page.locator('#shortcuts-modal').isHidden(), 'Escape closes the shortcut dialog');
+  await page.click('#shortcuts-help');
+  check(await page.locator('#shortcuts-modal').isVisible(), 'the Control head button opens the shortcut dialog');
+  await page.keyboard.press('Escape');
+  check(await page.evaluate(function () { return document.activeElement && document.activeElement.id; }) === 'shortcuts-help',
+    'Escape returns focus to the shortcut help button');
+  await page.evaluate(function () {
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  });
+  await page.keyboard.press('h');
+  check(await page.locator('#shortcuts-modal').isVisible(), 'h opens the shortcut dialog');
+  await page.keyboard.press('Escape');
+  check(await page.locator('#shortcuts-modal').isHidden(), 'Escape closes the dialog opened with h');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  check(await page.locator('#btn-start').isDisabled(), 'shortcuts still work after the dialog closes');
+  await page.keyboard.press('Space');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
   await page.keyboard.press('e');
   await openSummary(page, 'Ride finished');
   check(await page.evaluate(function () { return document.body.dataset.ride; }) === 'finished', 'E ends the ride like Finish');

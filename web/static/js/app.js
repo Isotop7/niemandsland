@@ -2241,6 +2241,11 @@
       closeTrainerDetails();
       return;
     }
+    if (!helpModal.hidden) {
+      event.preventDefault();
+      closeShortcuts();
+      return;
+    }
     // A place list or dialog sits above a desk sheet; close that first.
     const settingsWasOpen = !modal.hidden;
     closeSuggestions();
@@ -2522,6 +2527,7 @@
     if (!sum) return;
     summaryOpener = document.activeElement;
     closeSettings();
+    closeShortcuts();
     summaryTitle.textContent = sum.reason === 'route' ? 'Route complete'
       : sum.reason === 'profile' || sum.reason === 'workout' ? 'Workout complete' : 'Ride finished';
     summaryName.textContent = sum.name;
@@ -2776,6 +2782,52 @@
     if (event.target.closest('[data-action="close-trainer"]')) closeTrainerDetails();
   });
 
+  // --- shortcut help dialog ------------------------------------------------
+
+  // The dialog lists the keys of the shortcut handler below. The list lives
+  // in the template as plain text; the e2e compares it with SHORTCUT_KEYS.
+  const helpModal = $('#shortcuts-modal');
+  const helpCard = $('.modal-card', helpModal);
+  let helpOpener = null;
+
+  function openShortcuts() {
+    if (helpModal.hidden === false) return;
+    // One dialog at a time: the summary, the trainer details and Settings
+    // own the screen first; while they are open the trigger is inert anyway.
+    if (!summaryModal.hidden || !trainerModal.hidden || !modal.hidden) return;
+    helpOpener = document.activeElement;
+    setDevices(false, false);
+    closeSuggestions();
+    helpModal.hidden = false;
+    helpModal.classList.add('is-active');
+    pageShell.forEach(function (el) { el.inert = true; });
+    helpCard.focus();
+  }
+
+  function closeShortcuts() {
+    if (helpModal.hidden) return;
+    helpModal.hidden = true;
+    helpModal.classList.remove('is-active');
+    pageShell.forEach(function (el) { el.inert = false; });
+    const opener = helpOpener;
+    helpOpener = null;
+    if (opener && opener.isConnected && opener.focus) opener.focus();
+    else if (document.activeElement === document.body) {
+      const button = $('#shortcuts-help');
+      if (button) button.focus();
+    }
+  }
+
+  helpModal.addEventListener('keydown', trapTab);
+
+  document.addEventListener('click', function (event) {
+    if (event.target.closest('[data-action="open-shortcuts"]')) {
+      openShortcuts();
+      return;
+    }
+    if (event.target.closest('[data-action="close-shortcuts"]')) closeShortcuts();
+  });
+
   // --- keyboard shortcuts and fullscreen -----------------------------------
 
   // Keys drive the cockpit from across the room. They never fire while the
@@ -2789,6 +2841,7 @@
   function modalLayerOpen() {
     if (!modal.hidden) return true;
     if (!trainerModal.hidden) return true;
+    if (!helpModal.hidden) return true;
     return !!(summaryModal && !summaryModal.hidden);
   }
 
@@ -2834,21 +2887,41 @@
     }
   }
 
+  // Every key the handler acts on: the label names the row in the shortcut
+  // dialog (#shortcut-list), the test tells whether a key event is that key.
+  // The e2e reads this table and compares it with the dialog.
+  const SHORTCUT_KEYS = [
+    ['Space', function (k) { return k === ' ' || k === 'Spacebar'; }],
+    ['ArrowUp', function (k) { return k === 'ArrowUp'; }],
+    ['ArrowDown', function (k) { return k === 'ArrowDown'; }],
+    ['F', function (k) { return k === 'f' || k === 'F'; }],
+    ['L', function (k) { return k === 'l' || k === 'L'; }],
+    ['E', function (k) { return k === 'e' || k === 'E'; }],
+    ['?', function (k) { return k === '?'; }],
+    ['H', function (k) { return k === 'h' || k === 'H'; }],
+  ];
+
   document.addEventListener('keydown', function (event) {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    // A question mark needs Shift on every layout; no other shortcut takes
+    // a modifier at all.
+    if (event.shiftKey && event.key !== '?') return;
     if (event.repeat || event.isComposing) return;
     const key = event.key;
-    const isSpace = key === ' ' || key === 'Spacebar';
-    const isUp = key === 'ArrowUp';
-    const isDown = key === 'ArrowDown';
-    const isF = key === 'f' || key === 'F';
-    const isE = key === 'e' || key === 'E';
-    const isL = key === 'l' || key === 'L';
-    if (!isSpace && !isUp && !isDown && !isF && !isE && !isL) return;
+    let name = null;
+    for (let i = 0; i < SHORTCUT_KEYS.length; i++) {
+      if (SHORTCUT_KEYS[i][1](key)) {
+        name = SHORTCUT_KEYS[i][0];
+        break;
+      }
+    }
+    if (!name) return;
     if (!shortcutsLiveRide()) return;
+    // An open dialog or the devices drawer owns the keyboard; the help
+    // dialog closes with its own Escape handler.
     if (modalLayerOpen() || rideToolsOpen()) return;
     if (typingTarget(event.target) || typingTarget(document.activeElement)) return;
-    if (isSpace) {
+    if (name === 'Space') {
       // Space belongs to a focused control (Finish, Pause, a tab or a link);
       // let its native activation run instead of hijacking it as pause.
       if (interactiveTarget(event.target) || interactiveTarget(document.activeElement)) return;
@@ -2856,26 +2929,31 @@
       togglePauseByKey();
       return;
     }
-    if (isUp || isDown) {
+    if (name === 'ArrowUp' || name === 'ArrowDown') {
       event.preventDefault();
-      nudgePower(isUp ? 10 : -10);
+      nudgePower(name === 'ArrowUp' ? 10 : -10);
       return;
     }
-    if (isF) {
+    if (name === 'F') {
       event.preventDefault();
       toggleFullscreen();
       return;
     }
-    if (isL) {
+    if (name === 'L') {
       event.preventDefault();
       takeLap();
       return;
     }
-    if (isE) {
+    if (name === 'E') {
       event.preventDefault();
       // The summary dialog asks whether to save; nothing is saved here.
       Ride.finish('manual');
       render();
+      return;
+    }
+    if (name === '?' || name === 'H') {
+      event.preventDefault();
+      openShortcuts();
     }
   });
 
