@@ -1727,7 +1727,9 @@
     updateEstimate();
     RouteMap.setRoute(profile);
     // A route picked from the saved-routes sheet gets out of its own way.
-    closeSheet($('#routes-sheet'), true);
+    // Below 1024 the sheet is inline and its summary sits far down the
+    // page, so focusing it would scroll the header out of view.
+    closeSheet($('#routes-sheet'), deskMQ.matches);
     try {
       localStorage.setItem(ACTIVE_ROUTE_KEY, profile.id);
     } catch (err) {

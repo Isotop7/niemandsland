@@ -2,6 +2,7 @@ package geo
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -172,6 +173,63 @@ func TestBRouterErrors(t *testing.T) {
 				t.Errorf("error = %q, want it to mention %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// BRouter kills a request when its worker pool is full; the retry succeeds.
+func TestBRouterRetriesWatchdogKill(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte("operation killed by thread-priority-watchdog after 0 seconds.\n"))
+			return
+		}
+		_, _ = w.Write([]byte(`{"features":[{"geometry":{"coordinates":[[8.68,49.41,114.0],[8.69,49.42,118.0]]},"properties":{"track-length":"1300"}}]}`))
+	}))
+	defer srv.Close()
+
+	b := &BRouter{BaseURL: srv.URL, Client: srv.Client()}
+	res, err := b.Route(context.Background(), twoPlaces(), "trekking")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 2 {
+		t.Errorf("calls = %d, want 2", got)
+	}
+	if res.Length != 1300 {
+		t.Errorf("length = %.0f, want 1300", res.Length)
+	}
+}
+
+// A busy instance must say so instead of leaking the watchdog text, and the
+// attempts stay bounded.
+func TestBRouterBusyAfterWatchdogKills(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte("operation killed by thread-priority-watchdog after 0 seconds.\n"))
+	}))
+	defer srv.Close()
+
+	b := &BRouter{BaseURL: srv.URL, Client: srv.Client()}
+	_, err := b.Route(context.Background(), twoPlaces(), "trekking")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	var busy *BusyError
+	if !errors.As(err, &busy) {
+		t.Fatalf("error = %q, want a *BusyError", err)
+	}
+	if !strings.Contains(err.Error(), "busy") || strings.Contains(err.Error(), "watchdog") {
+		t.Errorf("busy message = %q", err)
+	}
+	if busy.Unwrap() == nil || !strings.Contains(busy.Unwrap().Error(), "thread-priority-watchdog") {
+		t.Errorf("cause = %v, want the watchdog error kept for the log", busy.Unwrap())
+	}
+	if got := calls.Load(); got != brouterAttempts {
+		t.Errorf("calls = %d, want %d", got, brouterAttempts)
 	}
 }
 

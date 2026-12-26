@@ -3124,6 +3124,13 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
     order: 3;
   }
 
+  /* The toggle sits at the right edge of the header row, so the panel has to
+     open towards the left or it runs off the screen. */
+  .devices-menu .devices {
+    left: auto;
+    right: 0;
+  }
+
   .device {
     gap: 6px;
     padding-left: 10px;
