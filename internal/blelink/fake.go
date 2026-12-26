@@ -104,6 +104,14 @@ func (f *Fake) SetNewConn(fn func(id string) *FakeConn) {
 	f.mu.Unlock()
 }
 
+// SetConnectErr replaces the connect error under the lock, so a test can let
+// a later connect succeed while the session runs.
+func (f *Fake) SetConnectErr(err error) {
+	f.mu.Lock()
+	f.ConnectErr = err
+	f.mu.Unlock()
+}
+
 // FakeConn is a scripted connection.
 type FakeConn struct {
 	// Chars maps "serviceUUID/charUUID" to the characteristic.

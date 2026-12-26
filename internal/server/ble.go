@@ -46,15 +46,19 @@ func (s *Server) bleUnavailable(w http.ResponseWriter) bool {
 	return true
 }
 
-// bleClientMessage returns the session's rider-facing text for a PublicError
-// and the fixed fallback for anything else. Transport errors (BlueZ, D-Bus)
-// are logged by the caller and never sent to the client.
-func bleClientMessage(err error, fallback string) string {
+// bleErrorResponse answers a failed session call with the session's
+// rider-facing text for a PublicError and the fixed fallback otherwise. A
+// transport error (BlueZ, D-Bus) goes to the log; a PublicError is already a
+// plain sentence the client shows, and one that repeats every control step
+// would only flood the log.
+func (s *Server) bleErrorResponse(w http.ResponseWriter, op string, err error, fallback string) {
 	var pe *ble.PublicError
 	if errors.As(err, &pe) {
-		return sentence(pe.Error())
+		writeJSONError(w, http.StatusBadRequest, sentence(pe.Error()))
+		return
 	}
-	return fallback
+	s.log.Printf("ble %s: %v", op, err)
+	writeJSONError(w, http.StatusBadRequest, fallback)
 }
 
 // handleBLEEvents streams the session events as SSE. The snapshot comes
@@ -181,8 +185,7 @@ func (s *Server) handleBLEConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.ble.Connect(req.Slot, req.ID); err != nil {
-		s.log.Printf("ble connect %s %s: %v", req.Slot, req.ID, err)
-		writeJSONError(w, http.StatusBadRequest, bleClientMessage(err, "The device could not be connected."))
+		s.bleErrorResponse(w, "connect "+req.Slot+" "+req.ID, err, "The device could not be connected.")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -243,8 +246,7 @@ func (s *Server) handleBLEControl(w http.ResponseWriter, r *http.Request) {
 		Cancel:    req.Cancel,
 	})
 	if err != nil {
-		s.log.Printf("ble control %s: %v", req.Op, err)
-		writeJSONError(w, http.StatusBadRequest, bleClientMessage(err, "The trainer did not accept the command."))
+		s.bleErrorResponse(w, "control "+req.Op, err, "The trainer did not accept the command.")
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})

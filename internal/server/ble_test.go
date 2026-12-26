@@ -332,7 +332,7 @@ func TestBLEConnectAndControlHideTransportErrors(t *testing.T) {
 	}
 
 	// A working link whose control point write fails with a BlueZ error.
-	f.ConnectErr = nil
+	f.SetConnectErr(nil)
 	resp2 := postJSON(t, srv, "/ble/connect", map[string]any{"slot": "trainer", "id": "AA:BB:CC:DD:EE:FF"})
 	decodeBody[map[string]any](t, resp2)
 	if resp2.StatusCode != http.StatusOK {
@@ -348,11 +348,15 @@ func TestBLEConnectAndControlHideTransportErrors(t *testing.T) {
 		t.Errorf("control error = %q", body3["error"])
 	}
 
-	// The session's own message still reaches the rider.
+	// The session's own message still reaches the rider, and a rider-facing
+	// failure is not logged: only the transport error is.
 	resp4 := postJSON(t, srv, "/ble/control", map[string]any{"op": "bogus"})
 	body4 := decodeBody[map[string]string](t, resp4)
 	if resp4.StatusCode != http.StatusBadRequest || body4["error"] != `Unknown control op "bogus".` {
 		t.Errorf("bogus op = %d %q", resp4.StatusCode, body4["error"])
+	}
+	if strings.Contains(logs.String(), "ble control bogus") {
+		t.Errorf("log = %q, logs a rider-facing failure", logs.String())
 	}
 
 	if !strings.Contains(logs.String(), detail) {

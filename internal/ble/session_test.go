@@ -553,7 +553,7 @@ func TestConnectFailureHidesTransportText(t *testing.T) {
 	if strings.Contains(got, "blelink") || strings.Contains(got, "/run/dbus") {
 		t.Errorf("slot error = %q, leaks transport text", got)
 	}
-	if got != "The device could not be connected." {
+	if got != "The device connection failed." {
 		t.Errorf("slot error = %q, want the fixed message", got)
 	}
 }

@@ -558,7 +558,7 @@ func (s *Session) setControl(value bool, reason string) {
 // in full and the slot reports a fixed message, so the D-Bus text never
 // travels on the event stream to the page.
 func (s *Session) fail(d *Slot, err error) {
-	message := "The device could not be connected."
+	message := "The device connection failed."
 	var pe *PublicError
 	if errors.As(err, &pe) {
 		message = pe.Error()

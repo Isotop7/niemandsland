@@ -52,9 +52,24 @@ func (s *Session) writeNow(bytes []byte, label string, gen int) error {
 	res := <-resp
 	s.trace("control", "", nil, label+": "+res.resultName)
 	if !res.ok {
-		return publicErr("%s", res.resultName)
+		return publicErr("%s", publicControlText(res.resultName))
 	}
 	return nil
+}
+
+// publicControlText names an exchange outcome for the rider. The queue's own
+// markers (superseded, write failed, disconnected) read like protocol errors,
+// so they get a plain sentence; a trainer's FTMS result name stays as it is.
+func publicControlText(name string) string {
+	switch name {
+	case "superseded":
+		return "the trainer connection changed"
+	case "write failed":
+		return "the command could not be sent"
+	case "disconnected":
+		return "the trainer disconnected"
+	}
+	return name
 }
 
 // waitForResponse registers the open exchange and arms its timeout.
