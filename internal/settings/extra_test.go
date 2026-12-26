@@ -96,6 +96,36 @@ func TestLoadUnitsFallback(t *testing.T) {
 	}
 }
 
+func TestAutoPauseDefaultOffAndRoundTrip(t *testing.T) {
+	base := map[string]string{
+		"riderKg": "75", "bikeKg": "10", "maxGrade": "10",
+		"crr": "0.004", "estPowerW": "150", "brouterUrl": "https://brouter.de/brouter",
+	}
+	// A form without the checkbox (unchecked boxes submit nothing) turns it off.
+	s, errs := ParseForm(func(k string) string { return base[k] })
+	if len(errs) != 0 || s.AutoPause {
+		t.Errorf("missing checkbox: %+v, %v", s, errs)
+	}
+	if d := Defaults(); d.AutoPause {
+		t.Errorf("auto-pause default = true, want off")
+	}
+	// A checked box submits its value.
+	s, errs = ParseForm(func(k string) string {
+		if k == FieldAutoPause {
+			return "on"
+		}
+		return base[k]
+	})
+	if len(errs) != 0 || !s.AutoPause {
+		t.Errorf("checked checkbox: %+v, %v", s, errs)
+	}
+	// A stored file keeps the choice.
+	got, err := Decode([]byte(`{"riderKg":75,"bikeKg":10,"maxGrade":10,"crr":0.004,"estPowerW":150,"brouterUrl":"https://brouter.de/brouter","autoPause":true}`))
+	if err != nil || !got.AutoPause {
+		t.Errorf("stored autoPause: %+v, %v", got, err)
+	}
+}
+
 func TestLoadMarksCorruptWithSentinelAndKeepsFTP(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")

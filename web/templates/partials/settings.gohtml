@@ -111,6 +111,17 @@
     {{with .Errors.brouterUrl}}<p class="help is-danger" id="set-brouter-error">{{.}}</p>{{end}}
   </div>
 
+  <div class="field">
+    <label class="label" for="set-autopause">Auto-pause</label>
+    <div class="control">
+      <label class="checkbox">
+        <input id="set-autopause" name="autoPause" type="checkbox" value="on"{{if .Settings.AutoPause}} checked{{end}}>
+        Pause the ride when I stop pedalling
+      </label>
+    </div>
+    <p class="help">Off by default. Below 1 km/h, or with no speed reading and cadence 0, for 3 s the ride pauses like the Pause button; pedalling again resumes it. Rides played at reference power never pause themselves.</p>
+  </div>
+
   <div class="form-actions">
     {{if .Corrupt}}
     <button type="button" class="button is-danger" id="settings-reset" hx-post="/settings/reset"
