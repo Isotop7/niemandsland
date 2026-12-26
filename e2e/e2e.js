@@ -717,6 +717,15 @@ async function run() {
   await openDevices(page);
   check(await page.locator('#devices-panel').isVisible(), 'the Devices button opens the device rows');
   check(await page.locator('#dev-trainer .device-state').isVisible(), 'the desk shows the trainer state inside the panel');
+  await page.click('[data-action="trainer-details"]');
+  await page.waitForSelector('#trainer-modal.is-active');
+  check(await page.locator('#trainer-empty').isVisible(), 'trainer details show the empty state without a trainer');
+  check(await page.locator('#trainer-empty').textContent() === 'No trainer connected.', 'trainer details say no trainer is connected');
+  check(await page.locator('#trainer-facts').isHidden(), 'trainer facts stay hidden without a trainer');
+  await page.keyboard.press('Escape');
+  check(await page.locator('#trainer-modal').isHidden(), 'Escape closes the trainer details dialog');
+  check(await page.evaluate(function () { return document.activeElement && document.activeElement.id; }) === 'devices-toggle', 'focus returns to the Devices button');
+  await openDevices(page);
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; }, null, { timeout: 10000 });
   check(await page.locator('#dev-trainer .device-state').textContent() === 'VAN RYSEL D100', 'trainer shows its name');
@@ -741,6 +750,31 @@ async function run() {
   check(await page.locator('#dev-click-2 .device-state').textContent() === 'Zwift Click 2 · 64%', 'the second Click puck connects as its own slot');
   check(await page.locator('#devices-count').textContent() === '4/6', 'the Devices button counts the connected devices');
   check(await page.evaluate(function () { return document.querySelector('#devices-menu').dataset.state; }) === 'on', 'the Devices button takes the connected colour');
+  await page.click('[data-action="trainer-details"]');
+  await page.waitForSelector('#trainer-modal.is-active');
+  const facts = await page.evaluate(function () {
+    const out = {};
+    document.querySelectorAll('#trainer-facts [data-trainer-row]').forEach(function (row) {
+      out[row.dataset.trainerRow] = row.hidden ? null : row.querySelector('dd').textContent;
+    });
+    return out;
+  });
+  check(facts.connection === 'connected', 'trainer details show the connection: ' + JSON.stringify(facts.connection));
+  check(facts.device === 'VAN RYSEL D100', 'trainer details show the device name: ' + facts.device);
+  check(facts.manufacturer === 'Van Rysel', 'trainer details show the manufacturer: ' + facts.manufacturer);
+  check(facts.model === 'D100', 'trainer details show the model: ' + facts.model);
+  check(facts.firmware === '1.2.3', 'trainer details show the firmware: ' + facts.firmware);
+  check(facts.battery === null, 'trainer details hide the battery when no level was read: ' + facts.battery);
+  check(facts.targets === 'resistance target, power target, indoor bike simulation, spin down', 'trainer details list the supported targets: ' + facts.targets);
+  check(facts.machine === 'cadence, total distance, inclination, resistance level, expended energy, power measurement', 'trainer details list the machine data: ' + facts.machine);
+  check(facts.power === '0 – 2000 W · step 1 W', 'trainer details show the power range: ' + facts.power);
+  check(facts.inclination === '-10 – 10 % · step 0.1 %', 'trainer details show the inclination range: ' + facts.inclination);
+  check(facts.resistance === null && facts.speed === null, 'trainer details hide ranges the trainer does not advertise');
+  check(facts.control === 'control held', 'trainer details show the control state: ' + facts.control);
+  check(facts.spindown === null, 'trainer details hide the spin-down row before a calibration: ' + facts.spindown);
+  await page.keyboard.press('Escape');
+  check(await page.locator('#trainer-modal').isHidden(), 'Escape closes the trainer details dialog after connect');
+  check(await page.evaluate(function () { return document.activeElement && document.activeElement.id; }) === 'devices-toggle', 'focus returns to the Devices button after connect');
   await closeDevices(page);
   await page.evaluate(function () { window.__mock.click.press('plus'); window.__mock.clickDevices['click-2'].press('minus'); });
   await page.waitForFunction(function () { return document.querySelector('#click-readout').textContent.indexOf('press 2') >= 0; });
@@ -833,6 +867,12 @@ async function run() {
     'calibration success is remembered per trainer: ' + calibration.record);
   check(/^Last: success/.test(await page.locator('#calibration-last').textContent()), 'the control shows the last calibration');
   await page.click('#calibration > summary');
+  await openDevices(page);
+  await page.click('[data-action="trainer-details"]');
+  await page.waitForSelector('#trainer-modal.is-active');
+  const spinDown = await page.locator('[data-trainer-row="spindown"] dd').textContent();
+  check(/^passed · .* · .+/.test(spinDown), 'trainer details show the last spin-down result with its date: ' + spinDown);
+  await page.keyboard.press('Escape');
 
   console.log('== route planning');
   await page.click('#from-label');

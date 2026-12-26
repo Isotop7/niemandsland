@@ -132,6 +132,12 @@
             <button type="button" class="button is-small" data-action="connect" aria-label="Connect Zwift Click 2"><span class="device-name">Click 2</span></button>
             <span class="device-state">not connected</span>
           </div>
+          <div class="devices-footer">
+            <button type="button" class="button is-small devices-details" data-action="trainer-details"
+                    aria-haspopup="dialog" aria-controls="trainer-modal">
+              <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg><span>Trainer details</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -180,6 +186,37 @@
       <footer class="modal-card-foot settings-foot">
         <span class="settings-version" title="Version {{version}}">Niemandsland v{{version}}</span>
       </footer>
+    </div>
+  </div>
+
+  <div id="trainer-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="trainer-modal-title" hidden>
+    <div class="modal-background" data-action="close-trainer"></div>
+    <div class="modal-card" role="document" tabindex="-1">
+      <header class="modal-card-head">
+        <h2 class="modal-card-title" id="trainer-modal-title">Trainer</h2>
+        <button type="button" class="button is-small" data-action="close-trainer" aria-label="Close trainer details">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
+      </header>
+      <section class="modal-card-body">
+        <p class="hint" id="trainer-empty">No trainer connected.</p>
+        <dl class="trainer-facts" id="trainer-facts" hidden>
+          <div class="trainer-fact" data-trainer-row="connection"><dt>Connection</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="device"><dt>Device</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="manufacturer"><dt>Manufacturer</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="model"><dt>Model</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="firmware"><dt>Firmware</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="battery"><dt>Battery</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="targets"><dt>Supported targets</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="machine"><dt>Machine data</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="power"><dt>Power range</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="inclination"><dt>Inclination range</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="resistance"><dt>Resistance range</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="speed"><dt>Speed range</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="control"><dt>Control</dt><dd>–</dd></div>
+          <div class="trainer-fact" data-trainer-row="spindown"><dt>Last spin-down</dt><dd>–</dd></div>
+        </dl>
+      </section>
     </div>
   </div>
 
