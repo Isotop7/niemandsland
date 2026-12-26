@@ -4,17 +4,20 @@
  * The server stays required for BLE, route planning and ride recording;
  * this only covers the static shell and a graceful offline message.
  *
- * Bump CACHE when any shell asset changes — the browser only re-installs
- * the worker when this file's bytes change, and the activate handler
- * deletes caches whose name does not match CACHE.
+ * The browser only re-installs the worker when this file's bytes change, and
+ * the activate handler deletes caches whose name does not match CACHE. The
+ * server therefore replaces the hash placeholder in the cache name with a
+ * hash of the shell assets, so a changed asset byte changes this response and
+ * drops the old cache. No hand bump.
  */
 'use strict';
 
-const CACHE = 'niemandsland-shell-v6';
+const CACHE = 'niemandsland-shell-__SHELL_HASH__';
 const OFFLINE_URL = '/offline';
 
 // Static assets that make up the app shell. These are cached on install and
-// served cache-first: they change only when the binary is rebuilt.
+// served cache-first: every template script and stylesheet belongs here, and
+// a test keeps the list in step with the templates.
 const SHELL_ASSETS = [
   '/offline',
   '/static/css/app.css',
@@ -46,6 +49,9 @@ const SHELL_ASSETS = [
   '/static/js/profiles.js',
   '/static/js/workouts.js',
   '/static/js/looplength.js',
+  '/static/js/serverble.js',
+  '/static/js/demo-mock.js',
+  '/static/js/demo.js',
   '/static/js/ble.js',
   '/static/js/ride.js',
   '/static/js/chart.js',
