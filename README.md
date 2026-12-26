@@ -21,7 +21,7 @@ A bike trainer controller for the browser. Plan a route, ride its gradient on a 
 
 ## Try the demo
 
-No trainer at hand? Open **<https://nl-demo.hr94.de>** and press *Connect* — a simulated trainer, heart rate strap and Click plus a sample route are served inside the page. Route planning and place search are off in the hosted demo; pick the saved sample route to ride.
+No trainer at hand? Open **<https://nl-demo.hr94.de>** and press *Connect* — a simulated trainer, heart rate strap and Click plus a sample route are served inside the page. Route planning, loop suggestions and place search are on, limited per visitor to 6 route plans, 3 loop suggestions and 20 place searches a minute so the public BRouter and Photon instances stay free. The saved sample route is always there to ride.
 
 To run the demo locally instead:
 
@@ -29,7 +29,7 @@ To run the demo locally instead:
 go run ./cmd/niemandsland --demo
 ```
 
-Then open <https://127.0.0.1:8443> and press *Connect*. Demo mode uses its own `data-demo` directory and refuses a `--data` directory that holds real rides, routes or settings, so it never touches your data.
+Then open <https://127.0.0.1:8443> and press *Connect*. Demo mode uses its own `data-demo` directory and refuses a `--data` directory that holds real rides, routes or settings, so it never touches your data. Planning needs outbound HTTPS to BRouter and Photon (or `--photon`), like any other instance; without it the sample route still loads. A reverse proxy in front of a demo must append the client address to `X-Forwarded-For`, because the rate limits count per client address and requests from a loopback or private proxy address are attributed through that header.
 
 ## Screenshots
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"niemandsland/internal/demo"
@@ -47,6 +48,7 @@ func TestDemoIndex(t *testing.T) {
 		`<script src="/static/js/demo-mock.js" defer></script>`,
 		`<script src="/static/js/demo.js" defer></script>`,
 		`id="demo-banner"`,
+		`6/min route plans, 3/min loop suggestions, 20/min place searches`,
 		`data-demo-route="` + demo.SampleID + `"`,
 		demo.SampleName,
 	} {
@@ -95,16 +97,96 @@ func TestDemoHasSampleRoute(t *testing.T) {
 
 func TestDemoRefusesNetworkServices(t *testing.T) {
 	srv := newDemoApp(t)
+	// The page still works without outbound access: the sample route is
+	// served from the data directory and nothing needs BRouter or Photon.
 	body := read(t, do(t, srv, http.MethodPost, "/routes", planForm()))
-	if !strings.Contains(body, "Route planning is not available in the demo") {
-		t.Errorf("plan in demo did not answer with the demo message:\n%s", body)
+	if !strings.Contains(body, "The route could not be planned.") {
+		t.Errorf("plan without outbound access did not report the failure:\n%s", body)
 	}
-	body = read(t, do(t, srv, http.MethodPost, "/suggestions", suggestForm()))
-	if !strings.Contains(body, "not available in the demo") {
-		t.Errorf("suggest in demo did not answer with the demo message:\n%s", body)
+	if strings.Contains(body, "not available in the demo") {
+		t.Errorf("plan in demo still answers with the old demo refusal:\n%s", body)
 	}
-	body = read(t, do(t, srv, http.MethodGet, "/geocode?field=from&from_label=Heidelberg", nil))
-	if !strings.Contains(body, "not available in the demo") {
-		t.Errorf("geocode in demo did not answer with the demo message:\n%s", body)
+}
+
+// TestDemoPlansRoutes proves demo mode is a normal planning deployment: with
+// reachable upstreams, planning saves and returns a route card.
+func TestDemoPlansRoutes(t *testing.T) {
+	srv, up := newTestAppIn(t, t.TempDir(), func(c *Config) { c.Demo = true })
+	body := read(t, do(t, srv, http.MethodPost, "/routes", planForm()))
+	if !strings.Contains(body, `data-route-id=`) {
+		t.Fatalf("plan in demo returned no route card:\n%s", body)
+	}
+	if atomic.LoadInt32(&up.brouterHits) == 0 {
+		t.Error("plan in demo did not call BRouter")
+	}
+	// The response still lists the demo sample route, so the demo keeps it.
+	list := read(t, do(t, srv, http.MethodGet, "/partials/routes", nil))
+	if !strings.Contains(list, demo.SampleName) {
+		t.Errorf("sample route missing after a demo plan:\n%s", list)
+	}
+}
+
+// TestDemoPlanRateLimit caps the BRouter calls a single client can trigger.
+func TestDemoPlanRateLimit(t *testing.T) {
+	srv, up := newTestAppIn(t, t.TempDir(), func(c *Config) { c.Demo = true })
+	for i := range demoPlanBurst {
+		body := read(t, do(t, srv, http.MethodPost, "/routes", planForm()))
+		if !strings.Contains(body, `data-route-id=`) {
+			t.Fatalf("plan %d inside the burst failed:\n%s", i+1, body)
+		}
+	}
+	before := atomic.LoadInt32(&up.brouterHits)
+	body := read(t, do(t, srv, http.MethodPost, "/routes", planForm()))
+	if !strings.Contains(body, demoPlanLimitNote()) {
+		t.Errorf("plan over the limit did not show the note:\n%s", body)
+	}
+	if after := atomic.LoadInt32(&up.brouterHits); after != before {
+		t.Errorf("limited plan still called BRouter: %d hits, was %d", after, before)
+	}
+}
+
+// TestDemoGeocodeRateLimit caps place lookups per client.
+func TestDemoGeocodeRateLimit(t *testing.T) {
+	srv, up := newTestAppIn(t, t.TempDir(), func(c *Config) { c.Demo = true })
+	for i := range demoGeocodeBurst {
+		body := read(t, do(t, srv, http.MethodGet, "/geocode?field=from&from_label=Heidelberg", nil))
+		if strings.Contains(body, demoGeocodeLimitNote()) {
+			t.Fatalf("lookup %d inside the burst was limited:\n%s", i+1, body)
+		}
+		if !strings.Contains(body, "Heidelberg Hauptbahnhof") {
+			t.Fatalf("lookup %d returned no result:\n%s", i+1, body)
+		}
+	}
+	body := read(t, do(t, srv, http.MethodGet, "/geocode?field=from&from_label=Heidelberg", nil))
+	if !strings.Contains(body, demoGeocodeLimitNote()) {
+		t.Errorf("lookup over the limit did not show the note:\n%s", body)
+	}
+	// Photon caches the repeated query, so only a few upstream hits show up;
+	// the limit still counts every request.
+	if hits := atomic.LoadInt32(&up.photonHits); hits == 0 || hits > demoGeocodeBurst {
+		t.Errorf("Photon hits = %d, want 1..%d", hits, demoGeocodeBurst)
+	}
+}
+
+// TestDemoSuggestRateLimit caps loop suggestions per client, since each one
+// fans out into several BRouter calls.
+func TestDemoSuggestRateLimit(t *testing.T) {
+	srv, up := newTestAppIn(t, t.TempDir(), func(c *Config) { c.Demo = true })
+	for i := range demoSuggestBurst {
+		body := read(t, do(t, srv, http.MethodPost, "/suggestions", suggestForm()))
+		if strings.Contains(body, demoSuggestLimitNote()) {
+			t.Fatalf("suggestion %d inside the burst was limited:\n%s", i+1, body)
+		}
+		if !strings.Contains(body, `class="suggestions"`) {
+			t.Fatalf("suggestion %d returned no cards:\n%s", i+1, body)
+		}
+	}
+	before := atomic.LoadInt32(&up.brouterHits)
+	body := read(t, do(t, srv, http.MethodPost, "/suggestions", suggestForm()))
+	if !strings.Contains(body, demoSuggestLimitNote()) {
+		t.Errorf("suggestion over the limit did not show the note:\n%s", body)
+	}
+	if after := atomic.LoadInt32(&up.brouterHits); after != before {
+		t.Errorf("limited suggestion still called BRouter: %d hits, was %d", after, before)
 	}
 }

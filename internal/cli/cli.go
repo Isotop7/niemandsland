@@ -54,7 +54,7 @@ var options = []option{
 	{flag: "cert-info", env: "NL_CERT_INFO", kind: boolValue, def: "false", meaning: "ensure the certificate, print its fingerprint and exit"},
 	{flag: "allowed-hosts", env: "NL_ALLOWED_HOSTS", kind: listValue, meaning: "comma-separated Host names (optionally host:port) the app answers; default loopback only"},
 	{flag: "allow-private-brouter", env: "NL_ALLOW_PRIVATE_BROUTER", kind: boolValue, def: "false", meaning: "allow BRouter URLs on localhost or private networks"},
-	{flag: "demo", env: "NL_DEMO", kind: boolValue, def: "false", meaning: "serve the demo: simulated trainer and a sample route, no hardware; uses its own data directory and refuses one that already holds rides or a settings file"},
+	{flag: "demo", env: "NL_DEMO", kind: boolValue, def: "false", meaning: "serve the demo: simulated trainer, sample route and rate-limited route planning, no hardware; uses its own data directory and refuses one that already holds rides or a settings file"},
 	{flag: "ble", env: "NL_BLE", kind: stringValue, def: "browser", meaning: "Bluetooth mode: browser (Web Bluetooth in the page), server (the host's BlueZ adapter, for browsers without Web Bluetooth) or auto (server when the adapter answers and is powered, else browser)"},
 	{flag: "ble-adapter", env: "NL_BLE_ADAPTER", kind: stringValue, def: "hci0", meaning: "BlueZ adapter name for --ble server mode (list adapters with bluetoothctl list)"},
 }

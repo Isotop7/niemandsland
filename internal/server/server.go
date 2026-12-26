@@ -108,6 +108,21 @@ type Server struct {
 	bleErr  string
 	done    chan struct{}
 	closed  sync.Once
+
+	// Demo rate limits, per client address, guarding the endpoints that call
+	// BRouter or Photon. All three are nil outside demo mode.
+	demoGeocode *rateLimiter
+	demoPlan    *rateLimiter
+	demoSuggest *rateLimiter
+}
+
+// allowed reports whether a request may call BRouter or Photon. Outside demo
+// mode it always is; in demo mode the limiter caps it per client address.
+func allowed(l *rateLimiter, r *http.Request) bool {
+	if l == nil {
+		return true
+	}
+	return l.allow(clientIP(r), time.Now())
 }
 
 // New builds a Server.
@@ -197,6 +212,11 @@ func New(cfg Config) (*Server, error) {
 		log:         logger,
 		bleMode:     "browser",
 		done:        make(chan struct{}),
+	}
+	if cfg.Demo {
+		s.demoGeocode = newRateLimiter(demoGeocodePerMinute, demoGeocodeBurst)
+		s.demoPlan = newRateLimiter(demoPlanPerMinute, demoPlanBurst)
+		s.demoSuggest = newRateLimiter(demoSuggestPerMinute, demoSuggestBurst)
 	}
 
 	// Resolve the Bluetooth mode. Server mode needs the host's BlueZ
@@ -496,19 +516,22 @@ type favSavedEvent struct {
 }
 
 var templateFuncs = template.FuncMap{
-	"version":    func() string { return version.Version },
-	"km":         func(m float64, mode string) string { return strconv.FormatFloat(units.Distance(m, mode), 'f', 1, 64) },
-	"m":          func(v float64, mode string) string { return strconv.FormatFloat(units.Elevation(v, mode), 'f', 0, 64) },
-	"pct":        func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
-	"ratio":      func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) },
-	"num":        func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) },
-	"speed":      func(v float64, mode string) string { return strconv.FormatFloat(units.Speed(v, mode), 'f', 1, 64) },
-	"distUnit":   units.DistanceUnit,
-	"eleUnit":    units.ElevationUnit,
-	"speedUnit":  units.SpeedUnit,
-	"distWord":   units.DistanceWord,
-	"eleWord":    units.ElevationWord,
-	"loopLength": units.FormatLoopLength,
+	"version":          func() string { return version.Version },
+	"demoPlanLimit":    func() int { return demoPlanPerMinute },
+	"demoSuggestLimit": func() int { return demoSuggestPerMinute },
+	"demoGeocodeLimit": func() int { return demoGeocodePerMinute },
+	"km":               func(m float64, mode string) string { return strconv.FormatFloat(units.Distance(m, mode), 'f', 1, 64) },
+	"m":                func(v float64, mode string) string { return strconv.FormatFloat(units.Elevation(v, mode), 'f', 0, 64) },
+	"pct":              func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
+	"ratio":            func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) },
+	"num":              func(v float64) string { return strconv.FormatFloat(v, 'f', 0, 64) },
+	"speed":            func(v float64, mode string) string { return strconv.FormatFloat(units.Speed(v, mode), 'f', 1, 64) },
+	"distUnit":         units.DistanceUnit,
+	"eleUnit":          units.ElevationUnit,
+	"speedUnit":        units.SpeedUnit,
+	"distWord":         units.DistanceWord,
+	"eleWord":          units.ElevationWord,
+	"loopLength":       units.FormatLoopLength,
 	"duration": func(ms int64) string {
 		total := ms / 1000
 		if total < 0 {
@@ -880,26 +903,20 @@ func (s *Server) handleRouteEmpty(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "route_empty", nil)
 }
 
-// routeError reports a failed plan. In demo mode the deployment has no
-// outbound services, so the message names the sample route instead of
-// blaming the network.
+// routeError reports a failed plan.
 func (s *Server) routeError(w http.ResponseWriter, err error) {
 	s.log.Printf("plan route: %s", errorChain(err))
-	message := "The route could not be planned. " + sentence(err.Error())
-	if s.cfg.Demo {
-		message = "Route planning is not available in the demo. Pick the sample route from the saved routes."
-	}
-	s.render(w, "route_error", errorData{Message: message})
+	s.render(w, "route_error", errorData{Message: "The route could not be planned. " + sentence(err.Error())})
 }
 
-// handleRouteCreate plans a route. In demo mode the deployment has no
-// outbound routing or geocoding, so planning is refused up front.
+// handleRouteCreate plans a route. In demo mode the request is rate-limited
+// per client address before anything reaches the upstream services.
 func (s *Server) handleRouteCreate(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
 	}
-	if s.cfg.Demo {
-		s.render(w, "route_error", errorData{Message: "Route planning is not available in the demo. Pick the sample route from the saved routes."})
+	if !allowed(s.demoPlan, r) {
+		s.render(w, "route_error", errorData{Message: demoPlanLimitNote()})
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
@@ -994,13 +1011,14 @@ func (s *Server) suggestError(w http.ResponseWriter, message string) {
 
 // handleSuggest generates loops around the start point and renders them as
 // cards. Each candidate carries its route JSON, so the browser can draw all
-// of them on the map at once.
+// of them on the map at once. In demo mode the request is rate-limited per
+// client address, because each one fans out into several BRouter calls.
 func (s *Server) handleSuggest(w http.ResponseWriter, r *http.Request) {
 	if !requireHTMX(w, r) {
 		return
 	}
-	if s.cfg.Demo {
-		s.suggestError(w, "Loop suggestions are not available in the demo. Pick the saved sample route instead.")
+	if !allowed(s.demoSuggest, r) {
+		s.suggestError(w, demoSuggestLimitNote())
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
@@ -1394,12 +1412,12 @@ func (s *Server) handleGeocode(w http.ResponseWriter, r *http.Request) {
 	}
 	query := strings.TrimSpace(r.URL.Query().Get(field + "_label"))
 	data := suggestionsData{Field: field}
-	if s.cfg.Demo {
-		data.Note = "Place search is not available in the demo."
+	if utf8.RuneCountInString(query) < 2 {
 		s.render(w, "suggestions", data)
 		return
 	}
-	if utf8.RuneCountInString(query) < 2 {
+	if !allowed(s.demoGeocode, r) {
+		data.Note = demoGeocodeLimitNote()
 		s.render(w, "suggestions", data)
 		return
 	}
@@ -1472,6 +1490,12 @@ func (s *Server) handleFavouriteCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(r.FormValue(field+"_label")) == "" {
 		s.renderFavourites(w, field, "Enter a place first.", nil)
+		return
+	}
+	// Saving a typed place resolves it through Photon, so it shares the
+	// demo's place search limit.
+	if !allowed(s.demoGeocode, r) {
+		s.renderFavourites(w, field, demoGeocodeLimitNote(), nil)
 		return
 	}
 

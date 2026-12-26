@@ -102,8 +102,9 @@ func newTestApp(t *testing.T) (*httptest.Server, *fakeUpstreams) {
 }
 
 // newTestAppIn builds the app on a given data directory, so a test can
-// start it a second time on the same files.
-func newTestAppIn(t *testing.T, dir string) (*httptest.Server, *fakeUpstreams) {
+// start it a second time on the same files. Configure hooks adjust the
+// Config before New runs, e.g. to switch on demo mode.
+func newTestAppIn(t *testing.T, dir string, configure ...func(*Config)) (*httptest.Server, *fakeUpstreams) {
 	t.Helper()
 	up := &fakeUpstreams{brouterCode: 200, brouterBody: routeJSON(), photonBody: photonJSON, photonCode: 200}
 
@@ -125,12 +126,16 @@ func newTestAppIn(t *testing.T, dir string) (*httptest.Server, *fakeUpstreams) {
 	}))
 	t.Cleanup(up.photon.Close)
 
-	app, err := New(Config{
+	cfg := Config{
 		DataDir:             dir,
 		PhotonURL:           up.photon.URL + "/api/",
 		HTTPClient:          up.brouter.Client(),
 		AllowPrivateBRouter: true,
-	})
+	}
+	for _, adjust := range configure {
+		adjust(&cfg)
+	}
+	app, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
