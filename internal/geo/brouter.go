@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // UserAgent identifies this client to the public routing services. It
@@ -117,7 +118,7 @@ func (b *BRouter) fetch(ctx context.Context, q url.Values) (*RouteResult, error)
 	}
 	u.RawQuery = q.Encode()
 
-	body, err := get(ctx, b.client(), u.String(), "application/json")
+	body, err := b.fetchBody(ctx, u.String())
 	if err != nil {
 		return nil, err
 	}
@@ -155,6 +156,59 @@ func (b *BRouter) fetch(ctx context.Context, q url.Values) (*RouteResult, error)
 		Duration: propFloat(f.Properties, "total-time"),
 	}, nil
 }
+
+// A BRouter instance kills the oldest running request when its worker pool is
+// full ("operation killed by thread-priority-watchdog"). The killed request
+// never ran long, so a short pause and another try usually gets the route.
+const (
+	brouterAttempts   = 3
+	brouterRetryPause = 250 * time.Millisecond
+)
+
+// fetchBody GETs the prepared query, retrying a request that BRouter's
+// thread watchdog killed. A kill means the instance was busy, not that the
+// request was wrong.
+func (b *BRouter) fetchBody(ctx context.Context, rawURL string) ([]byte, error) {
+	for attempt := 1; ; attempt++ {
+		body, err := get(ctx, b.client(), rawURL, "application/json")
+		if err == nil {
+			return body, nil
+		}
+		if !watchdogKilled(err) {
+			return nil, err
+		}
+		if attempt >= brouterAttempts || ctx.Err() != nil {
+			return nil, &BusyError{Err: err}
+		}
+		timer := time.NewTimer(time.Duration(attempt) * brouterRetryPause)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, &BusyError{Err: err}
+		case <-timer.C:
+		}
+	}
+}
+
+// watchdogKilled reports whether BRouter answered with the error its thread
+// watchdog writes when it kills a request on an overloaded instance.
+func watchdogKilled(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "thread-priority-watchdog")
+}
+
+// BusyError reports that the routing service was too busy to answer. The
+// message is meant for the interface; the cause is available through Unwrap
+// for logging.
+type BusyError struct {
+	Err error
+}
+
+// Error names the action, not the host: a hostname at the start of a
+// sentence is capitalised by the interface and reads like a typo.
+func (e *BusyError) Error() string {
+	return "the routing service is busy right now, try again in a minute"
+}
+func (e *BusyError) Unwrap() error { return e.Err }
 
 // UnreachableError reports that a remote service could not be contacted.
 // The message is meant for the interface; the cause is available through

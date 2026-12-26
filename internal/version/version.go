@@ -2,4 +2,4 @@
 package version
 
 // Version is the semantic version of Niemandsland, without the leading "v".
-const Version = "0.18.0"
+const Version = "0.18.1"
