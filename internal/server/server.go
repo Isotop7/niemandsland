@@ -584,8 +584,9 @@ func (s *Server) bootJSON(set settings.Settings) string {
 		EstPowerW float64 `json:"estPowerW"`
 		FTPW      float64 `json:"ftpW"`
 		Units     string  `json:"units"`
+		AutoPause bool    `json:"autoPause"`
 		BLEMode   string  `json:"bleMode"`
-	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.FTPW, unitsMode(set.Units), s.bleMode})
+	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.FTPW, unitsMode(set.Units), set.AutoPause, s.bleMode})
 	if err != nil {
 		return "{}"
 	}

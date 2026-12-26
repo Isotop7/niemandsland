@@ -668,6 +668,7 @@
     else if (!BLE.control.hasControl()) text = 'The trainer has not granted control. Reconnect it or retry control.';
     else if (calibration) text = 'Calibration in progress.';
     else if (s.controlError) text = 'Trainer: ' + s.controlError;
+    else if (s.status === 'paused' && s.pauseReason === 'auto') text = 'Auto-paused. Start pedalling to resume.';
     else if (idle && s.mode === 'route' && !s.route) text = 'No route loaded: the ride will be free.';
     // The line is always rendered (CSS reserves its height), so the ride
     // buttons never move when a warning appears.

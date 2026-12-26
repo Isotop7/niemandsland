@@ -32,6 +32,11 @@
   const TRIM_MAX_W = 300;
   const TRIM_SPEED_ALPHA = 0.3;
   const TRIM_SPEED_MS = 1000;
+  // Auto-pause: the rider has stopped when the speed sits below this, or on
+  // a speed dropout when the cadence reads 0. The delay absorbs a short
+  // trainer dropout instead of pausing on one missing notification.
+  const AUTO_PAUSE_SPEED_KMH = 1;
+  const AUTO_PAUSE_MS = 3000;
 
   const listeners = {};
   function on(evt, fn) {
@@ -56,6 +61,7 @@
     cw: 0.374,
     estPowerW: DEFAULT_REF_POWER,
     units: 'metric',
+    autoPause: false,
   };
 
   // Latest sensor values. Trainer values are cleared when it disconnects
@@ -66,11 +72,13 @@
     power: null, // W
     powerAt: null, // when the power was reported
     cadence: null, // rpm from the trainer
+    cadenceAt: null, // when the trainer cadence was reported
     trainerHr: null, // bpm from the trainer
     energy: null, // kcal
     resistance: null,
     strapHr: null, // bpm from the heart rate strap
     sensorCadence: null, // rpm from a cadence sensor
+    sensorCadenceAt: null, // when the cadence sensor reported
     sensorPower: null, // W from a power meter
     sensorPowerAt: null, // when the power meter reported
   };
@@ -85,6 +93,30 @@
     return at != null && (now == null ? Date.now() : now) - at <= SENSOR_STALE_MS;
   }
 
+  // Cadence with its age: a sensor that stopped notifying has no reading.
+  function cadenceReading(now) {
+    if (live.cadence != null && fresh(live.cadenceAt, now)) return live.cadence;
+    if (live.sensorCadence != null && fresh(live.sensorCadenceAt, now)) return live.sensorCadence;
+    return null;
+  }
+
+  // Auto-pause needs evidence from the bike: a fresh speed below the
+  // threshold, or a speed dropout with cadence 0. A ride that never got a
+  // real speed reading (a reference playback) never pauses itself.
+  function looksStopped(now) {
+    if (!state.hasSpeedReading) return false;
+    if (live.speed != null && fresh(live.speedAt, now)) return live.speed < AUTO_PAUSE_SPEED_KMH;
+    return cadenceReading(now) === 0;
+  }
+
+  // The rider is pedalling again: a fresh speed at or above the threshold,
+  // or a cadence reading above 0.
+  function looksMoving(now) {
+    if (live.speed != null && fresh(live.speedAt, now) && live.speed >= AUTO_PAUSE_SPEED_KMH) return true;
+    const cadence = cadenceReading(now);
+    return cadence != null && cadence > 0;
+  }
+
   // Reported once per failure streak, so a ride nothing can save does not
   // hide the fact that it is no longer recoverable.
   let autosaveFailed = false;
@@ -92,6 +124,14 @@
   const state = {
     // finished waits for the rider to save or discard the ride.
     status: 'idle', // idle | running | paused | finished | saving
+    // Why the ride is paused: 'manual' or 'auto'. Only an automatic pause
+    // resumes by itself when the rider pedals again.
+    pauseReason: null, // manual | auto | null
+    // When the ride first looked stopped; cleared whenever it moves again.
+    autoPauseSince: null,
+    // Set once a real speed reading arrives. A ride that never gets one (a
+    // reference playback) has simulated speed and never auto-pauses.
+    hasSpeedReading: false,
     mode: 'route', // route | erg | free
     // What drives a route ride: the trainer, or a fixed reference power when
     // no trainer is used. Fixed at the start of a ride.
@@ -539,9 +579,68 @@
 
   // --- tick ----------------------------------------------------------------
 
-  function tick() {
+  /*
+   * Whether the ride has looked stopped for long enough to pause. Only the
+   * evidence in looksStopped counts; anything else clears the clock, so a
+   * single missing notification never pauses a ride.
+   */
+  function autoPauseDue(now) {
+    if (!settings.autoPause || isReference()) {
+      state.autoPauseSince = null;
+      return false;
+    }
+    if (!looksStopped(now)) {
+      state.autoPauseSince = null;
+      return false;
+    }
+    if (state.autoPauseSince == null) state.autoPauseSince = now;
+    if (now - state.autoPauseSince < AUTO_PAUSE_MS) return false;
+    state.autoPauseSince = null;
+    return true;
+  }
+
+  /*
+   * Pause the ride because the rider stopped pedalling. The engine state and
+   * the neutral trainer command match a manual pause, but the FTMS stop or
+   * pause opcode is not sent: a trainer that honours it stops streaming, and
+   * the automatic resume watches the pedals through that stream.
+   */
+  function autoPause() {
     if (state.status !== 'running') return;
+    state.status = 'paused';
+    state.pauseReason = 'auto';
+    pushEvent('stop', recordSample());
+    if (!isReference()) {
+      if (state.mode === 'route' || (state.mode === 'free' && (state.profile || state.workout))) applyNeutral();
+    }
+    autosave();
+    emit('change', state.status);
+  }
+
+  // Pedalling again resumes an automatic pause. A manual pause stays until
+  // the rider resumes it.
+  function autoResume() {
+    if (state.status !== 'paused' || state.pauseReason !== 'auto') return;
+    if (!settings.autoPause || !looksMoving(Date.now())) return;
+    try {
+      resume();
+    } catch (err) {
+      // The trainer has not granted control again; the next tick retries and
+      // the cockpit already shows the manual hint.
+    }
+  }
+
+  function tick() {
     const now = Date.now();
+    if (state.status === 'paused') {
+      autoResume();
+      return;
+    }
+    if (state.status !== 'running') return;
+    if (autoPauseDue(now)) {
+      autoPause();
+      return;
+    }
     // Time follows the wall clock; distance only integrates short steps so a
     // suspended tab cannot teleport the rider along the route.
     const wallDt = Math.max(0, (now - state.lastWall) / 1000);
@@ -819,6 +918,7 @@
       cw: Number(next.cw),
       estPowerW: refPower(next.estPowerW),
       units: next.units === 'imperial' ? 'imperial' : 'metric',
+      autoPause: !!next.autoPause,
     };
     if (state.status === 'idle' && wasEst) state.refPowerW = settings.estPowerW;
     // A lower maximum grade narrows the profile; the clock keeps its place.
@@ -852,6 +952,9 @@
     rrPending = [];
     state.finishReason = null;
     state.summary = null;
+    state.pauseReason = null;
+    state.autoPauseSince = null;
+    state.hasSpeedReading = false;
   }
 
   function start() {
@@ -900,6 +1003,8 @@
   function pause() {
     if (state.status !== 'running') return;
     state.status = 'paused';
+    state.pauseReason = 'manual';
+    state.autoPauseSince = null;
     pushEvent('stop', recordSample());
     if (!isReference()) {
       BLE.control.pause().catch(reportControlError);
@@ -921,6 +1026,8 @@
       throw new Error('The trainer has not granted control. Reconnect it or retry control.');
     }
     state.status = 'running';
+    state.pauseReason = null;
+    state.autoPauseSince = null;
     // After a pause the trainer is at the flat again, so ramp back up.
     if (state.mode === 'free' && state.profile) state.sentGrade = 0;
     if (state.mode === 'free' && state.workout) state.sentGrade = 0;
@@ -1062,6 +1169,8 @@
   function keepRiding() {
     if (state.status !== 'finished' || state.finishReason !== 'manual') return false;
     state.status = 'paused';
+    state.pauseReason = 'manual';
+    state.autoPauseSince = null;
     state.finishReason = null;
     state.summary = null;
     autosave();
@@ -1306,6 +1415,9 @@
     state.controlMissing = false;
     state.controlInFlight = false;
     state.lastControlKey = null;
+    state.pauseReason = null;
+    state.autoPauseSince = null;
+    state.hasSpeedReading = false;
     emit('mode', state.mode);
     emit('source', state.source);
     emit('change', state.status);
@@ -1452,6 +1564,8 @@
       hasControl: BLE.control.hasControl(),
       samples: state.samples.length,
       finishReason: state.finishReason,
+      pauseReason: state.pauseReason,
+      autoPause: settings.autoPause,
       summary: state.summary,
     };
   }
@@ -1463,12 +1577,16 @@
     if (d.present.speed) {
       live.speed = d.speed;
       live.speedAt = Date.now();
+      state.hasSpeedReading = true;
     }
     if (d.present.power) {
       live.power = d.power;
       live.powerAt = Date.now();
     }
-    if (d.present.cadence) live.cadence = d.cadence;
+    if (d.present.cadence) {
+      live.cadence = d.cadence;
+      live.cadenceAt = Date.now();
+    }
     if (d.present.heartRate) live.trainerHr = d.heartRate;
     if (d.present.resistance) live.resistance = d.resistance;
     if (d.present.energy && d.energy != null) live.energy = d.energy;
@@ -1486,7 +1604,10 @@
   });
 
   BLE.on('csc', function (e) {
-    if (e.cadence != null) live.sensorCadence = e.cadence;
+    if (e.cadence != null) {
+      live.sensorCadence = e.cadence;
+      live.sensorCadenceAt = Date.now();
+    }
   });
 
   BLE.on('power', function (e) {
@@ -1512,7 +1633,7 @@
     if (e.state === 'on' || e.state === 'connecting') return;
     if (e.kind === 'trainer') {
       live.speed = live.power = live.cadence = live.trainerHr = live.energy = live.resistance = null;
-      live.speedAt = live.powerAt = null;
+      live.speedAt = live.powerAt = live.cadenceAt = null;
       state.sentGrade = null;
       // A reconnected trainer lost its targets with the link.
       state.lastControlKey = null;
@@ -1520,6 +1641,8 @@
       // has to stop when it drops.
       if (state.status === 'running' && !isReference()) {
         state.status = 'paused';
+        state.pauseReason = null;
+        state.autoPauseSince = null;
         pushEvent('stop', recordSample());
         autosave();
         emit('change', state.status);
@@ -1529,6 +1652,7 @@
       rrPending = [];
     } else if (e.kind === 'csc') {
       live.sensorCadence = null;
+      live.sensorCadenceAt = null;
     } else if (e.kind === 'power') {
       live.sensorPower = null;
       live.sensorPowerAt = null;

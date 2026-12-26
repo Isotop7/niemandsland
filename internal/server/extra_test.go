@@ -23,6 +23,39 @@ func settingsForm(brouter string) url.Values {
 	}
 }
 
+func TestSettingsAutoPauseOption(t *testing.T) {
+	srv, up := newTestApp(t)
+
+	body := read(t, do(t, srv, http.MethodGet, "/settings", nil))
+	if !strings.Contains(body, `name="autoPause"`) {
+		t.Fatalf("settings form lacks the auto-pause checkbox:\n%s", body)
+	}
+	if strings.Contains(body, `name="autoPause" type="checkbox" value="on" checked`) {
+		t.Errorf("auto-pause must be off by default:\n%s", body)
+	}
+
+	vals := settingsForm(up.brouter.URL + "/brouter")
+	vals.Set("autoPause", "on")
+	saved := read(t, do(t, srv, http.MethodPost, "/settings", vals))
+	if !strings.Contains(saved, "Settings saved.") || !strings.Contains(saved, `&#34;autoPause&#34;:true`) {
+		t.Errorf("saving auto-pause:\n%s", saved)
+	}
+	index := read(t, do(t, srv, http.MethodGet, "/", nil))
+	if !strings.Contains(index, `&#34;autoPause&#34;:true`) {
+		t.Errorf("boot JSON lacks the auto-pause setting:\n%s", index)
+	}
+	body = read(t, do(t, srv, http.MethodGet, "/settings", nil))
+	if !strings.Contains(body, `name="autoPause" type="checkbox" value="on" checked`) {
+		t.Errorf("saved auto-pause is not shown checked:\n%s", body)
+	}
+
+	// An unchecked box submits nothing for its field and turns it off again.
+	saved = read(t, do(t, srv, http.MethodPost, "/settings", settingsForm(up.brouter.URL+"/brouter")))
+	if !strings.Contains(saved, `&#34;autoPause&#34;:false`) {
+		t.Errorf("unchecked auto-pause:\n%s", saved)
+	}
+}
+
 func TestRideDetailPage(t *testing.T) {
 	dir := t.TempDir()
 	srv, _ := newTestAppIn(t, dir)

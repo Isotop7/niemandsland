@@ -42,7 +42,8 @@ type Settings struct {
 	EstPowerW  float64 `json:"estPowerW"` // watts, for route time estimates and reference-power rides
 	FTPW       float64 `json:"ftpW"`      // watts, 0 means unset; display-only power zones
 	BRouterURL string  `json:"brouterUrl"`
-	Units      string  `json:"units"` // metric or imperial, display only
+	Units      string  `json:"units"`     // metric or imperial, display only
+	AutoPause  bool    `json:"autoPause"` // pause a ride when the rider stops pedalling
 }
 
 // Limits for user input.
@@ -74,6 +75,7 @@ const (
 	FieldFTP        = "ftpW"
 	FieldBRouterURL = "brouterUrl"
 	FieldUnits      = "units"
+	FieldAutoPause  = "autoPause"
 )
 
 // Defaults returns the settings of a fresh installation.
@@ -228,6 +230,7 @@ func Decode(data []byte) (Settings, error) {
 		FTPW       *float64 `json:"ftpW"`
 		BRouterURL *string  `json:"brouterUrl"`
 		Units      *string  `json:"units"`
+		AutoPause  *bool    `json:"autoPause"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return Defaults(), fmt.Errorf("%w: %w", ErrCorrupt, err)
@@ -256,6 +259,9 @@ func Decode(data []byte) (Settings, error) {
 	}
 	if stored.Units != nil && *stored.Units != "" {
 		s.Units = *stored.Units
+	}
+	if stored.AutoPause != nil {
+		s.AutoPause = *stored.AutoPause
 	}
 	if len(s.Check()) > 0 {
 		problem := "invalid stored settings"
@@ -299,10 +305,21 @@ func ParseForm(get func(string) string) (Settings, map[string]string) {
 	if raw := strings.TrimSpace(get(FieldUnits)); raw != "" {
 		s.Units = raw
 	}
+	s.AutoPause = parseCheckbox(get(FieldAutoPause))
 	if len(errs) > 0 {
 		return s, errs
 	}
 	return s, s.Check()
+}
+
+// parseCheckbox reads an HTML checkbox: a checked box submits its value, an
+// unchecked one sends nothing at all.
+func parseCheckbox(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "on", "true", "1", "yes":
+		return true
+	}
+	return false
 }
 
 func parseOptionalFloat(raw, field string, errs map[string]string) float64 {

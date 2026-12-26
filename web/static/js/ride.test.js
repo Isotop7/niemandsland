@@ -1703,3 +1703,213 @@ test('a finished workout restored from autosave keeps its reason', async () => {
     second.cleanup();
   }
 });
+
+// --- auto-pause ------------------------------------------------------------
+
+function autoPauseSettings(extra) {
+  return Object.assign({
+    riderKg: 75, bikeKg: 10, maxGrade: 10, crr: 0.004, cw: 0.374,
+    estPowerW: 150, units: 'metric', autoPause: true,
+  }, extra || {});
+}
+
+// A trainer packet with the given speed (km/h) and cadence (rpm).
+function pedal(h, kmh, rpm) {
+  h.emit('bike', { data: { present: { speed: kmh != null, cadence: rpm != null }, speed: kmh, cadence: rpm } });
+}
+
+test('auto-pause is off by default', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setMode('erg');
+    h.Ride.start();
+    pedal(h, 20, 80);
+    h.advance(1000);
+    pedal(h, 0.5, 0);
+    h.advance(5000);
+    const s = h.Ride.getState();
+    assert.equal(s.autoPause, false);
+    assert.equal(s.status, 'running');
+    assert.equal(s.pauseReason, null);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('auto-pause needs the full 3 s below 1 km/h and resumes on pedalling', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(autoPauseSettings());
+    h.Ride.setMode('erg');
+    h.Ride.start();
+    pedal(h, 20, 80);
+    h.advance(1000);
+
+    pedal(h, 0.5, 0);
+    h.advance(250);
+    // Below 1 km/h for less than 3 s: still running.
+    for (let i = 0; i < 10; i++) {
+      pedal(h, 0.5, 0);
+      h.advance(250);
+    }
+    assert.equal(h.Ride.getState().status, 'running', 'paused before the 3 s window');
+    for (let i = 0; i < 3; i++) {
+      pedal(h, 0.5, 0);
+      h.advance(250);
+    }
+    const s = h.Ride.getState();
+    assert.equal(s.status, 'paused');
+    assert.equal(s.pauseReason, 'auto');
+    // The trainer stays in the FTMS running state so its data keeps coming;
+    // only the neutral grade command goes out.
+    assert.equal(h.writes.includes('pause'), false);
+    // Moving time stops like a manual pause.
+    const pausedAt = s.timerMs;
+    h.advance(4000);
+    assert.equal(h.Ride.getState().timerMs, pausedAt);
+
+    // Standing still does not resume.
+    pedal(h, 0.5, 0);
+    h.advance(1000);
+    assert.equal(h.Ride.getState().status, 'paused');
+
+    // Pedalling again does, without a button.
+    pedal(h, 12, 80);
+    h.advance(250);
+    const running = h.Ride.getState();
+    assert.equal(running.status, 'running');
+    assert.equal(running.pauseReason, null);
+    h.advance(1000);
+    assert.ok(h.Ride.getState().timerMs > pausedAt, 'moving time did not continue');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a short drop below the threshold does not auto-pause', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(autoPauseSettings());
+    h.Ride.setMode('erg');
+    h.Ride.start();
+    pedal(h, 20, 80);
+    h.advance(1000);
+    // Two seconds of zero speed, then back up to speed.
+    for (let i = 0; i < 8; i++) {
+      pedal(h, 0, 0);
+      h.advance(250);
+    }
+    for (let i = 0; i < 8; i++) {
+      pedal(h, 20, 80);
+      h.advance(250);
+    }
+    // Again under 3 s stopped: the window restarts, the ride stays running.
+    for (let i = 0; i < 8; i++) {
+      pedal(h, 0, 0);
+      h.advance(250);
+    }
+    assert.equal(h.Ride.getState().status, 'running');
+    assert.equal(h.Ride.getState().pauseReason, null);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('auto-pause counts a speed dropout with cadence 0', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(autoPauseSettings());
+    h.Ride.setMode('erg');
+    h.Ride.start();
+    pedal(h, 20, 80);
+    h.advance(1000);
+    // Speed notifications stop; the trainer still reports cadence 0. The
+    // stale speed plus the cadence pause the ride after the 3 s window.
+    for (let i = 0; i < 16; i++) {
+      pedal(h, null, 0);
+      h.advance(500);
+    }
+    const s = h.Ride.getState();
+    assert.equal(s.status, 'paused');
+    assert.equal(s.pauseReason, 'auto');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a ride without speed readings never auto-pauses', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(autoPauseSettings());
+    h.Ride.setMode('erg');
+    h.Ride.start();
+    for (let i = 0; i < 20; i++) {
+      h.emit('bike', { data: { present: { cadence: true, power: true }, cadence: 0, power: 0 } });
+      h.advance(500);
+    }
+    const s = h.Ride.getState();
+    assert.equal(s.status, 'running');
+    assert.equal(s.pauseReason, null);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a reference ride never auto-pauses, even with a silent trainer', () => {
+  const h = loadRide();
+  try {
+    h.Ride.setSettings(autoPauseSettings());
+    h.Ride.setRoute(route(5000));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    pedal(h, 0, 0);
+    h.advance(10000);
+    const s = h.Ride.getState();
+    assert.equal(s.status, 'running');
+    assert.equal(s.pauseReason, null);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a manual pause is not resumed by pedalling', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(autoPauseSettings());
+    h.Ride.setMode('erg');
+    h.Ride.start();
+    pedal(h, 20, 80);
+    h.advance(1000);
+    h.Ride.pause();
+    assert.equal(h.Ride.getState().pauseReason, 'manual');
+    pedal(h, 20, 80);
+    h.advance(2000);
+    assert.equal(h.Ride.getState().status, 'paused');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a ride paused by auto-pause resumes with the Resume button', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(autoPauseSettings());
+    h.Ride.setMode('erg');
+    h.Ride.start();
+    pedal(h, 20, 80);
+    h.advance(1000);
+    pedal(h, 0, 0);
+    for (let i = 0; i < 16; i++) {
+      pedal(h, 0, 0);
+      h.advance(250);
+    }
+    assert.equal(h.Ride.getState().status, 'paused');
+    assert.equal(h.Ride.getState().pauseReason, 'auto');
+    h.Ride.resume();
+    const s = h.Ride.getState();
+    assert.equal(s.status, 'running');
+    assert.equal(s.pauseReason, null);
+  } finally {
+    h.cleanup();
+  }
+});
