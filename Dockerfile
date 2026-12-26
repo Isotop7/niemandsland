@@ -2,7 +2,7 @@
 
 FROM golang:1.27.5-alpine AS build
 WORKDIR /src
-COPY go.mod ./
+COPY go.mod go.sum ./
 COPY cmd ./cmd
 COPY internal ./internal
 COPY web ./web

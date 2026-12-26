@@ -113,10 +113,12 @@ async function capture(routeId, viewport, theme) {
   await frameRoute(page, viewport);
   await page.screenshot({ path: path.join(SHOTS, viewport.name + '-planning-' + theme + '.png') });
 
+  await page.click('#devices-toggle');
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; }, null, { timeout: 10000 });
   await page.click('#dev-hr button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-hr').dataset.state === 'on'; }, null, { timeout: 10000 });
+  await page.click('#devices-toggle');
   await page.click('#btn-start');
   await page.waitForFunction(function () {
     return document.body.dataset.ride === 'running' &&

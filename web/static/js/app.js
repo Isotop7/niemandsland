@@ -175,9 +175,8 @@
     state.title = label;
     const connected = e.state === 'on' || e.state === 'sleeping';
     const button = $('button[data-action="connect"]', el);
-    // The button is labelled by the device name; only the action word lives
-    // in the inner span (visible on phones where the name is hidden).
-    $('.device-action', button).textContent = connected ? 'Disconnect' : e.state === 'connecting' ? 'Connecting…' : 'Connect';
+    // The button shows the device name; the action and its state live in the
+    // aria-label and the state text next to it.
     button.disabled = e.state === 'connecting' || !BLE.supported();
     const action = (connected ? 'Disconnect ' : 'Connect ') + el.dataset.label;
     button.setAttribute('aria-label', action);
@@ -186,11 +185,88 @@
     if (scan) scan.hidden = connected || e.state === 'connecting';
   }
 
+  const lastDeviceStates = {};
+
   BLE.on('device', function (e) {
+    const previous = lastDeviceStates[e.kind];
+    lastDeviceStates[e.kind] = e.state;
     renderDevice(e);
+    renderDevicesSummary();
     updateRetryControl();
     render();
+    // Trainer drops have their own announcement in the status listener; the
+    // other devices used to fail silently when their chip hid the state.
+    if (e.kind !== 'trainer' && e.state === 'error' && previous !== 'error') {
+      const row = $('#dev-' + e.kind);
+      const name = row ? $('.device-name', row).textContent : e.kind;
+      toast(name + ': ' + (e.error || e.detail || 'connection problem'), 'danger');
+    }
   });
+
+  // --- devices popover -----------------------------------------------------
+
+  const devicesMenu = $('#devices-menu');
+  const devicesToggle = $('#devices-toggle');
+  const devicesPanel = $('#devices-panel');
+  const devicesCount = $('#devices-count');
+  const deviceRows = $$('.device', devicesPanel);
+
+  // Colour precedence for the collapsed toggle: an error outranks a sleeping
+  // or connected device, so a closed panel never hides a problem.
+  const DEVICE_STATE_RANK = { off: 0, on: 1, connecting: 2, sleeping: 3, error: 4 };
+
+  function renderDevicesSummary() {
+    let connected = 0;
+    let errors = 0;
+    let worst = 'off';
+    const problems = [];
+    deviceRows.forEach(function (row) {
+      const state = row.dataset.state || 'off';
+      if (state === 'on' || state === 'sleeping') connected++;
+      if (state === 'error') {
+        errors++;
+        const text = $('.device-state', row);
+        if (text) problems.push(text.textContent);
+      }
+      if (DEVICE_STATE_RANK[state] > DEVICE_STATE_RANK[worst]) worst = state;
+    });
+    devicesMenu.dataset.state = worst;
+    devicesCount.textContent = connected + '/' + deviceRows.length;
+    devicesCount.hidden = connected === 0;
+    let label = 'Bluetooth devices';
+    if (connected) label += ', ' + connected + ' of ' + deviceRows.length + ' connected';
+    if (errors) label += ', ' + errors + ' with ' + (errors === 1 ? 'an error' : 'errors');
+    devicesToggle.setAttribute('aria-label', label);
+    devicesToggle.title = problems.length ? problems.join(' · ') : label;
+  }
+
+  function devicesOpen() {
+    return devicesToggle.getAttribute('aria-expanded') === 'true';
+  }
+
+  // The toggle keeps focus when the panel opens. A keyboard rider reaches the
+  // rows with Tab; a mouse click must not leave Space on a Connect button,
+  // where the native activation would fire instead of the pause shortcut.
+  function setDevices(open, moveFocus) {
+    devicesToggle.setAttribute('aria-expanded', String(open));
+    devicesPanel.hidden = !open;
+    if (!open && moveFocus && devicesMenu.contains(document.activeElement)) {
+      devicesToggle.focus();
+    }
+  }
+
+  devicesToggle.addEventListener('click', function () {
+    setDevices(!devicesOpen(), true);
+  });
+
+  // A click outside the menu closes the popover; clicks inside the panel keep
+  // it open so the state text stays readable while a device connects or fails.
+  document.addEventListener('click', function (event) {
+    if (!devicesOpen() || devicesMenu.contains(event.target)) return;
+    setDevices(false, false);
+  });
+
+  renderDevicesSummary();
 
   const deviceConnect = {
     trainer: function () { return BLE.connectTrainer(false); },
@@ -248,6 +324,7 @@
   }
 
   function setRideTools(open, moveFocus) {
+    if (!open && devicesOpen()) setDevices(false, false);
     document.body.dataset.rideTools = open ? 'on' : 'off';
     rideTools.setAttribute('aria-expanded', String(open));
     if (open) {
@@ -2067,6 +2144,9 @@
   function openSettings() {
     // The ride summary owns the screen while it is open.
     if (summaryModal && !summaryModal.hidden) return;
+    // The dialog covers the popover; leaving the popover open behind it would
+    // add a layer to close after Settings.
+    setDevices(false, false);
     modalOpener = document.activeElement;
     modal.hidden = false;
     modal.classList.add('is-active');
@@ -2158,6 +2238,12 @@
     closeSuggestions();
     closeSettings();
     if (settingsWasOpen) return;
+    // The devices popover sits above the desk sheet and the ride drawer.
+    if (devicesOpen()) {
+      event.preventDefault();
+      setDevices(false, true);
+      return;
+    }
     // Then the ride's header drawer, so one Escape closes one layer.
     if (rideToolsOpen()) {
       event.preventDefault();

@@ -123,6 +123,25 @@ async function closeSheets(page) {
   });
 }
 
+// The six device rows live in the Devices popover in the header. Open it
+// before touching a row, close it before clicking anything it could cover.
+async function openDevices(page) {
+  if (await page.locator('#devices-toggle').getAttribute('aria-expanded') !== 'true') {
+    await page.click('#devices-toggle');
+  }
+  await page.waitForSelector('#devices-panel:not([hidden])');
+}
+
+async function closeDevices(page) {
+  if (await page.locator('#devices-toggle').getAttribute('aria-expanded') === 'true') {
+    await page.click('#devices-toggle');
+  }
+  await page.waitForFunction(function () {
+    const panel = document.querySelector('#devices-panel');
+    return panel && panel.hidden;
+  });
+}
+
 // The public BRouter instance occasionally drops a request (for example when
 // its watchdog kills a route calculation). Retry the form submission until
 // the server returns a card instead of an error partial.
@@ -602,6 +621,9 @@ async function run() {
   await page.goto(BASE, { waitUntil: 'networkidle' });
   check(await page.locator('#ble-warning').isHidden(), 'Web Bluetooth warning is hidden when supported');
   check(await page.locator('#dev-trainer .device-state').textContent() === 'not connected', 'trainer starts disconnected');
+  check(await page.locator('#devices-panel').isHidden(), 'the device rows start collapsed behind the Devices button');
+  check(await page.locator('#devices-toggle').getAttribute('aria-expanded') === 'false', 'the Devices button starts collapsed');
+  check(await page.locator('#devices-toggle .devices-count').isHidden(), 'no count shows while nothing is connected');
   check(await page.locator('#btn-start').isDisabled(), 'Start is disabled without a trainer');
   check(await page.evaluate(function () { return document.fonts.check('700 16px "Fira Sans"'); }), 'Fira Sans is loaded');
   check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'false', 'debug logging starts off');
@@ -692,6 +714,9 @@ async function run() {
   check(await page.locator('#ble-log-toggle').getAttribute('aria-pressed') === 'true', 'debug logging turns on');
   check(await page.evaluate(function () { return localStorage.getItem('niemandsland.bleDebug'); }) === '1', 'the logging choice is stored');
   check(await page.locator('#ble-log-badge').isVisible(), 'the panel shows that logging is on');
+  await openDevices(page);
+  check(await page.locator('#devices-panel').isVisible(), 'the Devices button opens the device rows');
+  check(await page.locator('#dev-trainer .device-state').isVisible(), 'the desk shows the trainer state inside the panel');
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; }, null, { timeout: 10000 });
   check(await page.locator('#dev-trainer .device-state').textContent() === 'VAN RYSEL D100', 'trainer shows its name');
@@ -714,6 +739,9 @@ async function run() {
   await page.evaluate(function () { window.__mock.clickDevices['click-2'].battery(64); });
   await page.waitForFunction(function () { return document.querySelector('#dev-click-2 .device-state').textContent.indexOf('64%') >= 0; });
   check(await page.locator('#dev-click-2 .device-state').textContent() === 'Zwift Click 2 · 64%', 'the second Click puck connects as its own slot');
+  check(await page.locator('#devices-count').textContent() === '4/6', 'the Devices button counts the connected devices');
+  check(await page.evaluate(function () { return document.querySelector('#devices-menu').dataset.state; }) === 'on', 'the Devices button takes the connected colour');
+  await closeDevices(page);
   await page.evaluate(function () { window.__mock.click.press('plus'); window.__mock.clickDevices['click-2'].press('minus'); });
   await page.waitForFunction(function () { return document.querySelector('#click-readout').textContent.indexOf('press 2') >= 0; });
   const clickTest = await page.locator('#click-readout').textContent();
@@ -1203,6 +1231,7 @@ async function run() {
   });
   await page.click('#ride-tools');
   check(await page.locator('.topbar').isVisible(), 'the ride tools drawer opens');
+  await openDevices(page);
   check(await page.locator('#dev-trainer .device-name').isVisible(), 'the drawer keeps the trainer name');
   check(await page.locator('#dev-trainer .device-state').isVisible(), 'the drawer keeps the trainer state');
   check(await page.locator('#dev-trainer button[data-action="connect"]').isVisible(), 'the drawer keeps Connect');
@@ -1230,12 +1259,14 @@ async function run() {
   await page.setViewportSize({ width: 1200, height: 700 });
   await page.waitForTimeout(300);
   await page.click('#ride-tools');
+  await openDevices(page);
   check(await page.locator('#dev-trainer .device-name').isVisible(), 'a narrow cockpit keeps the trainer name');
   check(await page.locator('#dev-trainer .device-state').isVisible(), 'a narrow cockpit keeps the trainer state');
   check(await page.evaluate(function () {
     const r = document.querySelector('.topbar').getBoundingClientRect();
     return r.bottom <= window.innerHeight + 1;
   }), 'the drawer fits a narrow cockpit');
+  await closeDevices(page);
   await page.keyboard.press('Escape');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.waitForTimeout(300);
@@ -1522,8 +1553,10 @@ async function run() {
   // Back to the route pane, then drop the trainer: the route is played on a
   // simulated speed at the power setting instead.
   await page.click('#tab-route');
+  await openDevices(page);
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'off'; });
+  await closeDevices(page);
   check(await page.locator('#btn-start').isDisabled(), 'without a trainer Start still waits');
   check((await page.locator('#control-hint').textContent()).indexOf('Reference power') >= 0, 'the hint offers reference power: ' + await page.locator('#control-hint').textContent());
   check(await page.locator('#source-picker [data-source="trainer"]').getAttribute('aria-pressed') === 'true', 'the source starts as trainer');
@@ -1613,6 +1646,7 @@ async function run() {
   const inertWrites = await page.evaluate(function () { return window.__mock.writes.length; });
   // The chips live in the ride drawer now.
   await page.click('#ride-tools');
+  await openDevices(page);
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; }, null, { timeout: 10000 });
   await page.waitForTimeout(3000);
@@ -1633,6 +1667,8 @@ async function run() {
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'off'; });
   await page.waitForTimeout(1500);
   check(await page.evaluate(function () { return document.body.dataset.ride; }) === 'running', 'a trainer drop does not pause the reference ride');
+  await page.keyboard.press('Escape');
+  check(await page.locator('#devices-panel').isHidden(), 'Escape closes the devices panel before the drawer');
   await page.keyboard.press('Escape');
   check(await page.locator('.topbar').isHidden(), 'the drawer closes before the finish');
   await page.click('#btn-finish');
@@ -1669,8 +1705,10 @@ async function run() {
   await closeSheets(page);
 
   // The sections below need the trainer again.
+  await openDevices(page);
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; }, null, { timeout: 10000 });
+  await closeDevices(page);
 
   console.log('== theme and hover');
   check((await page.locator('#route-map .leaflet-control-attribution').textContent()).indexOf('OpenStreetMap') >= 0, 'the map credits OpenStreetMap');
@@ -1824,10 +1862,12 @@ async function run() {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.reload({ waitUntil: 'networkidle' });
     await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
+    await openDevices(page);
     await page.click('#dev-trainer button[data-action="connect"]');
     await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
     await page.click('#dev-hr button[data-action="connect"]');
     await page.waitForFunction(function () { return document.querySelector('#dev-hr').dataset.state === 'on'; });
+    await closeDevices(page);
     await page.click('#btn-start');
     await page.waitForFunction(function () { return Number(document.querySelector('[data-metric="distance"]').textContent) > 0.03; }, null, { timeout: 15000 });
     await page.waitForTimeout(3000);
@@ -1863,8 +1903,10 @@ async function run() {
   await page.setViewportSize({ width: 1280, height: 600 });
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
+  await openDevices(page);
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
+  await closeDevices(page);
   await page.click('#tab-free');
   await page.click('#pane-free [data-profile="intervals"]');
   await page.click('#btn-start');
@@ -1894,6 +1936,30 @@ async function run() {
     await closeSheets(page);
     await layoutAudit(page, 'desk ' + vp.name);
     await deskFit(page, 'desk ' + vp.name, { chart: true, map: true });
+    const topbar = await page.evaluate(function () {
+      const box = function (sel) { const el = document.querySelector(sel); return el ? el.getBoundingClientRect() : null; };
+      const brand = box('.brand');
+      const toggle = box('#devices-toggle');
+      const lastAction = box('.topbar-actions .button:last-child');
+      const labels = Array.from(document.querySelectorAll('.topbar-actions .topbar-label'))
+        .some(function (el) { return el.getClientRects().length > 0; });
+      return {
+        oneRow: !!brand && !!toggle && !!lastAction
+          && Math.abs(brand.top - toggle.top) < 2 && Math.abs(toggle.top - lastAction.top) < 2,
+        labels: labels,
+      };
+    });
+    check(topbar.oneRow && topbar.labels, vp.name + ': the topbar is one row with action labels ' + JSON.stringify(topbar));
+    if (vp.name === 'min-short') {
+      await openDevices(page);
+      const panel = await page.evaluate(function () {
+        const r = document.querySelector('#devices-panel').getBoundingClientRect();
+        return { bottom: Math.round(r.bottom), right: Math.round(r.right),
+          fits: r.bottom <= window.innerHeight + 1 && r.right <= window.innerWidth + 1 };
+      });
+      check(panel.fits, 'min-short: the devices panel fits the viewport ' + JSON.stringify(panel));
+      await closeDevices(page);
+    }
     await page.click('#routes-sheet > summary');
     await page.waitForTimeout(150);
     await deskFit(page, 'desk ' + vp.name + ' saved routes', {});
@@ -1905,8 +1971,10 @@ async function run() {
 
   console.log('== free ride with a route loaded');
   check(await page.locator('#map-panel').isVisible(), 'the desk shows the map of the loaded route');
+  await openDevices(page);
   await page.click('#dev-trainer button[data-action="connect"]');
   await page.waitForFunction(function () { return document.querySelector('#dev-trainer').dataset.state === 'on'; });
+  await closeDevices(page);
   await page.click('#tab-free');
   await page.click('#btn-start');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });

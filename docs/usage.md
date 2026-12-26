@@ -8,7 +8,7 @@ title: Usage
 
 ## Use
 
-1. **Connect** trainer, and heart rate strap, cadence sensor or power meter if have one. Trainer not show up? Use *Scan all* next to it. A connected power meter is what the recording, live power tile and averages use; the trainer still controls resistance. If the power meter drops, the trainer's reading takes over again.
+1. **Connect** trainer, and heart rate strap, cadence sensor or power meter if have one. Open **Devices** in the header to see every device row, its state and battery. Trainer not show up? Use *Scan all* next to it. A connected power meter is what the recording, live power tile and averages use; the trainer still controls resistance. If the power meter drops, the trainer's reading takes over again.
 2. **Plan a route**: type start and destination, pick suggestions, choose bike profile, *Plan route*. Star next to a field opens favourite places: pick one to fill the field, or give it a name and *Save* to keep what is in the field. Saved places stay on the server, usable in From, Via and To. Or load saved route. Only want a loop? Set the From field, choose length and intensity, press *Suggest loops*. The crosshair button next to From fills it with your current position.
 3. Pick mode, press **Start**. Trainer follow route. **Pause** and **Resume** hold ride; **Finish** ends it and opens a summary with **Save** and **Discard**.
 4. Press **Download FIT file**, upload in Strava under *My Activities, Upload*.
