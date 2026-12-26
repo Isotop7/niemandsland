@@ -101,6 +101,10 @@ type Server struct {
 	unitsMu     sync.RWMutex
 	unitsCache  string
 
+	// serviceWorker is the embedded sw.js with a hash of the shell assets in
+	// its cache name, computed once at startup (see pwa.go).
+	serviceWorker []byte
+
 	// Server-side Bluetooth (issue #86). ble is nil in browser mode;
 	// bleMode is what the boot JSON tells the page to load.
 	ble     *ble.Session
@@ -193,25 +197,30 @@ func New(cfg Config) (*Server, error) {
 		bearing = func() float64 { return float64(rand.Intn(360)) }
 	}
 	allowed := newHostAllowlist(cfg.AllowedHosts)
+	swBody, err := buildServiceWorker(web.FS)
+	if err != nil {
+		logger.Printf("service worker: %v", err)
+	}
 	s := &Server{
-		cfg:         cfg,
-		tpl:         tpl,
-		historyTpl:  historyTpl,
-		rideTpl:     rideTpl,
-		verifyTpl:   verifyTpl,
-		routes:      routeStore,
-		rides:       rideStore,
-		settings:    settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
-		favourites:  favourites.NewStore(filepath.Join(cfg.DataDir, "favourites.json")),
-		workouts:    workoutStore,
-		suggestions: suggest.NewStore(20, 30*time.Minute),
-		brouter:     &geo.BRouter{Client: cfg.HTTPClient, AllowPrivate: cfg.AllowPrivateBRouter},
-		photon:      &geo.Photon{BaseURL: cfg.PhotonURL, Client: cfg.HTTPClient},
-		bearing:     bearing,
-		allowed:     allowed,
-		log:         logger,
-		bleMode:     "browser",
-		done:        make(chan struct{}),
+		cfg:           cfg,
+		tpl:           tpl,
+		historyTpl:    historyTpl,
+		rideTpl:       rideTpl,
+		verifyTpl:     verifyTpl,
+		routes:        routeStore,
+		rides:         rideStore,
+		settings:      settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
+		favourites:    favourites.NewStore(filepath.Join(cfg.DataDir, "favourites.json")),
+		workouts:      workoutStore,
+		suggestions:   suggest.NewStore(20, 30*time.Minute),
+		brouter:       &geo.BRouter{Client: cfg.HTTPClient, AllowPrivate: cfg.AllowPrivateBRouter},
+		photon:        &geo.Photon{BaseURL: cfg.PhotonURL, Client: cfg.HTTPClient},
+		bearing:       bearing,
+		allowed:       allowed,
+		log:           logger,
+		serviceWorker: swBody,
+		bleMode:       "browser",
+		done:          make(chan struct{}),
 	}
 	if cfg.Demo {
 		s.demoGeocode = newRateLimiter(demoGeocodePerMinute, demoGeocodeBurst)
@@ -2170,11 +2179,21 @@ func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
 
 // handleServiceWorker serves the service worker from the root so its scope
 // covers the whole app. The Service-Worker-Allowed header is required because
-// the script lives under /static/ but must control pages at /.
+// the script lives under /static/ but must control pages at /. The response is
+// the embedded worker with the asset hash in its cache name; a changed shell
+// asset changes these bytes, which is what makes the browser install the new
+// worker and drop the old cache.
 func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
-	s.serveEmbeddedFile(w, serviceWorkerPath, "application/javascript; charset=utf-8", "service worker not found", map[string]string{
-		"Service-Worker-Allowed": "/",
-	})
+	if s.serviceWorker == nil {
+		writeErrorPage(w, http.StatusInternalServerError, "service worker unavailable")
+		return
+	}
+	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Service-Worker-Allowed", "/")
+	if _, err := w.Write(s.serviceWorker); err != nil {
+		s.log.Printf("write service worker: %v", err)
+	}
 }
 
 // handleOffline serves the offline fallback page. The service worker caches

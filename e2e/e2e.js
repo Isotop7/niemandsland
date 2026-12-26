@@ -654,6 +654,11 @@ async function run() {
   check(swResp.status() === 200, 'the service worker is served');
   check((swResp.headers()['content-type'] || '').indexOf('javascript') >= 0, 'the service worker has a javascript content type');
   check(swResp.headers()['service-worker-allowed'] === '/', 'the service worker scope covers the whole app');
+  const swBody = await swResp.text();
+  check(/const CACHE = 'niemandsland-shell-[0-9a-f]{16}';/.test(swBody), 'the service worker cache name carries the asset hash');
+  check(swBody.indexOf('__SHELL_HASH__') < 0, 'the worker serves no unreplaced hash placeholder');
+  check(swBody.indexOf("'/static/js/serverble.js'") >= 0, 'the service worker precaches serverble.js');
+  check(swBody.indexOf("'/static/js/demo.js'") >= 0 && swBody.indexOf("'/static/js/demo-mock.js'") >= 0, 'the service worker precaches the demo scripts');
   // navigator.serviceWorker.ready never rejects — if the SW fails to install
   // (e.g. cache.addAll rejects on a failed asset fetch), the promise stays
   // pending forever. Race it against a timeout and surface console errors so
