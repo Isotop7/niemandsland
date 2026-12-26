@@ -1,7 +1,6 @@
 package ble
 
 import (
-	"errors"
 	"fmt"
 	"time"
 
@@ -33,14 +32,14 @@ func (s *Session) writeNow(bytes []byte, label string, gen int) error {
 	if gen != d.Gen {
 		s.mu.Unlock()
 		s.trace("control", "tx", bytes, label+": connection changed")
-		return errors.New("the trainer connection changed")
+		return publicErr("the trainer connection changed")
 	}
 	ch := d.control
 	ready := d.State == StateOn || d.Closing
 	s.mu.Unlock()
 	if ch == nil || !ready {
 		s.trace("control", "tx", bytes, label+": refused, trainer not ready")
-		return errors.New("the trainer is not ready")
+		return publicErr("the trainer is not ready")
 	}
 	op := bytes[0]
 	s.trace("control", "tx", bytes, label)
@@ -53,9 +52,24 @@ func (s *Session) writeNow(bytes []byte, label string, gen int) error {
 	res := <-resp
 	s.trace("control", "", nil, label+": "+res.resultName)
 	if !res.ok {
-		return errors.New(res.resultName)
+		return publicErr("%s", publicControlText(res.resultName))
 	}
 	return nil
+}
+
+// publicControlText names an exchange outcome for the rider. The queue's own
+// markers (superseded, write failed, disconnected) read like protocol errors,
+// so they get a plain sentence; a trainer's FTMS result name stays as it is.
+func publicControlText(name string) string {
+	switch name {
+	case "superseded":
+		return "the trainer connection changed"
+	case "write failed":
+		return "the command could not be sent"
+	case "disconnected":
+		return "the trainer disconnected"
+	}
+	return name
 }
 
 // waitForResponse registers the open exchange and arms its timeout.
