@@ -37,6 +37,21 @@ const (
 // repeats forever so a trainer that wakes late reconnects without the rider.
 var defaultReconnectDelays = []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second}
 
+// PublicError is a session failure whose message is written for the rider
+// and may leave the server. Everything else is a transport error (blelink:
+// BlueZ, D-Bus) whose text is only for the log, so the HTTP layer and the
+// device events answer with a fixed message instead (issue #103).
+type PublicError struct {
+	msg string
+}
+
+func (e *PublicError) Error() string { return e.msg }
+
+// publicErr builds a PublicError from a format string.
+func publicErr(format string, a ...any) error {
+	return &PublicError{msg: fmt.Sprintf(format, a...)}
+}
+
 // errStale aborts an attempt whose link was replaced while it worked.
 var errStale = errors.New("connection superseded")
 
@@ -278,7 +293,7 @@ func (s *Session) Connect(kind, id string) error {
 	d := s.slots[kind]
 	if d == nil {
 		s.mu.Unlock()
-		return fmt.Errorf("unknown device slot %q", kind)
+		return publicErr("unknown device slot %q", kind)
 	}
 	if d.State == StateConnecting {
 		s.mu.Unlock()
@@ -312,7 +327,7 @@ func (s *Session) Connect(kind, id string) error {
 		if other != d && other.WantReconnect && other.ID == id {
 			label := other.Label
 			s.mu.Unlock()
-			return fmt.Errorf("that device is already connected as %s", label)
+			return publicErr("that device is already connected as %s", label)
 		}
 	}
 	d.ID = id
@@ -445,7 +460,7 @@ func (s *Session) Control(op string, args ControlArgs) error {
 		}
 		return s.writeControl(ftms.SpinDown(args.Cancel), label)
 	}
-	return fmt.Errorf("unknown control op %q", op)
+	return publicErr("unknown control op %q", op)
 }
 
 // ControlArgs carries the parameters of the Control operations.
@@ -538,13 +553,21 @@ func (s *Session) setControl(value bool, reason string) {
 	s.emit.emit(Event{Type: "control", Data: ControlEvent{HasControl: value, Reason: reason}})
 }
 
-// fail puts the slot into the error state with the error's message.
+// fail puts the slot into the error state with the error's message. Only a
+// PublicError's text reaches the device event; a transport error is traced
+// in full and the slot reports a fixed message, so the D-Bus text never
+// travels on the event stream to the page.
 func (s *Session) fail(d *Slot, err error) {
+	message := "The device connection failed."
+	var pe *PublicError
+	if errors.As(err, &pe) {
+		message = pe.Error()
+	}
 	s.mu.Lock()
-	d.Error = err.Error()
+	d.Error = message
 	s.mu.Unlock()
 	s.trace("error", "", nil, d.Kind+": "+err.Error())
-	s.setState(d, StateError, err.Error())
+	s.setState(d, StateError, message)
 }
 
 // trace emits one log event. The browser client feeds the debug log with
@@ -994,7 +1017,7 @@ func (s *Session) openClick(d *Slot, gen int) error {
 		return fail(errStale)
 	}
 	if version == "" {
-		return fail(errors.New("no answer from the Zwift Click; press a button and try again"))
+		return fail(publicErr("no answer from the Zwift Click; press a button and try again"))
 	}
 	s.trace("click", "", nil, "handshake complete: "+version)
 	if version == "v2" {
