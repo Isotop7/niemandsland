@@ -16,12 +16,12 @@ import (
 // Loop suggestions are the strictest because one request fans out into up to
 // six BRouter calls.
 const (
-	demoGeocodePerMinute = 30
+	demoGeocodePerMinute = 20
 	demoGeocodeBurst     = 10
 	demoPlanPerMinute    = 6
 	demoPlanBurst        = 2
-	demoSuggestPerMinute = 1
-	demoSuggestBurst     = 1
+	demoSuggestPerMinute = 3
+	demoSuggestBurst     = 2
 )
 
 // rateLimiter is a per-key token bucket. A key starts with burst tokens and

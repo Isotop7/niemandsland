@@ -21,7 +21,7 @@ A bike trainer controller for the browser. Plan a route, ride its gradient on a 
 
 ## Try the demo
 
-No trainer at hand? Open **<https://nl-demo.hr94.de>** and press *Connect* — a simulated trainer, heart rate strap and Click plus a sample route are served inside the page. Route planning, loop suggestions and place search are on, limited per visitor to 6 route plans, 1 loop suggestion and 30 place searches a minute so the public BRouter and Photon instances stay free. The saved sample route is always there to ride.
+No trainer at hand? Open **<https://nl-demo.hr94.de>** and press *Connect* — a simulated trainer, heart rate strap and Click plus a sample route are served inside the page. Route planning, loop suggestions and place search are on, limited per visitor to 6 route plans, 3 loop suggestions and 20 place searches a minute so the public BRouter and Photon instances stay free. The saved sample route is always there to ride.
 
 To run the demo locally instead:
 
