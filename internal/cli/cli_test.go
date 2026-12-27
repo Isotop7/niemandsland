@@ -219,7 +219,7 @@ func TestAuthTokenFlag(t *testing.T) {
 	}
 	// A token padded by an env file is trimmed so it matches the bearer
 	// header, which trims when parsed, and a whitespace-only one is refused.
-	opts, _, err = Parse(nil, env(map[string]string{"NL_AUTH_TOKEN": "  padded token \n"}))
+	opts, _, err = Parse(nil, env(map[string]string{"NL_AUTH_TOKEN": "  padded token \n"})) //nolint:gosec // Test fixture, not a credential.
 	if err != nil {
 		t.Fatal(err)
 	}
