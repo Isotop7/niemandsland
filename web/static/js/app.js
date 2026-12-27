@@ -1038,12 +1038,13 @@
   });
 
   // A list swap replaces the buttons; keep the chosen workout's pressed
-  // state and clear the file input only after a successful import.
-  document.body.addEventListener('htmx:afterSwap', function (event) {
-    const target = event.detail.target;
-    if (!target || target.id !== 'workouts-list') return;
+  // state and clear the file input only after a successful import. The
+  // backup import swaps the list out of band, so that path lands on the
+  // oob event, not on the request target.
+  function reconcileWorkoutList() {
     const list = $('#workouts-list');
-    if (workoutFile && list && list.querySelector('.hint[role="status"]')) workoutFile.value = '';
+    if (!list) return;
+    if (workoutFile && list.querySelector('.hint[role="status"]')) workoutFile.value = '';
     const chosenId = workoutSource && workoutSource.id ? workoutSource.id : '';
     if (!chosenId) {
       syncWorkoutButtons();
@@ -1056,6 +1057,16 @@
       return;
     }
     syncWorkoutButtons();
+  }
+
+  document.body.addEventListener('htmx:afterSwap', function (event) {
+    const target = event.detail.target;
+    if (target && target.id === 'workouts-list') reconcileWorkoutList();
+  });
+
+  document.body.addEventListener('htmx:oobAfterSwap', function (event) {
+    const target = event.detail.target;
+    if (target && target.id === 'workouts-list') reconcileWorkoutList();
   });
 
   // A 200 answer with an error notice is a rejected import, not a save.
