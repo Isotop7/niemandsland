@@ -84,7 +84,7 @@ Dark left to light right: the desktop ride view in both themes.
 - **Map**: route on OpenStreetMap tiles, with start, finish, your position. The dark theme inverts the tile pane. Zoom set in metres (100 m up to 50 km, or whole route), stay there while map follow you.
 - **Time estimate**: route card show how long route take at power set in settings. Same power play the route at reference power.
 - **Favourite places**: star next to From, Via or To saves place in that field; same star later fills any of the three fields with it.
-- **Extras**: saved routes and rides with inline rename, full ride list with a ZIP export of every FIT and summary (with `skipped.txt` when unreadable files were left out), autosave in browser so reload not lose ride, screen wake lock while riding.
+- **Extras**: saved routes and rides with inline rename, full backup export and import as a ZIP (rides, routes, workouts, favourites, settings, with `skipped.txt` when unreadable files were left out), autosave in browser so reload not lose ride, screen wake lock while riding.
 
 ## Requirements
 

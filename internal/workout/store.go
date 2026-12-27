@@ -21,6 +21,10 @@ var ErrNotFound = errors.New("workout not found")
 // validation. A listing skips such files and reports them.
 var ErrCorrupt = errors.New("workout file is corrupt")
 
+// ErrExists is returned by Import when a workout with the same ID is already
+// stored. An import never overwrites a stored workout.
+var ErrExists = errors.New("workout already stored")
+
 // writeFile is fsutil.WriteAtomic, replaceable by tests.
 var writeFile = fsutil.WriteAtomic
 
@@ -121,6 +125,46 @@ func (s *Store) Save(w *Workout) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return writeFile(s.path(w.ID), data)
+}
+
+// Path returns the path of a workout's JSON file.
+func (s *Store) Path(id string) (string, error) {
+	if !fsutil.ValidID(id) {
+		return "", ErrNotFound
+	}
+	path := s.path(id)
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return "", ErrNotFound
+		}
+		return "", fmt.Errorf("read workout: %w", err)
+	}
+	return path, nil
+}
+
+// Import adds a workout from a backup. It validates the workout, refuses to
+// overwrite a stored workout and writes the file. The existence check and the
+// write happen under one lock hold so a concurrent save cannot slip between
+// them. An *fsutil.UnsyncedError means the workout was installed.
+func (s *Store) Import(w *Workout) error {
+	if !fsutil.ValidID(w.ID) {
+		return fmt.Errorf("invalid workout ID %q", w.ID)
+	}
+	if err := w.Validate(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(w)
+	if err != nil {
+		return fmt.Errorf("encode workout: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, err := os.Stat(s.path(w.ID)); err == nil {
+		return ErrExists
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check workout %s: %w", w.ID, err)
+	}
 	return writeFile(s.path(w.ID), data)
 }
 
