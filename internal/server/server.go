@@ -416,6 +416,7 @@ type historyPageData struct {
 	TimeBars     chart.HistoryBars
 	DistanceBars chart.HistoryBars
 	AscentBars   chart.HistoryBars
+	TSSBars      chart.HistoryBars
 	PowerLine    chart.HistoryLine
 	HRLine       chart.HistoryLine
 }
@@ -576,17 +577,18 @@ var templateFuncs = template.FuncMap{
 // saves, so the mode must be part of it.
 func (s *Server) bootJSON(set settings.Settings) string {
 	data, err := json.Marshal(struct {
-		RiderKG   float64 `json:"riderKg"`
-		BikeKG    float64 `json:"bikeKg"`
-		MaxGrade  float64 `json:"maxGrade"`
-		Crr       float64 `json:"crr"`
-		Cw        float64 `json:"cw"`
-		EstPowerW float64 `json:"estPowerW"`
-		FTPW      float64 `json:"ftpW"`
-		Units     string  `json:"units"`
-		AutoPause bool    `json:"autoPause"`
-		BLEMode   string  `json:"bleMode"`
-	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.FTPW, unitsMode(set.Units), set.AutoPause, s.bleMode})
+		RiderKG    float64 `json:"riderKg"`
+		BikeKG     float64 `json:"bikeKg"`
+		MaxGrade   float64 `json:"maxGrade"`
+		Crr        float64 `json:"crr"`
+		Cw         float64 `json:"cw"`
+		EstPowerW  float64 `json:"estPowerW"`
+		FTPW       float64 `json:"ftpW"`
+		Units      string  `json:"units"`
+		AutoPause  bool    `json:"autoPause"`
+		PowerAvg3s bool    `json:"powerAvg3s"`
+		BLEMode    string  `json:"bleMode"`
+	}{set.RiderKG, set.BikeKG, set.MaxGrade, set.Crr, set.Cw(), set.EstPowerW, set.FTPW, unitsMode(set.Units), set.AutoPause, set.PowerAvg3s, s.bleMode})
 	if err != nil {
 		return "{}"
 	}
@@ -1982,11 +1984,15 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	times := make([]float64, n)
 	distances := make([]float64, n)
 	ascents := make([]float64, n)
+	tss := make([]float64, n)
 	for i, wk := range rep.Weeks {
 		labels[i] = wk.Label
 		times[i] = float64(wk.TimeMS) / 60000
 		distances[i] = units.Distance(wk.Distance, mode)
 		ascents[i] = units.Elevation(wk.Ascent, mode)
+		if wk.TSS != nil {
+			tss[i] = *wk.TSS
+		}
 	}
 	// The rides list of the history page uses the same unit system.
 	data.RidesList.Units = mode
@@ -2003,6 +2009,15 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	data.TimeBars = chart.Bars(times, labels, format0)
 	data.DistanceBars = chart.Bars(distances, labels, distLabel)
 	data.AscentBars = chart.Bars(ascents, labels, ascentLabel)
+	// TSS has no unit suffix and the values table shows whole numbers, so the
+	// bars use the same 0-decimal format as the table. A week without a load
+	// has no title: the table shows a dash, not a measured zero.
+	data.TSSBars = chart.Bars(tss, labels, format0)
+	for i, wk := range rep.Weeks {
+		if wk.TSS == nil {
+			data.TSSBars.Bars[i].Title = ""
+		}
+	}
 
 	rn := len(rep.Recent)
 	recentLabels := make([]string, rn)

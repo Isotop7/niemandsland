@@ -133,6 +133,28 @@
       </details>
     </article>
 
+    {{if .Report.Totals.TSS}}
+    <article class="history-chart-card">
+      <h2>Weekly training stress (TSS)</h2>
+      <svg class="history-svg" viewBox="0 0 720 200" role="img" aria-labelledby="hist-tss-title hist-tss-desc">
+        <title id="hist-tss-title">Weekly training stress</title>
+        <desc id="hist-tss-desc">Bar chart of training stress score summed for each week in the history, including weeks without a load.</desc>
+        <g class="history-grid">
+          {{range .TSSBars.Grid}}<line x1="48" x2="708" y1="{{.Y}}" y2="{{.Y}}"/><text x="42" y="{{.Y}}" dy="0.32em" text-anchor="end">{{.Label}}</text>
+          {{end}}
+        </g>
+        <g class="history-bars">
+          {{range .TSSBars.Bars}}<rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}">{{if .Title}}<title>{{.Title}}</title>{{end}}</rect>
+          {{end}}
+        </g>
+        <g class="history-ticks">
+          {{range .TSSBars.Ticks}}<text x="{{.X}}" y="184" text-anchor="middle">{{.Label}}</text>
+          {{end}}
+        </g>
+      </svg>
+    </article>
+    {{end}}
+
     <article class="history-chart-card history-trends">
       <h2>Power and heart rate, last 12 weeks</h2>
       <p class="hint">Mean of each ride's average; rides without that sensor are left out. Gaps mark weeks with no reading.</p>

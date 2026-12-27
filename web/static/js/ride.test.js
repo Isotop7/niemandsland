@@ -1362,6 +1362,60 @@ test('a power meter does not change a reference ride', () => {
   }
 });
 
+test('the optional 3 s power average smooths the live readout only', () => {
+  const h = loadRide({ trainer: true });
+  const settings = {
+    riderKg: 75, bikeKg: 10, maxGrade: 10, crr: 0.004, estPowerW: 150,
+    units: 'metric', powerAvg3s: true,
+  };
+  const feed = function (w) {
+    h.emit('bike', { data: { present: { speed: true, power: true }, speed: 36, power: w } });
+    h.advance(1000);
+  };
+  try {
+    h.Ride.setRoute(route(6000));
+    h.Ride.start();
+    // Off by default: the tile shows the last trainer packet.
+    feed(100); feed(120); feed(140);
+    assert.equal(h.Ride.getState().live.power, 140);
+    assert.equal(h.Ride.getState().powerAvg3s, false);
+
+    // On: the mean of the last three recorded 1 s samples, rounded once so
+    // the tile and the zone it tints read the same watt.
+    h.Ride.setSettings(settings);
+    assert.equal(h.Ride.getState().live.power, 120);
+    feed(300);
+    const s = h.Ride.getState();
+    assert.equal(s.live.power, 187);
+    // Recorded samples, the average and the maximum stay raw.
+    const samples = h.Ride.getSamples();
+    assert.equal(samples[samples.length - 1].power, 300);
+    assert.equal(s.avgPower, 165);
+    assert.equal(s.maxPower, 300);
+
+    // Off again: back to the last reading.
+    h.Ride.setSettings(Object.assign({}, settings, { powerAvg3s: false }));
+    assert.equal(h.Ride.getState().live.power, 300);
+
+    // A pause gap starts a new window; the mean does not reach across it.
+    h.Ride.setSettings(settings);
+    h.Ride.pause();
+    h.advance(5000);
+    h.Ride.resume();
+    feed(240);
+    assert.equal(h.Ride.getState().live.power, 240);
+
+    // A sample without a power reading ends the window too, and a stale
+    // reading shows nothing instead of an old mean.
+    h.advance(4000);
+    assert.equal(h.Ride.getState().live.power, null);
+    feed(200);
+    assert.equal(h.Ride.getState().live.power, 200);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test('RR intervals from the HR strap are carried into the recorded sample', () => {
   const h = loadRide();
   try {

@@ -37,6 +37,9 @@
   // trainer dropout instead of pausing on one missing notification.
   const AUTO_PAUSE_SPEED_KMH = 1;
   const AUTO_PAUSE_MS = 3000;
+  // The 3 s power average spans one recorded sample per second; a wider gap
+  // between samples (a pause, a stalled tab) starts a fresh window.
+  const AVG_SAMPLE_GAP_MS = 1500;
 
   const listeners = {};
   function on(evt, fn) {
@@ -62,6 +65,7 @@
     estPowerW: DEFAULT_REF_POWER,
     units: 'metric',
     autoPause: false,
+    powerAvg3s: false,
   };
 
   // Latest sensor values. Trainer values are cleared when it disconnects
@@ -247,6 +251,35 @@
     if (live.sensorPower != null && fresh(live.sensorPowerAt, now)) return live.sensorPower;
     if (live.power != null && fresh(live.powerAt, now)) return live.power;
     return null;
+  }
+
+  // The optional 3 s average for the live Power readout: the mean of the last
+  // three recorded 1 s samples. A sample without a power reading, or a pause
+  // gap between samples, ends the window, so a dropped trainer or a paused
+  // ride never keeps an old number on screen.
+  function avgPower3() {
+    const samples = state.samples;
+    let sum = 0;
+    let n = 0;
+    for (let i = samples.length - 1; i >= 0 && n < 3; i--) {
+      const p = samples[i].power;
+      if (typeof p !== 'number' || !Number.isFinite(p)) break;
+      if (n > 0 && samples[i + 1].ts - samples[i].ts > AVG_SAMPLE_GAP_MS) break;
+      sum += p;
+      n++;
+    }
+    return n > 0 ? sum / n : null;
+  }
+
+  // The power shown live on the tile, the power zone and the chart tip. With
+  // the setting off, or before a sample exists, it is the raw reading. The
+  // mean is rounded once so the number on the tile and the zone it tints
+  // never disagree.
+  function shownPower(now) {
+    const raw = currentPower(now);
+    if (!settings.powerAvg3s || raw == null) return raw;
+    const avg = avgPower3();
+    return avg == null ? raw : Math.round(avg);
   }
 
   // Speed of the reference playback: the grade at the current position and a
@@ -919,6 +952,7 @@
       estPowerW: refPower(next.estPowerW),
       units: next.units === 'imperial' ? 'imperial' : 'metric',
       autoPause: !!next.autoPause,
+      powerAvg3s: !!next.powerAvg3s,
     };
     if (state.status === 'idle' && wasEst) state.refPowerW = settings.estPowerW;
     // A lower maximum grade narrows the profile; the clock keeps its place.
@@ -1543,7 +1577,7 @@
         // A reference ride shows what the simulation produces, not a trainer
         // reading, and nothing before it starts. A stale trainer reading is
         // shown as absent, like the distance treats it.
-        power: reference ? (riding ? state.refPowerW : null) : currentPower(),
+        power: reference ? (riding ? state.refPowerW : null) : shownPower(),
         hr: currentHr(),
         cadence: currentCadence(),
         speed: reference
@@ -1566,6 +1600,7 @@
       finishReason: state.finishReason,
       pauseReason: state.pauseReason,
       autoPause: settings.autoPause,
+      powerAvg3s: settings.powerAvg3s,
       summary: state.summary,
     };
   }
