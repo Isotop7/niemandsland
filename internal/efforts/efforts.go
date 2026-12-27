@@ -4,10 +4,15 @@ package efforts
 
 import (
 	"math"
+	"regexp"
 	"time"
 
 	"niemandsland/internal/ride"
 )
+
+// referenceSuffix matches the marker ride.js used to append to the name of
+// a reference ride before the source field existed.
+var referenceSuffix = regexp.MustCompile(` \(reference power [0-9]+ W\)$`)
 
 // lengthSlack covers the rounding of the recorded distance and of the route
 // length: the browser compares them in centimetres, so a ride that stopped
@@ -78,6 +83,9 @@ func Build(summaries []ride.Summary, routes []Route) map[string]Best {
 		if !usable(sum) {
 			continue
 		}
+		if effectivelyReference(sum) {
+			continue
+		}
 		best := out[sum.RouteID]
 		best.Rides++
 		out[sum.RouteID] = best
@@ -100,6 +108,19 @@ func Build(summaries []ride.Summary, routes []Route) map[string]Best {
 		out[sum.RouteID] = best
 	}
 	return out
+}
+
+// effectivelyReference reports whether a ride was driven by the simulation
+// rather than a trainer, so it cannot hold a route best effort. An explicit
+// source decides on its own. A summary with an empty source predates the
+// field and follows the legacy rule: a name that still ends with the exact
+// marker " (reference power <N> W)" counts as reference. Renamed historical
+// simulations without the suffix cannot be recovered.
+func effectivelyReference(sum ride.Summary) bool {
+	if sum.Source != "" {
+		return sum.Source == "reference"
+	}
+	return referenceSuffix.MatchString(sum.Name)
 }
 
 // usable reports whether the summary describes a ride that can hold a

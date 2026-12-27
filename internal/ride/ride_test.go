@@ -98,6 +98,34 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
+func TestSummarizeKeepsSource(t *testing.T) {
+	r := sampleRide()
+	r.Source = "reference"
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Source != "reference" {
+		t.Errorf("source = %q, want reference", s.Source)
+	}
+}
+
+func TestValidateSource(t *testing.T) {
+	for _, src := range []string{"", "trainer", "reference"} {
+		r := sampleRide()
+		r.Source = src
+		if err := Validate(r); err != nil {
+			t.Errorf("source %q rejected: %v", src, err)
+		}
+	}
+	bad := sampleRide()
+	bad.Source = "simulator"
+	err := Validate(bad)
+	if err == nil || !strings.Contains(err.Error(), `source "simulator" must be trainer or reference`) {
+		t.Fatalf("source simulator error = %v, want source error", err)
+	}
+}
+
 func TestSummarizeStoresCompactTrace(t *testing.T) {
 	r := sampleRide()
 	r.Samples[5].Power = nil
