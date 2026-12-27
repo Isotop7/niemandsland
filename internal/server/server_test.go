@@ -244,6 +244,50 @@ func TestIndex(t *testing.T) {
 	}
 }
 
+func TestPermissionsPolicyHeader(t *testing.T) {
+	srv, _ := newTestApp(t)
+
+	want := "camera=(), microphone=(), payment=(), usb=(), midi=(), " +
+		"magnetometer=(), gyroscope=(), accelerometer=(), picture-in-picture=()"
+
+	// A normal page carries the policy, and the features the app uses stay
+	// available: geolocation (start point), fullscreen (cockpit), screen wake
+	// lock (ride) and the clipboard (copy buttons).
+	resp := do(t, srv, http.MethodGet, "/", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP %d", resp.StatusCode)
+	}
+	got := resp.Header.Get("Permissions-Policy")
+	if got != want {
+		t.Errorf("Permissions-Policy = %q, want %q", got, want)
+	}
+	for _, feature := range []string{"geolocation", "fullscreen", "screen-wake-lock", "clipboard"} {
+		if strings.Contains(got, feature+"=") {
+			t.Errorf("Permissions-Policy %q denies %s, which the app uses", got, feature)
+		}
+	}
+
+	// The host guard refuses before the mux runs; the header must still be
+	// there because securityHeaders wraps sameOriginOnly.
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "evil.example"
+	refused, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	read(t, refused)
+	_ = refused.Body.Close()
+	if refused.StatusCode != http.StatusForbidden {
+		t.Fatalf("refused status = %d, want 403", refused.StatusCode)
+	}
+	if got := refused.Header.Get("Permissions-Policy"); got != want {
+		t.Errorf("refused Permissions-Policy = %q, want %q", got, want)
+	}
+}
+
 func TestIndexTheme(t *testing.T) {
 	srv, _ := newTestApp(t)
 	tests := []struct {
