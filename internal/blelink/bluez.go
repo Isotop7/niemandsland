@@ -13,10 +13,6 @@ import (
 	"tinygo.org/x/bluetooth"
 )
 
-// ErrNotFound is returned when a service or characteristic is not present on
-// the connected peripheral.
-var ErrNotFound = errors.New("blelink: service or characteristic not found")
-
 // bluezCentral talks to BlueZ over the system D-Bus through tinygo's
 // adapter. The host needs bluetoothd running and a D-Bus policy that allows
 // sending to org.bluez (BlueZ >= 5.64 allows it by default).
