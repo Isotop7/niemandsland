@@ -144,7 +144,7 @@
           {{end}}
         </g>
         <g class="history-bars">
-          {{range .TSSBars.Bars}}<rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}"><title>{{.Title}}</title></rect>
+          {{range .TSSBars.Bars}}<rect x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}">{{if .Title}}<title>{{.Title}}</title>{{end}}</rect>
           {{end}}
         </g>
         <g class="history-ticks">

@@ -1380,12 +1380,13 @@ test('the optional 3 s power average smooths the live readout only', () => {
     assert.equal(h.Ride.getState().live.power, 140);
     assert.equal(h.Ride.getState().powerAvg3s, false);
 
-    // On: the mean of the last three recorded 1 s samples.
+    // On: the mean of the last three recorded 1 s samples, rounded once so
+    // the tile and the zone it tints read the same watt.
     h.Ride.setSettings(settings);
     assert.equal(h.Ride.getState().live.power, 120);
     feed(300);
     const s = h.Ride.getState();
-    assert.ok(Math.abs(s.live.power - (120 + 140 + 300) / 3) < 1e-9, 'shown power ' + s.live.power);
+    assert.equal(s.live.power, 187);
     // Recorded samples, the average and the maximum stay raw.
     const samples = h.Ride.getSamples();
     assert.equal(samples[samples.length - 1].power, 300);

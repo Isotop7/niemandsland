@@ -2010,8 +2010,14 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	data.DistanceBars = chart.Bars(distances, labels, distLabel)
 	data.AscentBars = chart.Bars(ascents, labels, ascentLabel)
 	// TSS has no unit suffix and the values table shows whole numbers, so the
-	// bars use the same 0-decimal format as the table.
+	// bars use the same 0-decimal format as the table. A week without a load
+	// has no title: the table shows a dash, not a measured zero.
 	data.TSSBars = chart.Bars(tss, labels, format0)
+	for i, wk := range rep.Weeks {
+		if wk.TSS == nil {
+			data.TSSBars.Bars[i].Title = ""
+		}
+	}
 
 	rn := len(rep.Recent)
 	recentLabels := make([]string, rn)

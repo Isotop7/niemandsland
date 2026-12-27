@@ -272,12 +272,14 @@
   }
 
   // The power shown live on the tile, the power zone and the chart tip. With
-  // the setting off, or before a sample exists, it is the raw reading.
+  // the setting off, or before a sample exists, it is the raw reading. The
+  // mean is rounded once so the number on the tile and the zone it tints
+  // never disagree.
   function shownPower(now) {
     const raw = currentPower(now);
     if (!settings.powerAvg3s || raw == null) return raw;
     const avg = avgPower3();
-    return avg == null ? raw : avg;
+    return avg == null ? raw : Math.round(avg);
   }
 
   // Speed of the reference playback: the grade at the current position and a

@@ -139,38 +139,54 @@ func TestHistoryTSSBarChart(t *testing.T) {
 		}
 	}
 
-	// The TSS card's bar titles against the TSS column of the values table.
+	// The TSS card's bars against the TSS column of the values table, week for
+	// week. The labels carry no year, so position is the only safe key.
 	card := page[strings.Index(page, `id="hist-tss-title"`):]
 	if end := strings.Index(card, "</article>"); end >= 0 {
 		card = card[:end]
 	}
-	rows := map[string]string{}
-	for _, m := range regexp.MustCompile(`<tr><td>([^<]+)</td><td>\d+</td><td>[^<]*</td><td>([^<]*)</td></tr>`).FindAllStringSubmatch(page, -1) {
-		rows[m[1]] = m[2]
+	barGroup := card
+	if i := strings.Index(card, `<g class="history-bars">`); i >= 0 {
+		barGroup = card[i:]
 	}
-	if len(rows) == 0 {
+	if end := strings.Index(barGroup, "</g>"); end >= 0 {
+		barGroup = barGroup[:end]
+	}
+	type tssBar struct {
+		label, num string
+		tided      bool
+	}
+	var bars []tssBar
+	for _, m := range regexp.MustCompile(`<rect [^>]*>(?:<title>([^<]*)</title>)?</rect>`).FindAllStringSubmatch(barGroup, -1) {
+		b := tssBar{}
+		if m[1] != "" {
+			label, num, ok := strings.Cut(m[1], ": ")
+			b.label, b.num, b.tided = label, num, ok
+		}
+		bars = append(bars, b)
+	}
+	var table [][2]string
+	for _, m := range regexp.MustCompile(`<tr><td>([^<]+)</td><td>\d+</td><td>[^<]*</td><td>([^<]*)</td></tr>`).FindAllStringSubmatch(page, -1) {
+		table = append(table, [2]string{m[1], m[2]})
+	}
+	if len(table) == 0 {
 		t.Fatalf("values table has no TSS column:\n%s", page)
 	}
+	if len(bars) != len(table) {
+		t.Fatalf("TSS card has %d bars, values table %d rows", len(bars), len(table))
+	}
 	compared := 0
-	for _, m := range regexp.MustCompile(`<title>([^<]+)</title>`).FindAllStringSubmatch(card, -1) {
-		label, num, ok := strings.Cut(m[1], ": ")
-		if !ok {
-			continue // the chart's own title element
-		}
-		want, ok := rows[label]
-		if !ok {
-			t.Errorf("bar title %q has no row in the values table", m[1])
-			continue
-		}
-		if want == "–" {
-			// A week without a load draws no bar; the table shows a dash.
-			if num != "0" {
-				t.Errorf("bar title %q for a week without a load, want 0", m[1])
+	for i, row := range table {
+		b := bars[i]
+		if row[1] == "–" {
+			// A week without a load draws no bar title; the table shows a dash.
+			if b.tided {
+				t.Errorf("week %s has no load, bar title %q, want none", row[0], b.label+": "+b.num)
 			}
 			continue
 		}
-		if num != want {
-			t.Errorf("bar title %q, values table shows %s", m[1], want)
+		if !b.tided || b.num != row[1] || b.label != row[0] {
+			t.Errorf("week %s: bar title %q, values table shows %s", row[0], b.label+": "+b.num, row[1])
 		}
 		compared++
 	}
