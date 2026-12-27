@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -53,6 +54,128 @@ func TestSettingsAutoPauseOption(t *testing.T) {
 	saved = read(t, do(t, srv, http.MethodPost, "/settings", settingsForm(up.brouter.URL+"/brouter")))
 	if !strings.Contains(saved, `&#34;autoPause&#34;:false`) {
 		t.Errorf("unchecked auto-pause:\n%s", saved)
+	}
+}
+
+func TestSettingsPowerAverageOption(t *testing.T) {
+	srv, up := newTestApp(t)
+
+	body := read(t, do(t, srv, http.MethodGet, "/settings", nil))
+	if !strings.Contains(body, `name="powerAvg3s"`) {
+		t.Fatalf("settings form lacks the power average checkbox:\n%s", body)
+	}
+	if strings.Contains(body, `name="powerAvg3s" type="checkbox" value="on" checked`) {
+		t.Errorf("the 3 s power average must be off by default:\n%s", body)
+	}
+
+	vals := settingsForm(up.brouter.URL + "/brouter")
+	vals.Set("powerAvg3s", "on")
+	saved := read(t, do(t, srv, http.MethodPost, "/settings", vals))
+	if !strings.Contains(saved, "Settings saved.") || !strings.Contains(saved, `&#34;powerAvg3s&#34;:true`) {
+		t.Errorf("saving the power average:\n%s", saved)
+	}
+	index := read(t, do(t, srv, http.MethodGet, "/", nil))
+	if !strings.Contains(index, `&#34;powerAvg3s&#34;:true`) {
+		t.Errorf("boot JSON lacks the power average setting:\n%s", index)
+	}
+	body = read(t, do(t, srv, http.MethodGet, "/settings", nil))
+	if !strings.Contains(body, `name="powerAvg3s" type="checkbox" value="on" checked`) {
+		t.Errorf("saved power average is not shown checked:\n%s", body)
+	}
+
+	// An unchecked box submits nothing for its field and turns it off again.
+	saved = read(t, do(t, srv, http.MethodPost, "/settings", settingsForm(up.brouter.URL+"/brouter")))
+	if !strings.Contains(saved, `&#34;powerAvg3s&#34;:false`) {
+		t.Errorf("unchecked power average:\n%s", saved)
+	}
+}
+
+// A ride long enough for a load: 40 s at 200 W against the FTP setting.
+func rideWithLoad(t *testing.T, srv *httptest.Server, id string, ts int64, power int) {
+	t.Helper()
+	payload := ridePayload()
+	payload["id"] = id
+	var samples []map[string]any
+	for i := 0; i < 40; i++ {
+		samples = append(samples, map[string]any{
+			"ts": ts + int64(i)*1000, "dist": i * 8.0, "power": power,
+		})
+	}
+	payload["samples"] = samples
+	payload["events"] = []map[string]any{
+		{"ts": ts, "type": "start"}, {"ts": ts + 39_000, "type": "stop"},
+	}
+	payload["timerMs"] = 39_000
+	if resp, body := postRide(t, srv, payload); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("save ride: HTTP %d\n%s", resp.StatusCode, body)
+	}
+}
+
+func TestHistoryTSSBarChart(t *testing.T) {
+	srv, up := newTestApp(t)
+	vals := settingsForm(up.brouter.URL + "/brouter")
+	vals.Set("ftpW", "200")
+	if body := read(t, do(t, srv, http.MethodPost, "/settings", vals)); !strings.Contains(body, "Settings saved.") {
+		t.Fatalf("settings save failed: %s", body)
+	}
+
+	// One ride with a load (week of 8 Dec 2025), one ride without power in
+	// the following week: the bar titles and the values table must agree.
+	rideWithLoad(t, srv, "20251212-172000-10ad", 1765560000000, 200)
+	plain := ridePayload()
+	plain["id"] = "20251215-172000-abcd"
+	plain["name"] = "No power ride"
+	plain["samples"] = []map[string]any{{"ts": 1765821600000, "dist": 0}}
+	plain["events"] = []map[string]any{{"ts": 1765821600000, "type": "start"}}
+	plain["timerMs"] = 1000
+	if resp, body := postRide(t, srv, plain); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("save ride: HTTP %d\n%s", resp.StatusCode, body)
+	}
+
+	page := read(t, do(t, srv, http.MethodGet, "/history", nil))
+	for _, want := range []string{"Weekly training stress (TSS)", `id="hist-tss-title"`} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("history page lacks %q:\n%s", want, page)
+		}
+	}
+
+	// The TSS card's bar titles against the TSS column of the values table.
+	card := page[strings.Index(page, `id="hist-tss-title"`):]
+	if end := strings.Index(card, "</article>"); end >= 0 {
+		card = card[:end]
+	}
+	rows := map[string]string{}
+	for _, m := range regexp.MustCompile(`<tr><td>([^<]+)</td><td>\d+</td><td>[^<]*</td><td>([^<]*)</td></tr>`).FindAllStringSubmatch(page, -1) {
+		rows[m[1]] = m[2]
+	}
+	if len(rows) == 0 {
+		t.Fatalf("values table has no TSS column:\n%s", page)
+	}
+	compared := 0
+	for _, m := range regexp.MustCompile(`<title>([^<]+)</title>`).FindAllStringSubmatch(card, -1) {
+		label, num, ok := strings.Cut(m[1], ": ")
+		if !ok {
+			continue // the chart's own title element
+		}
+		want, ok := rows[label]
+		if !ok {
+			t.Errorf("bar title %q has no row in the values table", m[1])
+			continue
+		}
+		if want == "–" {
+			// A week without a load draws no bar; the table shows a dash.
+			if num != "0" {
+				t.Errorf("bar title %q for a week without a load, want 0", m[1])
+			}
+			continue
+		}
+		if num != want {
+			t.Errorf("bar title %q, values table shows %s", m[1], want)
+		}
+		compared++
+	}
+	if compared == 0 {
+		t.Errorf("no weekly TSS bar matched the values table:\n%s", card)
 	}
 }
 
@@ -153,6 +276,10 @@ func TestHistoryPage(t *testing.T) {
 		if !strings.Contains(page, want) {
 			t.Errorf("history page lacks %q", want)
 		}
+	}
+	// This ride has no FTP-derived load, so the TSS card stays hidden.
+	if strings.Contains(page, "Weekly training stress (TSS)") {
+		t.Errorf("history page shows the TSS card without any TSS:\n%s", page)
 	}
 }
 

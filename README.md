@@ -72,7 +72,7 @@ Dark left to light right: the desktop ride view in both themes.
 - **Reference power**: ride a route with no trainer. The Route pane offers *Trainer* or *Reference power*; the second plays the route at the power set in settings, and the saved ride is marked `(reference power N W)`.
 - **Power zones**: optional FTP in Settings tints the live Power tile with one of seven fixed zones (55/75/90/105/120/150 % FTP) and puts the zone name in its sub-line. Display only.
 - **Units**: Settings switches distances, elevations and speeds between metric (km, m, km/h) and imperial (mi, ft, mph); storage and FIT/GPX exports stay metric.
-- **History page**: totals, weekly moving time, distance and ascent bars, and 12-week average power and heart rate lines, all server-rendered SVG from ride summaries. Ride rows open the saved summary, rename inline, download FIT and link to the ride detail page with its recorded power, heart rate, cadence, speed and grade trace. Calendar weeks follow each ride's time zone.
+- **History page**: totals, weekly moving time, distance, ascent and training stress (TSS) bars when rides carry a load, and 12-week average power and heart rate lines, all server-rendered SVG from ride summaries. Ride rows open the saved summary, rename inline, download FIT and link to the ride detail page with its recorded power, heart rate, cadence, speed and grade trace. Calendar weeks follow each ride's time zone.
 - **Trainer control** over Web Bluetooth (FTMS):
   - *Route*: trainer simulate gradient of route at your position.
   - *ERG*: hold target power.

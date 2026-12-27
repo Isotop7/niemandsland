@@ -44,6 +44,9 @@ type Settings struct {
 	BRouterURL string  `json:"brouterUrl"`
 	Units      string  `json:"units"`     // metric or imperial, display only
 	AutoPause  bool    `json:"autoPause"` // pause a ride when the rider stops pedalling
+	// PowerAvg3s shows the mean of the last three 1 s samples on the live
+	// Power readout; recorded samples and averages stay raw.
+	PowerAvg3s bool `json:"powerAvg3s"`
 }
 
 // Limits for user input.
@@ -76,6 +79,7 @@ const (
 	FieldBRouterURL = "brouterUrl"
 	FieldUnits      = "units"
 	FieldAutoPause  = "autoPause"
+	FieldPowerAvg3s = "powerAvg3s"
 )
 
 // Defaults returns the settings of a fresh installation.
@@ -231,6 +235,7 @@ func Decode(data []byte) (Settings, error) {
 		BRouterURL *string  `json:"brouterUrl"`
 		Units      *string  `json:"units"`
 		AutoPause  *bool    `json:"autoPause"`
+		PowerAvg3s *bool    `json:"powerAvg3s"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return Defaults(), fmt.Errorf("%w: %w", ErrCorrupt, err)
@@ -262,6 +267,9 @@ func Decode(data []byte) (Settings, error) {
 	}
 	if stored.AutoPause != nil {
 		s.AutoPause = *stored.AutoPause
+	}
+	if stored.PowerAvg3s != nil {
+		s.PowerAvg3s = *stored.PowerAvg3s
 	}
 	if len(s.Check()) > 0 {
 		problem := "invalid stored settings"
@@ -306,6 +314,7 @@ func ParseForm(get func(string) string) (Settings, map[string]string) {
 		s.Units = raw
 	}
 	s.AutoPause = parseCheckbox(get(FieldAutoPause))
+	s.PowerAvg3s = parseCheckbox(get(FieldPowerAvg3s))
 	if len(errs) > 0 {
 		return s, errs
 	}

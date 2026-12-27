@@ -122,6 +122,17 @@
     <p class="help">Off by default. Below 1 km/h, or with no speed reading and cadence 0, for 3 s the ride pauses like the Pause button; pedalling again resumes it. Rides played at reference power never pause themselves.</p>
   </div>
 
+  <div class="field">
+    <label class="label" for="set-power-avg">Average live power</label>
+    <div class="control">
+      <label class="checkbox">
+        <input id="set-power-avg" name="powerAvg3s" type="checkbox" value="on"{{if .Settings.PowerAvg3s}} checked{{end}}>
+        Show a 3 s average on the Power tile
+      </label>
+    </div>
+    <p class="help">Off by default. The Power tile, its zone and the live chart tip show the mean of the last three 1 s samples; recorded rides, the FIT file and the summary averages stay raw.</p>
+  </div>
+
   <div class="form-actions">
     {{if .Corrupt}}
     <button type="button" class="button is-danger" id="settings-reset" hx-post="/settings/reset"
