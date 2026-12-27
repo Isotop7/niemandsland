@@ -7,6 +7,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"html/template"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -100,7 +101,9 @@ func validSession(token, value string, now time.Time) bool {
 // the bearer token or the session cookie from /login. With no token
 // configured it passes straight through, so localhost use is unchanged.
 // It runs inside sameOriginOnly, so a foreign Host or cross-site write is
-// refused before authentication is considered.
+// refused before authentication is considered. A failed bearer token counts
+// against the sign-in limiter, so guessing it through the header is capped
+// like guessing it on the form.
 func (s *Server) authGate(next http.Handler) http.Handler {
 	if s.cfg.AuthToken == "" {
 		return next
@@ -111,6 +114,11 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 			return
 		}
 		w.Header().Set("WWW-Authenticate", "Bearer")
+		if bearerToken(r) != "" && s.loginLimit != nil && !s.loginLimit.allow(peerIP(r), time.Now()) {
+			w.Header().Set("Retry-After", "60")
+			writeErrorPage(w, http.StatusTooManyRequests, "Too many failed sign-in attempts. Try again in a minute.")
+			return
+		}
 		if r.Header.Get("HX-Request") != "" {
 			// htmx follows HX-Redirect on any response, so a fragment
 			// request whose session lapsed lands on the sign-in page
@@ -119,6 +127,18 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 		}
 		writeErrorPage(w, http.StatusUnauthorized, "Authentication required. Sign in at /login with the access token.")
 	})
+}
+
+// peerIP returns the TCP peer address without its port. The sign-in limiter
+// keys on it rather than on X-Forwarded-For: a direct client on the LAN can
+// rotate that header to dodge the limit. Behind a reverse proxy all clients
+// share the proxy's bucket, which 10 attempts a minute still affords.
+func peerIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
 }
 
 // authorized reports whether the request carries the bearer token or a valid
@@ -169,7 +189,7 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
-	if s.loginLimit != nil && !s.loginLimit.allow(clientIP(r), time.Now()) {
+	if s.loginLimit != nil && !s.loginLimit.allow(peerIP(r), time.Now()) {
 		s.renderLogin(w, http.StatusTooManyRequests, "Too many sign-in attempts. Try again in a minute.")
 		return
 	}
@@ -195,9 +215,10 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	// Drop the service worker's cached pages too: the sign-in cookie is
-	// gone, so a cached signed-in page must not reappear on the device.
-	w.Header().Set("Clear-Site-Data", `"cache"`)
+	// Drop cached copies of signed-in pages: "cache" clears the HTTP cache
+	// and "storage" the Cache Storage entry the service worker wrote, so a
+	// signed-in page cannot reappear offline after the cookie is gone.
+	w.Header().Set("Clear-Site-Data", `"cache", "storage"`)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    "",

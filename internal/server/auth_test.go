@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -255,8 +256,8 @@ func TestAuthLoginCookie(t *testing.T) {
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
 		t.Errorf("logout: HTTP %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
-	if got := resp.Header.Get("Clear-Site-Data"); got != `"cache"` {
-		t.Errorf("logout Clear-Site-Data = %q, want \"cache\"", got)
+	if got := resp.Header.Get("Clear-Site-Data"); got != `"cache", "storage"` {
+		t.Errorf("logout Clear-Site-Data = %q, want \"cache\", \"storage\"", got)
 	}
 	cleared := false
 	for _, c := range resp.Cookies() {
@@ -283,6 +284,68 @@ func TestAuthLoginIsRateLimited(t *testing.T) {
 	}
 	if len(resp.Cookies()) != 0 {
 		t.Errorf("rate-limited sign-in set cookies: %v", resp.Cookies())
+	}
+}
+
+// spoofLogin posts one sign-in attempt with the given X-Forwarded-For value
+// and returns the status.
+func spoofLogin(t *testing.T, srv *httptest.Server, token, forwardedFor string) int {
+	t.Helper()
+	client := &http.Client{
+		Transport: srv.Client().Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/login",
+		strings.NewReader(url.Values{"token": {token}}.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("X-Forwarded-For", forwardedFor)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	_, _ = io.Copy(io.Discard, resp.Body)
+	return resp.StatusCode
+}
+
+func TestAuthLoginLimitIgnoresForwardedFor(t *testing.T) {
+	srv := newAuthApp(t)
+	// A direct LAN client rotates X-Forwarded-For to dodge a per-address
+	// limit. The limiter keys on the TCP peer, so the rotation buys nothing.
+	for i := 0; i < loginBurst; i++ {
+		if code := spoofLogin(t, srv, "guess", fmt.Sprintf("10.0.0.%d", i+1)); code != http.StatusUnauthorized {
+			t.Fatalf("spoofed attempt %d: HTTP %d, want 401", i+1, code)
+		}
+	}
+	if code := spoofLogin(t, srv, testToken, "10.0.0.99"); code != http.StatusTooManyRequests {
+		t.Fatalf("spoofed attempt past the burst: HTTP %d, want 429", code)
+	}
+}
+
+func TestAuthBearerGuessingIsRateLimited(t *testing.T) {
+	srv := newAuthApp(t)
+	for i := 0; i < loginBurst; i++ {
+		resp, body := authDo(t, srv, http.MethodGet, "/", fmt.Sprintf("wrong-%d", i), nil, nil)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("bearer guess %d: HTTP %d, want 401\n%s", i+1, resp.StatusCode, body)
+		}
+	}
+	resp, body := authDo(t, srv, http.MethodGet, "/", "another-wrong", nil, nil)
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("bearer guess past the burst: HTTP %d, want 429\n%s", resp.StatusCode, body)
+	}
+	if got := resp.Header.Get("Retry-After"); got != "60" {
+		t.Errorf("rate-limited bearer Retry-After = %q, want 60", got)
+	}
+	// The real token still works while the guessing bucket is empty.
+	resp, body = authDo(t, srv, http.MethodGet, "/", testToken, nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid bearer while limited: HTTP %d\n%s", resp.StatusCode, body)
 	}
 }
 
