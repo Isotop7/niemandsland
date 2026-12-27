@@ -265,6 +265,47 @@ func TestStoreGetSummaryIgnoresBadTraceAndGetFallsBackToFIT(t *testing.T) {
 	}
 }
 
+func TestCheckImportRejectsUnknownSource(t *testing.T) {
+	meta := []byte(`{"id":"20251212-172000-aaaa","startedAt":"2025-12-12T17:20:00Z","samples":1,"source":"simulator"}`)
+	err := CheckImport("20251212-172000-aaaa", meta, nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "source") {
+		t.Errorf("CheckImport error = %v, want rejection of the source", err)
+	}
+}
+
+func TestStoreRenameKeepsSource(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := sampleRide()
+	r.ID = "20251212-172000-cccc"
+	r.Name = "Loop (reference power 140 W)"
+	r.Source = "reference"
+	sum, err := st.Save(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sum.Source != "reference" {
+		t.Fatalf("saved source = %q, want reference", sum.Source)
+	}
+	renamed, err := st.Rename(sum.ID, "Sunday spin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renamed.Source != "reference" {
+		t.Errorf("renamed source = %q, want reference", renamed.Source)
+	}
+	got, err := st.Get(sum.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Source != "reference" {
+		t.Errorf("stored source after rename = %q, want reference", got.Source)
+	}
+}
+
 func TestStoreRename(t *testing.T) {
 	dir := t.TempDir()
 	st, err := NewStore(dir)

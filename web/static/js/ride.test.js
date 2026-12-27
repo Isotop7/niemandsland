@@ -350,6 +350,23 @@ test('a trainer ride saves with source trainer', async () => {
   }
 });
 
+test('a free ride started after picking reference source still saves trainer', async () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSource('reference');
+    h.Ride.setMode('free');
+    h.Ride.start();
+    h.Ride.finish();
+    assert.equal(h.Ride.getState().summary.source, 'trainer');
+    assert.equal(await h.Ride.save(), true);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].source, 'trainer');
+    assert.equal(h.requests[0].name, 'Free ride');
+  } finally {
+    h.cleanup();
+  }
+});
+
 test('renaming a finished reference ride keeps source reference in the payload', async () => {
   const h = loadRide();
   try {

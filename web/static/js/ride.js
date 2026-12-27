@@ -1229,7 +1229,9 @@
       reason: reason,
       routeId: route ? route.id : '',
       routeName: route ? route.name : '',
-      source: state.source,
+      // Only a route ride can be driven by the reference simulation; a free
+      // or ERG ride started after that choice is still a trainer ride.
+      source: isReference() ? 'reference' : 'trainer',
       timerMs: Math.round(state.timerMs),
       dist: state.dist,
       avgPower: power.avg,

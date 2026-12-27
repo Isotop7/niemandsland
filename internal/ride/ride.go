@@ -133,6 +133,13 @@ type Summary struct {
 	Trace *Trace `json:"-"`
 }
 
+// validSource reports whether s is a source a ride may carry: empty for
+// rides saved before the field existed, or the trainer and the reference
+// simulation that cannot hold a route record.
+func validSource(s string) bool {
+	return s == "" || s == "trainer" || s == "reference"
+}
+
 // Validate checks a ride for anything that would produce a corrupt file.
 func Validate(r *Ride) error {
 	n := len(r.Samples)
@@ -147,7 +154,7 @@ func Validate(r *Ride) error {
 			return err
 		}
 	}
-	if r.Source != "" && r.Source != "trainer" && r.Source != "reference" {
+	if !validSource(r.Source) {
 		return fmt.Errorf("ride source %q must be trainer or reference", r.Source)
 	}
 	if n > MaxSamples {

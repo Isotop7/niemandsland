@@ -230,3 +230,42 @@ func TestBuildSkipsUnknownRoutes(t *testing.T) {
 		t.Errorf("r1 = %+v, want known route without rides", got)
 	}
 }
+
+func TestBuildExcludesStoredReferenceRideAfterRename(t *testing.T) {
+	st, err := ride.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 1, 12, 9, 0, 0, 0, time.UTC).UnixMilli()
+	power := 250
+	r := &ride.Ride{
+		ID:       "20260112-090000-aaaa",
+		Name:     "Loop (reference power 140 W)",
+		RouteID:  "r1",
+		Source:   "reference",
+		TimerMS:  60000,
+		Samples:  []ride.Sample{{TS: base, Dist: 0, Power: &power}, {TS: base + 60000, Dist: 1000, Power: &power}},
+		Events:   nil,
+		TimeZone: "UTC",
+	}
+	sum, err := st.Save(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The legacy suffix that used to mark the ride is gone after the rename;
+	// the stored source is what keeps it out of the records.
+	if _, err := st.Rename(sum.ID, "Sunday spin"); err != nil {
+		t.Fatal(err)
+	}
+	summaries, err := st.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	best := Build(summaries, []Route{{ID: "r1", Length: 1000}})["r1"]
+	if best.Fastest != nil || best.Power != nil {
+		t.Errorf("best = %+v, want no record", best)
+	}
+	if best.Rides != 0 {
+		t.Errorf("rides = %d, want 0", best.Rides)
+	}
+}
