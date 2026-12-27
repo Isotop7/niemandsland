@@ -14,6 +14,7 @@
       --text: #131920;
       --muted: #56616f;
       --danger: #dc2626;
+      --accent: #e8590c;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -23,6 +24,7 @@
         --text: #e8ecf1;
         --muted: #8f9bab;
         --danger: #ef4444;
+        --accent: #ff7a2f;
       }
     }
     * { box-sizing: border-box; }
@@ -69,6 +71,17 @@
       margin: 0;
       color: var(--muted);
     }
+    p.link {
+      margin: 16px 0 0;
+    }
+    p.link a {
+      color: var(--accent);
+      font-weight: 600;
+      text-decoration: none;
+    }
+    p.link a:hover {
+      text-decoration: underline;
+    }
   </style>
 </head>
 <body>
@@ -76,6 +89,7 @@
     <p class="brand">Niemandsland</p>
     <h1><span>{{.Status}}</span>{{.StatusText}}</h1>
     <p class="message">{{.Message}}</p>
+    {{if .LinkURL}}<p class="link"><a href="{{.LinkURL}}">{{.LinkText}}</a></p>{{end}}
   </main>
 </body>
 </html>

@@ -116,7 +116,7 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		if bearerToken(r) != "" && s.loginLimit != nil && !s.loginLimit.allow(peerIP(r), time.Now()) {
 			w.Header().Set("Retry-After", "60")
-			writeErrorPage(w, http.StatusTooManyRequests, "Too many failed sign-in attempts. Try again in a minute.")
+			writeErrorPageWithLink(w, http.StatusTooManyRequests, "Too many failed sign-in attempts. Try again in a minute.", "/login", "Sign in")
 			return
 		}
 		if r.Header.Get("HX-Request") != "" {
@@ -125,7 +125,7 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 			// instead of a toast over a dead page.
 			w.Header().Set("HX-Redirect", "/login")
 		}
-		writeErrorPage(w, http.StatusUnauthorized, "Authentication required. Sign in at /login with the access token.")
+		writeErrorPageWithLink(w, http.StatusUnauthorized, "Authentication required.", "/login", "Sign in with the access token")
 	})
 }
 
@@ -198,7 +198,7 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 		s.renderLogin(w, http.StatusBadRequest, "The form could not be read.")
 		return
 	}
-	if !tokenEqual(s.cfg.AuthToken, r.PostFormValue("token")) {
+	if !tokenEqual(s.cfg.AuthToken, strings.TrimSpace(r.PostFormValue("token"))) {
 		s.renderLogin(w, http.StatusUnauthorized, "Wrong access token.")
 		return
 	}

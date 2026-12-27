@@ -104,6 +104,9 @@ func TestAuthGateRequiresCredentials(t *testing.T) {
 		if strings.Contains(body, testToken) {
 			t.Errorf("%s %s: response leaks the token", tc.method, tc.path)
 		}
+		if !strings.Contains(body, `href="/login"`) {
+			t.Errorf("%s %s: 401 page has no link to /login", tc.method, tc.path)
+		}
 		// htmx fragment requests are sent to /login so the tab gets back a
 		// sign-in form instead of a toast over a dead page.
 		if got := resp.Header.Get("HX-Redirect"); got != "/login" {
@@ -192,6 +195,12 @@ func TestAuthLoginCookie(t *testing.T) {
 	}
 	if !strings.Contains(body, "Wrong access token") || strings.Contains(body, testToken) {
 		t.Errorf("wrong token response:\n%s", body)
+	}
+
+	// A padded token pasted into the form signs in like a padded env token.
+	resp, body = authDo(t, srv, http.MethodPost, "/login", "", nil, url.Values{"token": {"  " + testToken + "\n"}})
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("padded form token: HTTP %d\n%s", resp.StatusCode, body)
 	}
 
 	cookie := login(t, srv)
