@@ -123,6 +123,27 @@ async function closeSheets(page) {
   });
 }
 
+async function rideFilterState(page) {
+  return page.evaluate(function () {
+    const name = document.querySelector('[data-ride-filter-name]');
+    const month = document.querySelector('[data-ride-filter-month]');
+    const empty = document.querySelector('[data-ride-filter-empty]');
+    return {
+      name: name.value,
+      month: month.value,
+      rows: Array.from(document.querySelectorAll('#rides-list .ride-item')).map(function (row) {
+        return { name: row.dataset.name, hidden: row.hidden };
+      }),
+      empty: !empty.hidden,
+    };
+  });
+}
+
+async function clearRideFilter(page) {
+  await page.fill('[data-ride-filter-name]', '');
+  await page.selectOption('[data-ride-filter-month]', '');
+}
+
 // The six device rows live in the Devices popover in the header. Open it
 // before touching a row, close it before clicking anything it could cover.
 async function openDevices(page) {
@@ -1541,6 +1562,27 @@ async function run() {
   check(fitChecks.length === 3 && fitChecks[0].op === 0x11 && fitChecks[0].grade === 0 && fitChecks[1].op === 0x08 && fitChecks[2].op === 0x01,
     'finish sends flat, stop and reset in that order: ' + JSON.stringify(fitChecks));
   await closeSheets(page);
+
+  console.log('== ride filter');
+  await page.click('#rides > summary');
+  const savedName = await page.locator('#rides-list .ride-item').first().getAttribute('data-name');
+  await page.fill('[data-ride-filter-name]', savedName.slice(0, 8).toUpperCase());
+  let filtered = await rideFilterState(page);
+  check(filtered.rows.length === 1 && filtered.rows[0].hidden === false && filtered.rows[0].name === savedName,
+    'the saved-ride name filter shows its matching row: ' + JSON.stringify(filtered));
+  await page.fill('[data-ride-filter-name]', 'no ride has this name');
+  filtered = await rideFilterState(page);
+  check(filtered.rows.every(function (row) { return row.hidden; }) && filtered.empty,
+    'a ride filter without matches hides every row and shows the empty state');
+  await page.fill('[data-ride-filter-name]', savedName.slice(0, 8));
+  const savedMonth = await page.locator('#rides-list .ride-item time').first().evaluate(function (el) {
+    return el.getAttribute('datetime').slice(0, 7);
+  });
+  await page.selectOption('[data-ride-filter-month]', savedMonth);
+  filtered = await rideFilterState(page);
+  check(filtered.month === savedMonth && filtered.rows.some(function (row) { return !row.hidden; }),
+    'the month select combines with the name filter: ' + JSON.stringify(filtered));
+  await closeSheets(page);
   await page.waitForTimeout(150);
   await deskFit(page, 'desktop saved', { chart: true, map: true });
   check(await page.locator('.topbar').isVisible(), 'the desk gets the topbar back after a save');
@@ -1622,7 +1664,20 @@ async function run() {
     return document.activeElement === document.querySelector('#ride-summary-modal .modal-card');
   }), 'focus stays in the dialog');
   await page.click('#ride-summary-save');
-  await page.waitForFunction(function () { return document.querySelectorAll('#rides-list .ride-item').length === 2; }, null, { timeout: 30000 });
+  await page.waitForFunction(function (state) {
+    const name = document.querySelector('[data-ride-filter-name]');
+    const month = document.querySelector('[data-ride-filter-month]');
+    const visible = Array.from(document.querySelectorAll('#rides-list .ride-item:not([hidden])'));
+    return document.querySelectorAll('#rides-list .ride-item').length === 2
+      && name.value === state.query && month.value === state.month
+      && visible.length === 1 && visible[0].dataset.name === state.name;
+  }, { query: savedName.slice(0, 8), month: savedMonth, name: savedName }, { timeout: 30000 });
+  filtered = await rideFilterState(page);
+  check(filtered.name === savedName.slice(0, 8) && filtered.month === savedMonth
+    && filtered.rows.filter(function (row) { return !row.hidden; }).length === 1
+    && filtered.rows.some(function (row) { return !row.hidden && row.name === savedName; }),
+  'a save swap preserves the ride filter and reapplies it: ' + JSON.stringify(filtered));
+  await clearRideFilter(page);
   const savedWorkout = await page.locator('#rides-list .ride-item .ride-name').first().textContent();
   check(/^Staged intervals · 1 × 0\.5\/0\.5 min · 6 %$/.test(savedWorkout), 'the finished workout saves under its name: ' + savedWorkout);
   const workoutTail = await finishTail(page);
@@ -1968,6 +2023,65 @@ async function run() {
     && discardTail[1].op === 0x08 && discardTail[2].op === 0x01,
     'discarding still resets the bike: ' + JSON.stringify(discardTail));
 
+  console.log('== ride filter after delete and import');
+  await page.click('#rides > summary');
+  const filterRide = page.locator('#rides-list .ride-item').first();
+  await filterRide.locator('[data-action="rename-row"]').click();
+  await filterRide.locator('.rename-input').fill('Filter target');
+  await filterRide.locator('.rename-input').press('Enter');
+  await page.waitForFunction(function () {
+    const row = document.querySelector('#rides-list .ride-item');
+    return row && row.dataset.name === 'Filter target' && !row.classList.contains('htmx-settling');
+  }, null, { timeout: 10000 });
+  const filterRideName = await filterRide.getAttribute('data-name');
+  const filterRideMonth = await filterRide.locator('time').evaluate(function (el) {
+    return el.getAttribute('datetime').slice(0, 7);
+  });
+  const backup = await page.request.get(BASE + '/rides/export.zip');
+  check(backup.status() === 200, 'the ride filter test exports a backup');
+  await page.fill('[data-ride-filter-name]', filterRideName);
+  await page.selectOption('[data-ride-filter-month]', filterRideMonth);
+  filtered = await rideFilterState(page);
+  check(filtered.rows.filter(function (row) { return !row.hidden; }).length === 1
+    && filtered.rows.some(function (row) { return !row.hidden && row.name === filterRideName; }),
+  'the ride sheet filters to one named ride in its month: ' + JSON.stringify(filtered));
+  await page.locator('#rides-list .ride-item:not([hidden]) [hx-delete]').click();
+  await page.waitForFunction(function (state) {
+    const name = document.querySelector('[data-ride-filter-name]');
+    const month = document.querySelector('[data-ride-filter-month]');
+    const rows = Array.from(document.querySelectorAll('#rides-list .ride-item'));
+    const empty = document.querySelector('[data-ride-filter-empty]');
+    return !rows.some(function (row) { return row.dataset.name === state.name; })
+      && name.value === state.name && month.value === state.month
+      && rows.length > 0 && rows.every(function (row) { return row.hidden; }) && !empty.hidden;
+  }, { name: filterRideName, month: filterRideMonth }, { timeout: 10000 });
+  filtered = await rideFilterState(page);
+  check(filtered.name === filterRideName && filtered.month === filterRideMonth && filtered.empty,
+    'a delete swap preserves the filter values and its empty state: ' + JSON.stringify(filtered));
+  await page.setInputFiles('#backup-file', {
+    name: 'ride-filter-backup.zip', mimeType: 'application/zip', buffer: await backup.body(),
+  });
+  await page.click('#backup-form button[type=submit]');
+  await page.waitForFunction(function (state) {
+    const report = document.querySelector('#backup-report');
+    const restored = Array.from(document.querySelectorAll('#rides-list .ride-item')).some(function (row) {
+      return row.dataset.name === state.name;
+    });
+    const visible = Array.from(document.querySelectorAll('#rides-list .ride-item:not([hidden])')).some(function (row) {
+      return row.dataset.name === state.name;
+    });
+    return restored && visible && report && report.textContent.indexOf('Imported') >= 0
+      && !report.classList.contains('htmx-settling')
+      && document.querySelector('[data-ride-filter-name]').value === state.name
+      && document.querySelector('[data-ride-filter-month]').value === state.month;
+  }, { name: filterRideName, month: filterRideMonth }, { timeout: 15000 });
+  filtered = await rideFilterState(page);
+  check(filtered.name === filterRideName && filtered.month === filterRideMonth
+    && filtered.rows.some(function (row) { return !row.hidden && row.name === filterRideName; }),
+  'a backup import OOB swap preserves and reapplies the ride filter: ' + JSON.stringify(filtered));
+  await clearRideFilter(page);
+  await closeSheets(page);
+
   console.log('== reload keeps the route');
   await page.reload({ waitUntil: 'networkidle' });
   await page.waitForSelector('#route-result .route-card', { timeout: 15000 });
@@ -2268,6 +2382,16 @@ async function run() {
   check(await historyPage.locator('.history-totals').isVisible(), 'history page shows totals');
   check(await historyPage.locator('.history-svg').count() >= 3, 'history page renders server SVG charts');
   check(await historyPage.locator('#rides-list .ride-item').count() >= 5, 'history page lists the saved rides');
+  const historyFilterName = await historyPage.locator('#rides-list .ride-item').first().getAttribute('data-name');
+  await historyPage.fill('[data-ride-filter-name]', historyFilterName);
+  filtered = await rideFilterState(historyPage);
+  check(filtered.rows.some(function (row) { return !row.hidden && row.name === historyFilterName; }),
+    'the history page filters saved rides by name: ' + JSON.stringify(filtered));
+  await historyPage.fill('[data-ride-filter-name]', 'no history ride has this name');
+  filtered = await rideFilterState(historyPage);
+  check(filtered.empty && filtered.rows.every(function (row) { return row.hidden; }),
+    'the history filter shows its own empty state');
+  await clearRideFilter(historyPage);
   const lapRideId = fitHref.split('/')[2];
   const detailPage = await context.newPage();
   await detailPage.setViewportSize({ width: 1280, height: 900 });
@@ -2294,6 +2418,41 @@ async function run() {
     return row && row.getAttribute('data-name') === 'History rename' && name !== 'History rename';
   }, oldName, { timeout: 10000 });
   check(true, 'inline rename works from the history page');
+
+  await historyPage.fill('[data-ride-filter-name]', 'History');
+  await historyPage.locator('#rides-list .ride-item:not([hidden]) [data-action="rename-row"]').click();
+  await historyPage.locator('#rides-list .rename-input').fill('History renamed again');
+  await historyPage.locator('#rides-list .rename-input').press('Enter');
+  await historyPage.waitForFunction(function () {
+    const row = document.querySelector('#rides-list .ride-item');
+    const visible = Array.from(document.querySelectorAll('#rides-list .ride-item:not([hidden])'));
+    return row && row.dataset.name === 'History renamed again' && !row.classList.contains('htmx-settling')
+      && document.querySelector('[data-ride-filter-name]').value === 'History'
+      && visible.some(function (item) { return item.dataset.name === 'History renamed again'; });
+  }, null, { timeout: 10000 });
+  filtered = await rideFilterState(historyPage);
+  check(filtered.name === 'History' && filtered.rows.some(function (row) {
+    return !row.hidden && row.name === 'History renamed again';
+  }), 'a history rename swap preserves and reapplies the name filter: ' + JSON.stringify(filtered));
+  await historyPage.setViewportSize({ width: 375, height: 812 });
+  const phoneFilter = await historyPage.evaluate(function () {
+    const name = document.querySelector('[data-ride-filter-name]');
+    const month = document.querySelector('[data-ride-filter-month]');
+    const a = name.getBoundingClientRect();
+    const b = month.getBoundingClientRect();
+    name.focus();
+    return {
+      labelled: name.getAttribute('aria-label') === 'Filter rides by name'
+        && month.getAttribute('aria-label') === 'Filter rides by month',
+      keyboard: document.activeElement === name,
+      fits: a.left >= 0 && b.right <= window.innerWidth + 1 && a.width >= 44 && b.width >= 44,
+      heights: a.height >= 44 && b.height >= 44,
+    };
+  });
+  check(phoneFilter.labelled && phoneFilter.keyboard && phoneFilter.fits && phoneFilter.heights,
+    'the ride filters are labelled, keyboard reachable and usable at phone width: ' + JSON.stringify(phoneFilter));
+  await clearRideFilter(historyPage);
+  await historyPage.setViewportSize({ width: 1280, height: 900 });
 
   // The settings dialog on this page traps focus and makes the page behind it inert.
   await historyPage.click('[data-action="open-settings"]');

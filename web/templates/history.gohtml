@@ -227,6 +227,7 @@
   <section class="panel history-rides" aria-labelledby="history-rides-title">
     <h2 class="panel-title" id="history-rides-title">Rides</h2>
     <div id="ride-result"></div>
+    {{template "ride_filter"}}
     {{template "rides_list" .RidesList}}
   </section>
   {{end}}

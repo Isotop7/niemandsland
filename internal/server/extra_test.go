@@ -299,6 +299,35 @@ func TestHistoryPage(t *testing.T) {
 	}
 }
 
+func TestRideFilterStaysOutsideSwappedList(t *testing.T) {
+	srv, _ := newTestApp(t)
+	if resp, body := postRide(t, srv, ridePayload()); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("save ride: HTTP %d\n%s", resp.StatusCode, body)
+	}
+
+	for _, path := range []string{"/", "/history"} {
+		page := read(t, do(t, srv, http.MethodGet, path, nil))
+		filter := strings.Index(page, `data-ride-filter hidden`)
+		list := strings.Index(page, `id="rides-list"`)
+		if filter < 0 || list < 0 || filter > list {
+			t.Errorf("%s does not place the ride filter before the swapped list (filter %d, list %d)", path, filter, list)
+		}
+		for _, want := range []string{
+			`aria-label="Filter rides by name"`, `aria-label="Filter rides by month"`,
+			`data-ride-filter-empty`, "No rides match", `/static/js/ridefilter.js`,
+		} {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s lacks ride filter markup %q", path, want)
+			}
+		}
+	}
+
+	fragment := read(t, do(t, srv, http.MethodGet, "/partials/rides", nil))
+	if strings.Contains(fragment, "data-ride-filter") {
+		t.Errorf("the swapped rides fragment must not replace the filter controls:\n%s", fragment)
+	}
+}
+
 func TestRouteRenameGPXAndClimbs(t *testing.T) {
 	srv, _ := newTestApp(t)
 	id := createRoute(t, srv)

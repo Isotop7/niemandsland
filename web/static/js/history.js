@@ -7,6 +7,7 @@
 
   const $ = function (sel, root) { return (root || document).querySelector(sel); };
   const $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+  const RideFilter = window.RideFilter;
   const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
 
   function toast(message, kind) {
@@ -117,6 +118,47 @@
     if (event.target.closest('[data-action="close-settings"]')) closeSettings();
   });
 
+  // --- saved ride filter ---------------------------------------------------
+
+  const rideFilter = $('[data-ride-filter]');
+  const rideFilterName = $('[data-ride-filter-name]', rideFilter);
+  const rideFilterMonth = $('[data-ride-filter-month]', rideFilter);
+  const rideFilterEmpty = $('[data-ride-filter-empty]');
+
+  function applyRideFilter() {
+    const list = $('#rides-list');
+    if (!list || !rideFilterName || !rideFilterMonth) return;
+    const rows = $$('.ride-item', list);
+    const result = RideFilter.evaluate(rows.map(function (row) {
+      const time = $('time[datetime]', row);
+      return {
+        name: row.dataset.name,
+        datetime: time ? time.getAttribute('datetime') : '',
+        editing: row.dataset.editing === 'on' || !!$('.rename-form', row),
+      };
+    }), rideFilterName.value, rideFilterMonth.value);
+
+    const selected = rideFilterMonth.value;
+    rideFilterMonth.replaceChildren(new window.Option('All months', ''));
+    result.months.forEach(function (month) {
+      rideFilterMonth.add(new window.Option(month.label, month.value));
+    });
+    rideFilterMonth.value = selected;
+    rows.forEach(function (row, index) {
+      row.hidden = !result.visibility[index];
+    });
+    if (rideFilterEmpty) rideFilterEmpty.hidden = !result.empty;
+  }
+
+  if (rideFilter && rideFilterName && rideFilterMonth) {
+    rideFilter.hidden = false;
+    rideFilterName.addEventListener('input', applyRideFilter);
+    rideFilterMonth.addEventListener('change', applyRideFilter);
+    document.body.addEventListener('htmx:afterSettle', applyRideFilter);
+    document.body.addEventListener('htmx:oobAfterSwap', applyRideFilter);
+    applyRideFilter();
+  }
+
   // --- inline row rename ---------------------------------------------------
 
   function startRowRename(button) {
@@ -162,6 +204,7 @@
       row.innerHTML = row._renameOriginal;
       row._renameOriginal = null;
       delete row.dataset.editing;
+      applyRideFilter();
       const pencil = row.querySelector('[data-action="rename-row"]');
       if (pencil) pencil.focus();
       return;
