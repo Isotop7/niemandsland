@@ -121,7 +121,11 @@ func Parse(args []string, getenv func(string) string) (Options, []string, error)
 	if (opts.CertFile == "") != (opts.KeyFile == "") {
 		return Options{}, nil, errors.New("--cert and --key must be given together")
 	}
-	if _, given := flags["auth-token"]; given && opts.AuthToken == "" {
+	// Trim once so a token padded by an env file matches the bearer header,
+	// which is trimmed when parsed.
+	_, flagToken := flags["auth-token"]
+	opts.AuthToken = strings.TrimSpace(opts.AuthToken)
+	if (flagToken || getenv("NL_AUTH_TOKEN") != "") && opts.AuthToken == "" {
 		return Options{}, nil, errors.New("--auth-token must not be empty")
 	}
 	if opts.Demo {

@@ -217,6 +217,21 @@ func TestAuthTokenFlag(t *testing.T) {
 	if _, _, err := Parse([]string{"--auth-token", ""}, env(nil)); err == nil || !strings.Contains(err.Error(), "--auth-token") {
 		t.Fatalf("empty --auth-token: err = %v, want refusal", err)
 	}
+	// A token padded by an env file is trimmed so it matches the bearer
+	// header, which trims when parsed, and a whitespace-only one is refused.
+	opts, _, err = Parse(nil, env(map[string]string{"NL_AUTH_TOKEN": "  padded token \n"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.AuthToken != "padded token" {
+		t.Fatalf("padded env token = %q, want trimmed", opts.AuthToken)
+	}
+	if _, _, err := Parse(nil, env(map[string]string{"NL_AUTH_TOKEN": "   "})); err == nil || !strings.Contains(err.Error(), "--auth-token") {
+		t.Fatalf("whitespace env token: err = %v, want refusal", err)
+	}
+	if _, _, err := Parse([]string{"--auth-token", "  "}, env(nil)); err == nil || !strings.Contains(err.Error(), "--auth-token") {
+		t.Fatalf("whitespace flag token: err = %v, want refusal", err)
+	}
 	var buf bytes.Buffer
 	Usage(&buf)
 	if !strings.Contains(buf.String(), "--auth-token") || !strings.Contains(buf.String(), "NL_AUTH_TOKEN") {

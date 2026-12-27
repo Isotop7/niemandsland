@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"html/template"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,10 +20,17 @@ const (
 	// SameSite=Strict; the browser sends it with htmx POSTs and the
 	// EventSource on its own, so no client code changes.
 	sessionCookie = "nl_session"
-	// sessionLabel is the HMAC message. Keying the HMAC with the shared
-	// secret means a cookie is valid exactly for the token it was issued
-	// for and survives a restart without server-side session state.
+	// sessionLabel prefixes the HMAC message. Keying the HMAC with the shared
+	// secret means a cookie is valid exactly for the token it was issued for
+	// and survives a restart without server-side session state.
 	sessionLabel = "niemandsland session v1"
+	// sessionMaxAge bounds how long a session cookie stays valid, so a
+	// leaked cookie is not a permanent credential. Rotating the token
+	// invalidates every cookie at once.
+	sessionMaxAge = 30 * 24 * time.Hour
+	// sessionSkew tolerates a cookie that looks issued slightly in the future
+	// (host clock jump) without accepting arbitrary future dates.
+	sessionSkew = 5 * time.Minute
 )
 
 // Sign-in attempts are capped per client address, so a reachable app is not
@@ -41,21 +49,51 @@ type loginPageData struct {
 
 // authExempt lists the paths that answer without a token so the app shell
 // and the health check keep working: /login is the way in, /healthz for
-// probes, and the three PWA shell files so the manifest, the service worker
-// and the offline page load before sign-in.
+// probes, the PWA files the browser fetches without the app's credentials
+// (manifest, service worker, offline page) and the icons and screenshots the
+// manifest points at, so the install prompt still shows them.
 func authExempt(path string) bool {
 	switch path {
 	case "/healthz", "/login", "/manifest.webmanifest", "/sw.js", "/offline":
 		return true
 	}
-	return false
+	return strings.HasPrefix(path, "/static/icons/") || strings.HasPrefix(path, "/static/screenshots/")
 }
 
-// sessionValue derives the cookie value from the shared secret.
-func sessionValue(token string) string {
+// sessionMAC authenticates a session issue time under the shared secret.
+// Binding the timestamp into the HMAC is what lets a cookie expire.
+func sessionMAC(token, issued string) string {
 	mac := hmac.New(sha256.New, []byte(token))
-	_, _ = mac.Write([]byte(sessionLabel))
+	_, _ = mac.Write([]byte(sessionLabel + " " + issued))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// issueSession returns the cookie value for a sign-in at now: the issue time
+// in seconds and its HMAC under the token, joined by a dot.
+func issueSession(token string, now time.Time) string {
+	issued := strconv.FormatInt(now.Unix(), 10)
+	return issued + "." + sessionMAC(token, issued)
+}
+
+// validSession reports whether value carries a well-formed, unexpired HMAC
+// for this server's token.
+func validSession(token, value string, now time.Time) bool {
+	if token == "" {
+		return false
+	}
+	issued, mac, ok := strings.Cut(value, ".")
+	if !ok {
+		return false
+	}
+	sec, err := strconv.ParseInt(issued, 10, 64)
+	if err != nil {
+		return false
+	}
+	at := time.Unix(sec, 0)
+	if now.Sub(at) > sessionMaxAge || at.Sub(now) > sessionSkew {
+		return false
+	}
+	return tokenEqual(sessionMAC(token, issued), mac)
 }
 
 // authGate requires the shared secret on every non-exempt request: either
@@ -73,12 +111,18 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 			return
 		}
 		w.Header().Set("WWW-Authenticate", "Bearer")
+		if r.Header.Get("HX-Request") != "" {
+			// htmx follows HX-Redirect on any response, so a fragment
+			// request whose session lapsed lands on the sign-in page
+			// instead of a toast over a dead page.
+			w.Header().Set("HX-Redirect", "/login")
+		}
 		writeErrorPage(w, http.StatusUnauthorized, "Authentication required. Sign in at /login with the access token.")
 	})
 }
 
 // authorized reports whether the request carries the bearer token or a valid
-// session cookie. Both comparisons are constant time.
+// session cookie. Both comparisons run in constant time.
 func (s *Server) authorized(r *http.Request) bool {
 	if s.cfg.AuthToken == "" {
 		return true
@@ -90,16 +134,20 @@ func (s *Server) authorized(r *http.Request) bool {
 	if err != nil {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(s.session), []byte(c.Value)) == 1
+	return validSession(s.cfg.AuthToken, c.Value, time.Now())
 }
 
-// tokenEqual compares two secrets in constant time. An empty entry never
-// matches, so a blank Authorization header cannot authenticate.
+// tokenEqual compares two secrets in constant time. Both sides are hashed
+// first, so the comparison takes the same time whatever the input lengths
+// are and the secret's length does not leak. An empty entry never matches,
+// so a blank Authorization header cannot authenticate.
 func tokenEqual(want, got string) bool {
 	if want == "" || got == "" {
 		return false
 	}
-	return subtle.ConstantTimeCompare([]byte(want), []byte(got)) == 1
+	wantSum := sha256.Sum256([]byte(want))
+	gotSum := sha256.Sum256([]byte(got))
+	return subtle.ConstantTimeCompare(wantSum[:], gotSum[:]) == 1
 }
 
 // bearerToken extracts the credential from an Authorization header. The
@@ -136,8 +184,9 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
-		Value:    s.session,
+		Value:    issueSession(s.cfg.AuthToken, time.Now()),
 		Path:     "/",
+		MaxAge:   int(sessionMaxAge / time.Second),
 		HttpOnly: true,
 		Secure:   true,
 		SameSite: http.SameSiteStrictMode,

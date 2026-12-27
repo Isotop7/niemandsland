@@ -109,9 +109,6 @@ type Server struct {
 	// its cache name, computed once at startup (see pwa.go).
 	serviceWorker []byte
 
-	// session is the cookie value derived from cfg.AuthToken; empty when
-	// authentication is off.
-	session string
 	// loginLimit caps sign-in attempts per client address so the token
 	// cannot be guessed online. Nil when authentication is off.
 	loginLimit *rateLimiter
@@ -215,10 +212,8 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		logger.Printf("service worker: %v", err)
 	}
-	session := ""
 	var loginLimit *rateLimiter
 	if cfg.AuthToken != "" {
-		session = sessionValue(cfg.AuthToken)
 		loginLimit = newRateLimiter(loginPerMinute, loginBurst)
 	}
 	s := &Server{
@@ -239,7 +234,6 @@ func New(cfg Config) (*Server, error) {
 		allowed:       allowed,
 		log:           logger,
 		serviceWorker: swBody,
-		session:       session,
 		loginLimit:    loginLimit,
 		bleMode:       "browser",
 		done:          make(chan struct{}),

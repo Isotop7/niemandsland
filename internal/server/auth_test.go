@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testToken = "correct horse battery staple"
@@ -102,6 +103,31 @@ func TestAuthGateRequiresCredentials(t *testing.T) {
 		if strings.Contains(body, testToken) {
 			t.Errorf("%s %s: response leaks the token", tc.method, tc.path)
 		}
+		// htmx fragment requests are sent to /login so the tab gets back a
+		// sign-in form instead of a toast over a dead page.
+		if got := resp.Header.Get("HX-Redirect"); got != "/login" {
+			t.Errorf("%s %s: HX-Redirect = %q, want /login", tc.method, tc.path, got)
+		}
+	}
+}
+
+func TestAuthGatePageRequestHasNoHXRedirect(t *testing.T) {
+	srv := newAuthApp(t)
+	client := &http.Client{Transport: srv.Client().Transport}
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+"/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("plain GET /: HTTP %d, want 401", resp.StatusCode)
+	}
+	if got := resp.Header.Get("HX-Redirect"); got != "" {
+		t.Errorf("plain GET /: HX-Redirect = %q, want none", got)
 	}
 }
 
@@ -109,7 +135,7 @@ func TestAuthExemptPaths(t *testing.T) {
 	srv := newAuthApp(t)
 	// /sw.js only answers when the embedded worker built; a 401 would mean
 	// the gate blocked it.
-	for _, path := range []string{"/healthz", "/manifest.webmanifest", "/sw.js", "/offline"} {
+	for _, path := range []string{"/healthz", "/manifest.webmanifest", "/sw.js", "/offline", "/static/icons/icon-192.png", "/static/screenshots/desktop.png"} {
 		resp, body := authDo(t, srv, http.MethodGet, path, "", nil, nil)
 		if resp.StatusCode == http.StatusUnauthorized {
 			t.Errorf("GET %s: 401, exempt path must answer without a cookie", path)
@@ -171,6 +197,9 @@ func TestAuthLoginCookie(t *testing.T) {
 	if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
 		t.Errorf("cookie flags: HttpOnly=%t Secure=%t SameSite=%v", cookie.HttpOnly, cookie.Secure, cookie.SameSite)
 	}
+	if cookie.MaxAge <= 0 || cookie.MaxAge > int(sessionMaxAge/time.Second) {
+		t.Errorf("cookie MaxAge = %d, want a positive bounded lifetime", cookie.MaxAge)
+	}
 	if cookie.Value == testToken || cookie.Value == "" {
 		t.Errorf("cookie value %q must be derived from the token, not the token", cookie.Value)
 	}
@@ -194,12 +223,25 @@ func TestAuthLoginCookie(t *testing.T) {
 
 	// A cookie forged from another token is refused.
 	forged := &http.Cookie{
-		Name: sessionCookie, Value: sessionValue("another token"),
+		Name: sessionCookie, Value: issueSession("another token", time.Now()),
 		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
 	}
 	resp, _ = authDo(t, srv, http.MethodGet, "/", "", []*http.Cookie{forged}, nil)
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("forged cookie: HTTP %d, want 401", resp.StatusCode)
+	}
+
+	// A correctly signed cookie that is past its lifetime is refused, and a
+	// cookie dated in the far future too.
+	for _, when := range []time.Time{time.Now().Add(-sessionMaxAge - time.Hour), time.Now().Add(sessionSkew + time.Hour)} {
+		stale := &http.Cookie{
+			Name: sessionCookie, Value: issueSession(testToken, when),
+			HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+		}
+		resp, _ = authDo(t, srv, http.MethodGet, "/", "", []*http.Cookie{stale}, nil)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("cookie issued at %v: HTTP %d, want 401", when, resp.StatusCode)
+		}
 	}
 
 	// An authenticated visit to /login goes on to the app.
