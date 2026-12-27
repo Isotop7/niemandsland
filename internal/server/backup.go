@@ -59,6 +59,7 @@ type backupReport struct {
 	Error    string
 	Routes   *routesListData
 	Rides    *ridesListData
+	Workouts *workoutsListData
 	Boot     string
 	Settings bool
 }
@@ -783,6 +784,11 @@ func (s *Server) applyBackup(ctx context.Context, report *backupReport, plan bac
 		ridesList := s.ridesList(mode, true)
 		report.Routes = &routesList
 		report.Rides = &ridesList
+	}
+	if workoutsN > 0 {
+		workoutsList := s.workoutsList("", "")
+		workoutsList.OOB = true
+		report.Workouts = &workoutsList
 	}
 	return nil
 }

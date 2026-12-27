@@ -1762,8 +1762,9 @@ func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Routes, favourites and settings: the files that complete a backup so
-	// moving machines does not lose the saved places and the profile.
+	// Routes, workouts, favourites and settings: the files that complete a
+	// backup so moving machines does not lose the saved places, the workout
+	// library and the profile.
 	routeListing, err := s.routes.ListDetailed()
 	if err != nil {
 		s.log.Printf("export backup: list routes: %v", err)

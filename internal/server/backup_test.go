@@ -226,6 +226,11 @@ func TestBackupImportRoundTrip(t *testing.T) {
 	if list := read(t, do(t, dst, http.MethodGet, "/workouts", nil)); !strings.Contains(list, "Sweet Spot 2x20") {
 		t.Errorf("imported workout missing:\n%s", list)
 	}
+	// The import response swaps the workout library in out of band, so the
+	// new workout appears in the Free pane without a reload.
+	if !strings.Contains(body, `id="workouts-list" class="workouts-list" hx-swap-oob="true"`) || !strings.Contains(body, `data-workout-id="`+workoutID+`"`) {
+		t.Errorf("report lacks the out-of-band workout library:\n%s", body)
+	}
 	if fav := read(t, do(t, dst, http.MethodGet, "/favourites?field=from", nil)); !strings.Contains(fav, "data-label=\"Hauptstraße 1, Heidelberg\"") {
 		t.Errorf("imported favourite missing:\n%s", fav)
 	}

@@ -25,6 +25,7 @@
   {{end}}
   {{if .Routes}}{{template "routes_list" .Routes}}{{end}}
   {{if .Rides}}{{template "rides_list" .Rides}}{{end}}
+  {{if .Workouts}}{{template "workouts_list" .Workouts}}{{end}}
   {{if .Boot}}<span id="boot" data-boot="{{.Boot}}" hx-swap-oob="true" hidden></span>{{end}}
 </div>
 {{end}}
