@@ -112,6 +112,9 @@ type Server struct {
 	// session is the cookie value derived from cfg.AuthToken; empty when
 	// authentication is off.
 	session string
+	// loginLimit caps sign-in attempts per client address so the token
+	// cannot be guessed online. Nil when authentication is off.
+	loginLimit *rateLimiter
 
 	// Server-side Bluetooth (issue #86). ble is nil in browser mode;
 	// bleMode is what the boot JSON tells the page to load. bleProbeFailed
@@ -213,8 +216,10 @@ func New(cfg Config) (*Server, error) {
 		logger.Printf("service worker: %v", err)
 	}
 	session := ""
+	var loginLimit *rateLimiter
 	if cfg.AuthToken != "" {
 		session = sessionValue(cfg.AuthToken)
+		loginLimit = newRateLimiter(loginPerMinute, loginBurst)
 	}
 	s := &Server{
 		cfg:           cfg,
@@ -235,6 +240,7 @@ func New(cfg Config) (*Server, error) {
 		log:           logger,
 		serviceWorker: swBody,
 		session:       session,
+		loginLimit:    loginLimit,
 		bleMode:       "browser",
 		done:          make(chan struct{}),
 	}

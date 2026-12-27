@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"net/http"
 	"strings"
+	"time"
 
 	"niemandsland/web"
 )
@@ -22,6 +23,14 @@ const (
 	// secret means a cookie is valid exactly for the token it was issued
 	// for and survives a restart without server-side session state.
 	sessionLabel = "niemandsland session v1"
+)
+
+// Sign-in attempts are capped per client address, so a reachable app is not
+// an oracle for guessing the token online. A person signing in once or twice
+// never hits it.
+const (
+	loginPerMinute = 10
+	loginBurst     = 5
 )
 
 var loginTpl = template.Must(template.ParseFS(web.FS, "templates/login.gohtml"))
@@ -112,6 +121,10 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
+	if s.loginLimit != nil && !s.loginLimit.allow(clientIP(r), time.Now()) {
+		s.renderLogin(w, http.StatusTooManyRequests, "Too many sign-in attempts. Try again in a minute.")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	if err := r.ParseForm(); err != nil {
 		s.renderLogin(w, http.StatusBadRequest, "The form could not be read.")
@@ -133,6 +146,9 @@ func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	// Drop the service worker's cached pages too: the sign-in cookie is
+	// gone, so a cached signed-in page must not reappear on the device.
+	w.Header().Set("Clear-Site-Data", `"cache"`)
 	http.SetCookie(w, &http.Cookie{
 		Name:     sessionCookie,
 		Value:    "",

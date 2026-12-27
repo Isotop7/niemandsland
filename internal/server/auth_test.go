@@ -208,10 +208,13 @@ func TestAuthLoginCookie(t *testing.T) {
 		t.Errorf("GET /login with cookie: HTTP %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 
-	// Logout clears the cookie.
+	// Logout clears the cookie and drops the cached app shell.
 	resp, _ = authDo(t, srv, http.MethodPost, "/logout", "", []*http.Cookie{cookie}, nil)
 	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
 		t.Errorf("logout: HTTP %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	if got := resp.Header.Get("Clear-Site-Data"); got != `"cache"` {
+		t.Errorf("logout Clear-Site-Data = %q, want \"cache\"", got)
 	}
 	cleared := false
 	for _, c := range resp.Cookies() {
@@ -221,6 +224,23 @@ func TestAuthLoginCookie(t *testing.T) {
 	}
 	if !cleared {
 		t.Errorf("logout did not clear the session cookie: %v", resp.Cookies())
+	}
+}
+
+func TestAuthLoginIsRateLimited(t *testing.T) {
+	srv := newAuthApp(t)
+	for i := 0; i < loginBurst; i++ {
+		resp, body := authDo(t, srv, http.MethodPost, "/login", "", nil, url.Values{"token": {"guess"}})
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: HTTP %d, want 401\n%s", i+1, resp.StatusCode, body)
+		}
+	}
+	resp, body := authDo(t, srv, http.MethodPost, "/login", "", nil, url.Values{"token": {testToken}})
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("attempt past the burst: HTTP %d, want 429\n%s", resp.StatusCode, body)
+	}
+	if len(resp.Cookies()) != 0 {
+		t.Errorf("rate-limited sign-in set cookies: %v", resp.Cookies())
 	}
 }
 
