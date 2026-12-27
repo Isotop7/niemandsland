@@ -77,6 +77,10 @@ type Config struct {
 	// BLECentral is the Bluetooth central for server mode. Nil means the
 	// platform central; tests inject the blelink Fake.
 	BLECentral blelink.Central
+	// AuthToken is an opt-in shared secret. When set, every request except
+	// the exempt ones needs the bearer token or the session cookie from
+	// /login. Empty disables authentication.
+	AuthToken string
 }
 
 // Server wires the stores, the upstream services and the templates.
@@ -104,6 +108,10 @@ type Server struct {
 	// serviceWorker is the embedded sw.js with a hash of the shell assets in
 	// its cache name, computed once at startup (see pwa.go).
 	serviceWorker []byte
+
+	// session is the cookie value derived from cfg.AuthToken; empty when
+	// authentication is off.
+	session string
 
 	// Server-side Bluetooth (issue #86). ble is nil in browser mode;
 	// bleMode is what the boot JSON tells the page to load. bleProbeFailed
@@ -204,6 +212,10 @@ func New(cfg Config) (*Server, error) {
 	if err != nil {
 		logger.Printf("service worker: %v", err)
 	}
+	session := ""
+	if cfg.AuthToken != "" {
+		session = sessionValue(cfg.AuthToken)
+	}
 	s := &Server{
 		cfg:           cfg,
 		tpl:           tpl,
@@ -222,6 +234,7 @@ func New(cfg Config) (*Server, error) {
 		allowed:       allowed,
 		log:           logger,
 		serviceWorker: swBody,
+		session:       session,
 		bleMode:       "browser",
 		done:          make(chan struct{}),
 	}
@@ -302,6 +315,12 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /history", s.handleHistory)
 	mux.HandleFunc("GET /verify", s.handleVerify)
 
+	if cfg.AuthToken != "" {
+		mux.HandleFunc("GET /login", s.handleLoginPage)
+		mux.HandleFunc("POST /login", s.handleLoginSubmit)
+		mux.HandleFunc("POST /logout", s.handleLogout)
+	}
+
 	mux.HandleFunc("GET /settings", s.handleSettings)
 	mux.HandleFunc("POST /settings", s.handleSettingsSave)
 	mux.HandleFunc("POST /settings/reset", s.handleSettingsReset)
@@ -323,7 +342,7 @@ func New(cfg Config) (*Server, error) {
 	tileHandler := tiles.NewHandler(filepath.Join(cfg.DataDir, "tiles"), cfg.HTTPClient, logger)
 	mux.Handle("GET /tiles/", tileHandler)
 
-	s.handler = securityHeaders(sameOriginOnly(allowed, mux))
+	s.handler = securityHeaders(sameOriginOnly(allowed, s.authGate(mux)))
 	return s, nil
 }
 

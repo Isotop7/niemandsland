@@ -1,0 +1,276 @@
+package server
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+const testToken = "correct horse battery staple"
+
+// newAuthApp builds the app with authentication enabled and no upstreams;
+// every endpoint these tests touch is local.
+func newAuthApp(t *testing.T) *httptest.Server {
+	t.Helper()
+	app, err := New(Config{DataDir: t.TempDir(), AuthToken: testToken})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(app)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+// authDo sends a request without following redirects and returns the response
+// and its body. bearer and cookies are optional.
+func authDo(t *testing.T, srv *httptest.Server, method, path, bearer string, cookies []*http.Cookie, form url.Values) (*http.Response, string) {
+	t.Helper()
+	client := &http.Client{
+		Transport: srv.Client().Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("HX-Request", "true")
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, string(b)
+}
+
+// login signs in and returns the session cookie.
+func login(t *testing.T, srv *httptest.Server) *http.Cookie {
+	t.Helper()
+	resp, body := authDo(t, srv, http.MethodPost, "/login", "", nil, url.Values{"token": {testToken}})
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("login: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookie {
+			return c
+		}
+	}
+	t.Fatalf("login set no %s cookie", sessionCookie)
+	return nil
+}
+
+func TestAuthGateRequiresCredentials(t *testing.T) {
+	srv := newAuthApp(t)
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/"},
+		{http.MethodGet, "/static/css/app.css"},
+		{http.MethodGet, "/tiles/osm/0/0/0.png"},
+		{http.MethodGet, "/geocode?field=from&q=Hbf"},
+		{http.MethodGet, "/settings"},
+		{http.MethodGet, "/login/"},
+		{http.MethodPost, "/settings/reset"},
+		{http.MethodPost, "/logout"},
+	} {
+		resp, body := authDo(t, srv, tc.method, tc.path, "", nil, nil)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s %s: HTTP %d, want 401", tc.method, tc.path, resp.StatusCode)
+		}
+		if got := resp.Header.Get("WWW-Authenticate"); got != "Bearer" {
+			t.Errorf("%s %s: WWW-Authenticate = %q", tc.method, tc.path, got)
+		}
+		if strings.Contains(body, testToken) {
+			t.Errorf("%s %s: response leaks the token", tc.method, tc.path)
+		}
+	}
+}
+
+func TestAuthExemptPaths(t *testing.T) {
+	srv := newAuthApp(t)
+	// /sw.js only answers when the embedded worker built; a 401 would mean
+	// the gate blocked it.
+	for _, path := range []string{"/healthz", "/manifest.webmanifest", "/sw.js", "/offline"} {
+		resp, body := authDo(t, srv, http.MethodGet, path, "", nil, nil)
+		if resp.StatusCode == http.StatusUnauthorized {
+			t.Errorf("GET %s: 401, exempt path must answer without a cookie", path)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("GET %s: HTTP %d\n%s", path, resp.StatusCode, body)
+		}
+	}
+	resp, body := authDo(t, srv, http.MethodGet, "/login", "", nil, nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `name="token"`) {
+		t.Errorf("GET /login: HTTP %d, form missing\n%s", resp.StatusCode, body)
+	}
+}
+
+func TestAuthBearerToken(t *testing.T) {
+	srv := newAuthApp(t)
+	resp, body := authDo(t, srv, http.MethodGet, "/", testToken, nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("bearer token: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	if strings.Contains(body, testToken) {
+		t.Error("page boot JSON leaks the token")
+	}
+	resp, body = authDo(t, srv, http.MethodGet, "/history", testToken, nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("bearer token on /history: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	for _, bad := range []string{"wrong token", testToken + "x", "Bearer", ""} {
+		// An empty bearer is the no-credentials case; the other values must
+		// all be refused.
+		resp, _ := authDo(t, srv, http.MethodGet, "/", bad, nil, nil)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("bearer %q: HTTP %d, want 401", bad, resp.StatusCode)
+		}
+	}
+	// Other schemes are not accepted.
+	resp, _ = authDo(t, srv, http.MethodGet, "/", "", nil, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("no bearer: HTTP %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestAuthLoginCookie(t *testing.T) {
+	srv := newAuthApp(t)
+
+	// A wrong token is refused, names no token and sets no cookie.
+	resp, body := authDo(t, srv, http.MethodPost, "/login", "", nil, url.Values{"token": {"wrong"}})
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("wrong token: HTTP %d, want 401", resp.StatusCode)
+	}
+	if len(resp.Cookies()) != 0 {
+		t.Errorf("wrong token set cookies: %v", resp.Cookies())
+	}
+	if !strings.Contains(body, "Wrong access token") || strings.Contains(body, testToken) {
+		t.Errorf("wrong token response:\n%s", body)
+	}
+
+	cookie := login(t, srv)
+	if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteStrictMode {
+		t.Errorf("cookie flags: HttpOnly=%t Secure=%t SameSite=%v", cookie.HttpOnly, cookie.Secure, cookie.SameSite)
+	}
+	if cookie.Value == testToken || cookie.Value == "" {
+		t.Errorf("cookie value %q must be derived from the token, not the token", cookie.Value)
+	}
+
+	// The cookie opens protected pages, static files and htmx fragments.
+	resp, body = authDo(t, srv, http.MethodGet, "/", "", []*http.Cookie{cookie}, nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `data-ride="idle"`) {
+		t.Fatalf("GET / with cookie: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	if strings.Contains(body, testToken) {
+		t.Error("page boot JSON leaks the token")
+	}
+	resp, _ = authDo(t, srv, http.MethodGet, "/static/css/app.css", "", []*http.Cookie{cookie}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("static file with cookie: HTTP %d", resp.StatusCode)
+	}
+	resp, _ = authDo(t, srv, http.MethodGet, "/settings", "", []*http.Cookie{cookie}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("htmx fragment with cookie: HTTP %d", resp.StatusCode)
+	}
+
+	// A cookie forged from another token is refused.
+	forged := &http.Cookie{
+		Name: sessionCookie, Value: sessionValue("another token"),
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	}
+	resp, _ = authDo(t, srv, http.MethodGet, "/", "", []*http.Cookie{forged}, nil)
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("forged cookie: HTTP %d, want 401", resp.StatusCode)
+	}
+
+	// An authenticated visit to /login goes on to the app.
+	resp, _ = authDo(t, srv, http.MethodGet, "/login", "", []*http.Cookie{cookie}, nil)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+		t.Errorf("GET /login with cookie: HTTP %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+
+	// Logout clears the cookie.
+	resp, _ = authDo(t, srv, http.MethodPost, "/logout", "", []*http.Cookie{cookie}, nil)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/login" {
+		t.Errorf("logout: HTTP %d, Location %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	cleared := false
+	for _, c := range resp.Cookies() {
+		if c.Name == sessionCookie && c.MaxAge < 0 {
+			cleared = true
+		}
+	}
+	if !cleared {
+		t.Errorf("logout did not clear the session cookie: %v", resp.Cookies())
+	}
+}
+
+func TestAuthWithoutTokenIsUnchanged(t *testing.T) {
+	srv, _ := newTestApp(t)
+	resp, body := authDo(t, srv, http.MethodGet, "/", "", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET / without auth token: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	resp, _ = authDo(t, srv, http.MethodGet, "/login", "", nil, nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("GET /login without auth token: HTTP %d, want 404", resp.StatusCode)
+	}
+}
+
+func TestSameOriginGuardRunsBeforeAuth(t *testing.T) {
+	srv := newAuthApp(t)
+	client := &http.Client{Transport: srv.Client().Transport}
+	body := strings.NewReader(url.Values{"riderKg": {"75"}}.Encode())
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/settings", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("cross-site POST without cookie: HTTP %d, want 403 from the origin guard", resp.StatusCode)
+	}
+
+	// The same holds with a valid cookie: the guard still answers first.
+	cookie := login(t, srv)
+	body = strings.NewReader(url.Values{"riderKg": {"75"}}.Encode())
+	req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, srv.URL+"/settings", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.AddCookie(cookie)
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("cross-site POST with cookie: HTTP %d, want 403 from the origin guard", resp.StatusCode)
+	}
+}

@@ -1,0 +1,111 @@
+{{define "login_page"}}<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Sign in · Niemandsland</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f1f4f8;
+      --surface: #ffffff;
+      --border: #d9e0e9;
+      --text: #131920;
+      --muted: #56616f;
+      --accent: #e8590c;
+      --accent-ink: #ffffff;
+      --danger: #dc2626;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b0d10;
+        --surface: #12161b;
+        --border: #262d37;
+        --text: #e8ecf1;
+        --muted: #8f9bab;
+        --accent: #ff7a2f;
+        --accent-ink: #131920;
+        --danger: #ef4444;
+      }
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body {
+      margin: 0;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Fira Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+      line-height: 1.5;
+    }
+    main {
+      width: min(100%, 460px);
+      padding: 32px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+    }
+    .brand {
+      margin: 0 0 16px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    h1 {
+      margin: 0 0 12px;
+      font-size: 1.75rem;
+      line-height: 1.15;
+    }
+    p.message {
+      margin: 0 0 16px;
+      color: var(--danger);
+    }
+    label {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+    input[type="password"] {
+      width: 100%;
+      padding: 10px 12px;
+      font: inherit;
+      color: var(--text);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    button {
+      width: 100%;
+      margin-top: 16px;
+      padding: 10px 12px;
+      font: inherit;
+      font-weight: 600;
+      color: var(--accent-ink);
+      background: var(--accent);
+      border: 0;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="brand">Niemandsland</p>
+    <h1>Sign in</h1>
+    {{if .Message}}<p class="message" role="alert">{{.Message}}</p>{{end}}
+    <form method="post" action="/login">
+      <label for="token">Access token</label>
+      <input id="token" name="token" type="password" autocomplete="off" required autofocus>
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>
+{{end}}

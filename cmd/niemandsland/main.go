@@ -72,6 +72,7 @@ func main() {
 		Demo:                opts.Demo,
 		BLE:                 opts.BLE,
 		BLEAdapter:          opts.BLEAdapter,
+		AuthToken:           opts.AuthToken,
 	})
 	if err != nil {
 		logger.Fatalf("start: %v", err)
@@ -118,9 +119,10 @@ func main() {
 
 // logOptions dumps the resolved startup options.
 func logOptions(logger *log.Logger, opts cli.Options) {
-	logger.Printf("config: addr=%q data=%q photon=%q cert=%q key=%q cert-info=%t allowed-hosts=%q allow-private-brouter=%t demo=%t ble=%q ble-adapter=%q",
+	// Never log the token itself, only whether authentication is on.
+	logger.Printf("config: addr=%q data=%q photon=%q cert=%q key=%q cert-info=%t allowed-hosts=%q allow-private-brouter=%t demo=%t ble=%q ble-adapter=%q auth=%t",
 		opts.Addr, opts.DataDir, opts.PhotonURL, opts.CertFile, opts.KeyFile, opts.CertInfo,
-		strings.Join(opts.AllowedHosts, ","), opts.AllowPrivateBRouter, opts.Demo, opts.BLE, opts.BLEAdapter)
+		strings.Join(opts.AllowedHosts, ","), opts.AllowPrivateBRouter, opts.Demo, opts.BLE, opts.BLEAdapter, opts.AuthToken != "")
 }
 
 // logSettings dumps the stored rider settings. A read error is logged and the

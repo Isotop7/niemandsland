@@ -48,6 +48,7 @@ func TestEnvironment(t *testing.T) {
 		"NL_ALLOW_PRIVATE_BROUTER": "on",
 		"NL_BLE":                   "server",
 		"NL_BLE_ADAPTER":           "hci1",
+		"NL_AUTH_TOKEN":            "s3cret token",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -66,6 +67,7 @@ func TestEnvironment(t *testing.T) {
 		AllowPrivateBRouter: true,
 		BLE:                 "server",
 		BLEAdapter:          "hci1",
+		AuthToken:           "s3cret token",
 	}
 	if !reflect.DeepEqual(opts, want) {
 		t.Fatalf("options = %#v, want %#v", opts, want)
@@ -190,6 +192,35 @@ func TestBLEFlag(t *testing.T) {
 	}
 	if _, _, err := Parse([]string{"--ble-adapter", ""}, env(nil)); err == nil {
 		t.Error("empty --ble-adapter accepted")
+	}
+}
+
+func TestAuthTokenFlag(t *testing.T) {
+	opts, _, err := Parse([]string{"--auth-token", "abc123"}, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.AuthToken != "abc123" {
+		t.Fatalf("--auth-token: %#v", opts)
+	}
+	opts, _, err = Parse([]string{"--auth-token=from-flag"}, env(map[string]string{"NL_AUTH_TOKEN": "from-env"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.AuthToken != "from-flag" {
+		t.Fatalf("flag did not win: %q", opts.AuthToken)
+	}
+	opts, _, err = Parse(nil, env(map[string]string{"NL_AUTH_TOKEN": "from-env"}))
+	if err != nil || opts.AuthToken != "from-env" {
+		t.Fatalf("NL_AUTH_TOKEN: %#v, err %v", opts, err)
+	}
+	if _, _, err := Parse([]string{"--auth-token", ""}, env(nil)); err == nil || !strings.Contains(err.Error(), "--auth-token") {
+		t.Fatalf("empty --auth-token: err = %v, want refusal", err)
+	}
+	var buf bytes.Buffer
+	Usage(&buf)
+	if !strings.Contains(buf.String(), "--auth-token") || !strings.Contains(buf.String(), "NL_AUTH_TOKEN") {
+		t.Errorf("usage missing auth token reference:\n%s", buf.String())
 	}
 }
 

@@ -27,6 +27,7 @@ type Options struct {
 	Demo                bool
 	BLE                 string
 	BLEAdapter          string
+	AuthToken           string
 }
 
 type kind int
@@ -57,6 +58,7 @@ var options = []option{
 	{flag: "demo", env: "NL_DEMO", kind: boolValue, def: "false", meaning: "serve the demo: simulated trainer, sample route and rate-limited route planning, no hardware; uses its own data directory and refuses one that already holds rides or a settings file"},
 	{flag: "ble", env: "NL_BLE", kind: stringValue, def: "browser", meaning: "Bluetooth mode: browser (Web Bluetooth in the page), server (the host's BlueZ adapter, for browsers without Web Bluetooth) or auto (server when the adapter answers and is powered, else browser)"},
 	{flag: "ble-adapter", env: "NL_BLE_ADAPTER", kind: stringValue, def: "hci0", meaning: "BlueZ adapter name for --ble server mode (list adapters with bluetoothctl list)"},
+	{flag: "auth-token", env: "NL_AUTH_TOKEN", kind: stringValue, meaning: "shared secret required on every request, sent as a bearer token or entered at /login; empty disables authentication"},
 }
 
 // Parse resolves the options. An explicit flag beats a non-empty environment
@@ -118,6 +120,9 @@ func Parse(args []string, getenv func(string) string) (Options, []string, error)
 	}
 	if (opts.CertFile == "") != (opts.KeyFile == "") {
 		return Options{}, nil, errors.New("--cert and --key must be given together")
+	}
+	if _, given := flags["auth-token"]; given && opts.AuthToken == "" {
+		return Options{}, nil, errors.New("--auth-token must not be empty")
 	}
 	if opts.Demo {
 		// Demo mode never touches real rider data: it gets its own data
@@ -207,6 +212,8 @@ func assign(opts *Options, o option, value string) error {
 		opts.BLE = converted
 	case "ble-adapter":
 		opts.BLEAdapter = converted
+	case "auth-token":
+		opts.AuthToken = converted
 	}
 	return nil
 }
