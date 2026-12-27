@@ -66,6 +66,8 @@
     units: 'metric',
     autoPause: false,
     powerAvg3s: false,
+    ftpW: 0,
+    soundCues: false,
   };
 
   // Latest sensor values. Trainer values are cleared when it disconnects
@@ -663,6 +665,63 @@
     }
   }
 
+  // Audio cues are pure crossings of the moving segment clock: a pause
+  // freezes the clock, so resuming cannot replay a cue. Only free profiles
+  // and workouts emit; route and ERG rides stay silent.
+  function emitThresholdCue(prevLeft, newLeft, hard) {
+    if (hard) {
+      // The smallest crossed threshold only: a stalled tab cannot stack tones.
+      for (let k = 1; k <= 3; k++) {
+        if (prevLeft > k && newLeft <= k) {
+          emit('cue', 'count');
+          return;
+        }
+      }
+      return;
+    }
+    if (prevLeft > 3 && newLeft <= 3) emit('cue', 'warn');
+  }
+
+  function emitProfileCues(prev, next) {
+    if (!settings.soundCues || !state.profile) return;
+    const total = state.profile.total;
+    if (next >= total) {
+      if (prev < total) emit('cue', 'end');
+      return;
+    }
+    const a = PROFILES.at(state.profile, prev);
+    const b = PROFILES.at(state.profile, next);
+    if (!a || !b) return;
+    if (b.index > a.index) {
+      emit('cue', 'change');
+      return;
+    }
+    const hard = b.segment.kind === 'on' || b.segment.kind === 'climb';
+    emitThresholdCue(a.left, b.left, hard);
+  }
+
+  function emitWorkoutCues(prev, next) {
+    if (!settings.soundCues || !state.workout) return;
+    const total = state.workout.total;
+    if (next >= total) {
+      if (prev < total) emit('cue', 'end');
+      return;
+    }
+    const a = WORKOUTS.at(state.workout, prev);
+    const b = WORKOUTS.at(state.workout, next);
+    if (!a || !b) return;
+    if (b.index > a.index) {
+      emit('cue', 'change');
+      return;
+    }
+    let hard = false;
+    if (b.segment.target === 'watt' && settings.ftpW > 0) {
+      const target = WORKOUTS.targetAt(b.segment, b.offset);
+      hard = !!target && target.value >= settings.ftpW;
+    }
+    emitThresholdCue(a.left, b.left, hard);
+  }
+
   function tick() {
     const now = Date.now();
     if (state.status === 'paused') {
@@ -686,11 +745,15 @@
     state.dist += currentSpeed() * dt;
     // The workout clock is moving time in free mode: a pause freezes it and
     // another mode suspends it.
+    const prevProfile = state.profileSeconds;
+    const prevWorkout = state.workoutSeconds;
     if (state.mode === 'free' && state.profile) state.profileSeconds += dt;
     if (workoutActive()) {
       state.workoutSeconds += dt;
       syncWorkoutWatts();
     }
+    if (state.mode === 'free' && state.profile) emitProfileCues(prevProfile, state.profileSeconds);
+    if (workoutActive()) emitWorkoutCues(prevWorkout, state.workoutSeconds);
 
     if (now - state.lastSampleAt >= SAMPLE_MS) recordSample();
     if (!isReference() && now - state.lastControlAt >= CONTROL_MS) applyControl();
@@ -953,6 +1016,8 @@
       units: next.units === 'imperial' ? 'imperial' : 'metric',
       autoPause: !!next.autoPause,
       powerAvg3s: !!next.powerAvg3s,
+      ftpW: Number(next.ftpW) > 0 ? Number(next.ftpW) : 0,
+      soundCues: !!next.soundCues,
     };
     if (state.status === 'idle' && wasEst) state.refPowerW = settings.estPowerW;
     // A lower maximum grade narrows the profile; the clock keeps its place.
@@ -1601,6 +1666,7 @@
       pauseReason: state.pauseReason,
       autoPause: settings.autoPause,
       powerAvg3s: settings.powerAvg3s,
+      soundCues: settings.soundCues,
       summary: state.summary,
     };
   }

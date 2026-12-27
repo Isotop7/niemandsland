@@ -13,6 +13,7 @@
   const LoopLength = window.LoopLength;
   const WORKOUTS = window.WORKOUTS;
   const Units = window.Units;
+  const SoundCues = window.SoundCues;
   const ACTIVE_ROUTE_KEY = 'niemandsland.activeRoute';
   const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
   const REFRESH_MS = 250;
@@ -715,6 +716,8 @@
   });
 
   startButton.addEventListener('click', function () {
+    // The click is the user gesture Web Audio needs; the same button resumes.
+    if (Ride.getState().soundCues && SoundCues) SoundCues.unlock();
     try {
       if (Ride.getState().status === 'paused') Ride.resume();
       else Ride.start();
@@ -1468,6 +1471,9 @@
   Ride.on('target', render);
   Ride.on('route', render);
   Ride.on('profile', render);
+  Ride.on('cue', function (kind) {
+    if (SoundCues) SoundCues.play(kind);
+  });
   // The engine drops a workout on its own when Free mode is left; the
   // library buttons, the strip and the stored profile follow it.
   Ride.on('workout', function (w) {
@@ -2867,8 +2873,14 @@
 
   function togglePauseByKey() {
     try {
-      if (Ride.getState().status === 'paused') Ride.resume();
-      else Ride.pause();
+      if (Ride.getState().status === 'paused') {
+        // A keydown is a user gesture too, so a restored ride resumed from
+        // the keyboard still gets its audio context.
+        if (Ride.getState().soundCues && SoundCues) SoundCues.unlock();
+        Ride.resume();
+      } else {
+        Ride.pause();
+      }
     } catch (err) {
       toast(err.message || String(err), 'danger');
     }

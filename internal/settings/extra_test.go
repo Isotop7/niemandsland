@@ -170,6 +170,50 @@ func TestPowerAvgDefaultOffAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSoundCuesDefaultOffAndRoundTrip(t *testing.T) {
+	base := map[string]string{
+		"riderKg": "75", "bikeKg": "10", "maxGrade": "10",
+		"crr": "0.004", "estPowerW": "150", "brouterUrl": "https://brouter.de/brouter",
+	}
+	// A form without the checkbox (unchecked boxes submit nothing) turns it off.
+	s, errs := ParseForm(func(k string) string { return base[k] })
+	if len(errs) != 0 || s.SoundCues {
+		t.Errorf("missing checkbox: %+v, %v", s, errs)
+	}
+	if d := Defaults(); d.SoundCues {
+		t.Errorf("sound cues default = true, want off")
+	}
+	// A checked box submits its value.
+	s, errs = ParseForm(func(k string) string {
+		if k == FieldSoundCues {
+			return "on"
+		}
+		return base[k]
+	})
+	if len(errs) != 0 || !s.SoundCues {
+		t.Errorf("checked checkbox: %+v, %v", s, errs)
+	}
+	// A stored file keeps the choice; a missing field reads as off.
+	got, err := Decode([]byte(`{"riderKg":75,"bikeKg":10,"maxGrade":10,"crr":0.004,"estPowerW":150,"brouterUrl":"https://brouter.de/brouter","soundCues":true}`))
+	if err != nil || !got.SoundCues {
+		t.Errorf("stored soundCues: %+v, %v", got, err)
+	}
+	legacy, err := Decode([]byte(`{"riderKg":75,"bikeKg":10,"maxGrade":10,"crr":0.004,"estPowerW":150,"brouterUrl":"https://brouter.de/brouter"}`))
+	if err != nil || legacy.SoundCues {
+		t.Errorf("legacy file without soundCues: %+v, %v", legacy, err)
+	}
+	// A non-boolean stored value is a corrupt file and resets to defaults.
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	bad := `{"riderKg":75,"bikeKg":10,"maxGrade":10,"crr":0.004,"estPowerW":150,"brouterUrl":"https://brouter.de/brouter","soundCues":"yes"}`
+	if err := os.WriteFile(path, []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := NewStore(path).Load(); !errors.Is(err, ErrCorrupt) || got != Defaults() {
+		t.Errorf("invalid stored soundCues: %+v, %v", got, err)
+	}
+}
+
 func TestLoadMarksCorruptWithSentinelAndKeepsFTP(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")

@@ -133,6 +133,17 @@
     <p class="help">Off by default. The Power tile, its zone and the live chart tip show the mean of the last three 1 s samples; recorded rides, the FIT file and the summary averages stay raw.</p>
   </div>
 
+  <div class="field">
+    <label class="label" for="set-sound-cues">Sound cues</label>
+    <div class="control">
+      <label class="checkbox">
+        <input id="set-sound-cues" name="soundCues" type="checkbox" value="on"{{if .Settings.SoundCues}} checked{{end}}>
+        Beep at step changes and workout endings
+      </label>
+    </div>
+    <p class="help">Off by default. In a free profile or workout: one beep 3 s before a step ends, countdown beeps on hard steps, two beeps at a change and three at the end. Nothing is played while off.</p>
+  </div>
+
   <div class="form-actions">
     {{if .Corrupt}}
     <button type="button" class="button is-danger" id="settings-reset" hx-post="/settings/reset"

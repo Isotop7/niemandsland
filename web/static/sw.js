@@ -54,6 +54,7 @@ const SHELL_ASSETS = [
   '/static/js/demo.js',
   '/static/js/ble.js',
   '/static/js/ride.js',
+  '/static/js/sound.js',
   '/static/js/chart.js',
   '/static/js/livechart.js',
   '/static/js/map.js',

@@ -90,6 +90,39 @@ func TestSettingsPowerAverageOption(t *testing.T) {
 	}
 }
 
+func TestSettingsSoundCuesOption(t *testing.T) {
+	srv, up := newTestApp(t)
+
+	body := read(t, do(t, srv, http.MethodGet, "/settings", nil))
+	if !strings.Contains(body, `name="soundCues"`) {
+		t.Fatalf("settings form lacks the sound cues checkbox:\n%s", body)
+	}
+	if strings.Contains(body, `name="soundCues" type="checkbox" value="on" checked`) {
+		t.Errorf("sound cues must be off by default:\n%s", body)
+	}
+
+	vals := settingsForm(up.brouter.URL + "/brouter")
+	vals.Set("soundCues", "on")
+	saved := read(t, do(t, srv, http.MethodPost, "/settings", vals))
+	if !strings.Contains(saved, "Settings saved.") || !strings.Contains(saved, `&#34;soundCues&#34;:true`) {
+		t.Errorf("saving sound cues:\n%s", saved)
+	}
+	index := read(t, do(t, srv, http.MethodGet, "/", nil))
+	if !strings.Contains(index, `&#34;soundCues&#34;:true`) {
+		t.Errorf("boot JSON lacks the sound cues setting:\n%s", index)
+	}
+	body = read(t, do(t, srv, http.MethodGet, "/settings", nil))
+	if !strings.Contains(body, `name="soundCues" type="checkbox" value="on" checked`) {
+		t.Errorf("saved sound cues are not shown checked:\n%s", body)
+	}
+
+	// An unchecked box submits nothing for its field and turns it off again.
+	saved = read(t, do(t, srv, http.MethodPost, "/settings", settingsForm(up.brouter.URL+"/brouter")))
+	if !strings.Contains(saved, `&#34;soundCues&#34;:false`) {
+		t.Errorf("unchecked sound cues:\n%s", saved)
+	}
+}
+
 // A ride long enough for a load: 40 s at 200 W against the FTP setting.
 func rideWithLoad(t *testing.T, srv *httptest.Server, id string, ts int64, power int) {
 	t.Helper()
