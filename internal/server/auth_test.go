@@ -91,6 +91,9 @@ func TestAuthGateRequiresCredentials(t *testing.T) {
 		{http.MethodGet, "/geocode?field=from&q=Hbf"},
 		{http.MethodGet, "/settings"},
 		{http.MethodGet, "/login/"},
+		{http.MethodGet, "/static/icons/..%2Fcss/app.css"},
+		{http.MethodGet, "/static/icons/../css/app.css"},
+		{http.MethodGet, "/static/icons//icon-192.png"},
 		{http.MethodPost, "/settings/reset"},
 		{http.MethodPost, "/logout"},
 	} {
@@ -218,6 +221,9 @@ func TestAuthLoginCookie(t *testing.T) {
 	resp, body = authDo(t, srv, http.MethodGet, "/", "", []*http.Cookie{cookie}, nil)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(body, `data-ride="idle"`) {
 		t.Fatalf("GET / with cookie: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, `action="/logout"`) {
+		t.Error("settings dialog has no sign-out form while auth is on")
 	}
 	if strings.Contains(body, testToken) {
 		t.Error("page boot JSON leaks the token")
@@ -363,6 +369,9 @@ func TestAuthWithoutTokenIsUnchanged(t *testing.T) {
 	resp, body := authDo(t, srv, http.MethodGet, "/", "", nil, nil)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET / without auth token: HTTP %d\n%s", resp.StatusCode, body)
+	}
+	if strings.Contains(body, `action="/logout"`) {
+		t.Error("sign-out form rendered while auth is off")
 	}
 	resp, _ = authDo(t, srv, http.MethodGet, "/login", "", nil, nil)
 	if resp.StatusCode != http.StatusNotFound {

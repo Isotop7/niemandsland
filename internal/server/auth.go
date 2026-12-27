@@ -9,6 +9,7 @@ import (
 	"html/template"
 	"net"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -53,12 +54,19 @@ type loginPageData struct {
 // probes, the PWA files the browser fetches without the app's credentials
 // (manifest, service worker, offline page) and the icons and screenshots the
 // manifest points at, so the install prompt still shows them.
-func authExempt(path string) bool {
-	switch path {
+func authExempt(p string) bool {
+	switch p {
 	case "/healthz", "/login", "/manifest.webmanifest", "/sw.js", "/offline":
 		return true
 	}
-	return strings.HasPrefix(path, "/static/icons/") || strings.HasPrefix(path, "/static/screenshots/")
+	// Only clean paths inside the two PWA asset directories are exempt. A
+	// path that is not its own canonical form ("..", "//", a decoded %2F
+	// separator) stays gated, so a crafted path cannot step from an exempt
+	// directory into another /static/ file through the prefix check.
+	if p != path.Clean(p) {
+		return false
+	}
+	return strings.HasPrefix(p, "/static/icons/") || strings.HasPrefix(p, "/static/screenshots/")
 }
 
 // sessionMAC authenticates a session issue time under the shared secret.

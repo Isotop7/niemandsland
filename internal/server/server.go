@@ -460,6 +460,7 @@ type pageData struct {
 	WorkoutsList    workoutsListData
 	SettingsForm    settingsFormData
 	SettingsWarning string
+	Auth            bool
 	History         *historyPageData
 	HistoryPage     bool
 	Ride            *ridePageData
@@ -787,6 +788,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		WorkoutsList:    s.workoutsList("", ""),
 		SettingsForm:    form,
 		SettingsWarning: warning,
+		Auth:            s.cfg.AuthToken != "",
 	})
 }
 
@@ -1893,6 +1895,7 @@ func (s *Server) handleRidePage(w http.ResponseWriter, r *http.Request) {
 		RidesList:       ridesListData{},
 		SettingsForm:    form,
 		SettingsWarning: warning,
+		Auth:            s.cfg.AuthToken != "",
 		Ride:            &ridePageData{Summary: sum, Chart: c, HasTrace: !c.Empty},
 		RidePage:        true,
 	})
@@ -2061,6 +2064,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		RidesList:       ridesList,
 		SettingsForm:    form,
 		SettingsWarning: warning,
+		Auth:            s.cfg.AuthToken != "",
 		History:         data,
 		HistoryPage:     true,
 	})
@@ -2089,6 +2093,7 @@ func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 		RidesList:       ridesListData{},
 		SettingsForm:    form,
 		SettingsWarning: warning,
+		Auth:            s.cfg.AuthToken != "",
 		VerifyPage:      true,
 	})
 }
