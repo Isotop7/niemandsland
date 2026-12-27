@@ -47,6 +47,9 @@ type Settings struct {
 	// PowerAvg3s shows the mean of the last three 1 s samples on the live
 	// Power readout; recorded samples and averages stay raw.
 	PowerAvg3s bool `json:"powerAvg3s"`
+	// SoundCues plays short beeps at step changes and the end of a free
+	// profile or workout; off by default, no AudioContext while off.
+	SoundCues bool `json:"soundCues"`
 }
 
 // Limits for user input.
@@ -80,6 +83,7 @@ const (
 	FieldUnits      = "units"
 	FieldAutoPause  = "autoPause"
 	FieldPowerAvg3s = "powerAvg3s"
+	FieldSoundCues  = "soundCues"
 )
 
 // Defaults returns the settings of a fresh installation.
@@ -236,6 +240,7 @@ func Decode(data []byte) (Settings, error) {
 		Units      *string  `json:"units"`
 		AutoPause  *bool    `json:"autoPause"`
 		PowerAvg3s *bool    `json:"powerAvg3s"`
+		SoundCues  *bool    `json:"soundCues"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return Defaults(), fmt.Errorf("%w: %w", ErrCorrupt, err)
@@ -270,6 +275,9 @@ func Decode(data []byte) (Settings, error) {
 	}
 	if stored.PowerAvg3s != nil {
 		s.PowerAvg3s = *stored.PowerAvg3s
+	}
+	if stored.SoundCues != nil {
+		s.SoundCues = *stored.SoundCues
 	}
 	if len(s.Check()) > 0 {
 		problem := "invalid stored settings"
@@ -315,6 +323,7 @@ func ParseForm(get func(string) string) (Settings, map[string]string) {
 	}
 	s.AutoPause = parseCheckbox(get(FieldAutoPause))
 	s.PowerAvg3s = parseCheckbox(get(FieldPowerAvg3s))
+	s.SoundCues = parseCheckbox(get(FieldSoundCues))
 	if len(errs) > 0 {
 		return s, errs
 	}

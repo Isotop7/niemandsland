@@ -1967,3 +1967,192 @@ test('a ride paused by auto-pause resumes with the Resume button', () => {
     h.cleanup();
   }
 });
+
+
+// --- sound cues ------------------------------------------------------------
+
+function cueSettings(extra) {
+  return Object.assign({
+    riderKg: 75, bikeKg: 10, maxGrade: 10, crr: 0.004, cw: 0.374,
+    estPowerW: 150, units: 'metric', soundCues: true, ftpW: 0,
+  }, extra || {});
+}
+
+function recordCues(h) {
+  const cues = [];
+  h.Ride.on('cue', function (kind) { cues.push(kind); });
+  return cues;
+}
+
+test('sound cues are off by default and emit nothing', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    assert.equal(h.Ride.getState().soundCues, false);
+    h.Ride.setMode('free');
+    h.Ride.setProfile('intervals', { shape: 'flat', rounds: 1, on: 30, off: 30, warmup: 0, cooldown: 0 });
+    const cues = recordCues(h);
+    h.Ride.start();
+    h.advance(62000);
+    assert.equal(h.Ride.getState().status, 'finished');
+    assert.deepEqual(cues, []);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a soft profile step warns once and changes at the boundary', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(cueSettings());
+    assert.equal(h.Ride.getState().soundCues, true);
+    h.Ride.setMode('free');
+    h.Ride.setProfile('hills', { duration: 300, flatGrade: 0, climbGrade: 4, flatLen: 30, climbLen: 600 });
+    const cues = recordCues(h);
+    h.Ride.start();
+    h.advance(31000);
+    assert.deepEqual(cues, ['warn', 'change']);
+    // Ticking on through the next step does not repeat the warning.
+    h.advance(5000);
+    assert.equal(cues.filter(function (k) { return k === 'warn'; }).length, 1);
+    assert.equal(cues.filter(function (k) { return k === 'change'; }).length, 1);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a hard profile step counts down and the profile ends with one end cue', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(cueSettings());
+    h.Ride.setMode('free');
+    h.Ride.setProfile('intervals', { shape: 'flat', rounds: 1, on: 30, off: 30, warmup: 0, cooldown: 0 });
+    const cues = recordCues(h);
+    h.Ride.start();
+    h.advance(61000);
+    assert.deepEqual(cues, ['count', 'count', 'count', 'change', 'warn', 'end']);
+    assert.equal(cues.filter(function (k) { return k === 'warn'; }).length, 1);
+  } finally {
+    h.cleanup();
+  }
+});
+
+function cueWorkout() {
+  return {
+    id: 'w-cue',
+    name: 'Cue workout',
+    blocks: [
+      { repeat: 1, steps: [
+        { name: 'Hard', seconds: 30, target: 'watt', from: 200, to: 200 },
+        { name: 'Easy', seconds: 30, target: 'watt', from: 100, to: 100 },
+        { name: 'Climb', seconds: 30, target: 'grade', from: 6, to: 6 },
+      ] },
+    ],
+  };
+}
+
+test('a workout counts hard watt steps, warns soft and grade steps and ends', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(cueSettings({ ftpW: 150 }));
+    h.Ride.setMode('free');
+    h.Ride.setWorkout(cueWorkout());
+    const cues = recordCues(h);
+    h.Ride.start();
+    h.advance(91000);
+    assert.equal(h.Ride.getState().status, 'finished');
+    assert.deepEqual(cues, ['count', 'count', 'count', 'change', 'warn', 'change', 'warn', 'end']);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a workout ramp counts once its interpolated target reaches FTP', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(cueSettings({ ftpW: 150 }));
+    h.Ride.setMode('free');
+    h.Ride.setWorkout({ id: 'w-ramp', name: 'Ramp', blocks: [
+      { repeat: 1, steps: [{ name: 'Ramp', seconds: 30, target: 'watt', from: 100, to: 200 }] },
+    ] });
+    const cues = recordCues(h);
+    h.Ride.start();
+    h.advance(31000);
+    // At 27 s the target is 190 W, above the 150 W FTP.
+    assert.deepEqual(cues, ['count', 'count', 'count', 'end']);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a ramp that crosses FTP inside the last 3 s still warns once', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(cueSettings({ ftpW: 191 }));
+    h.Ride.setMode('free');
+    h.Ride.setWorkout({ id: 'w-late', name: 'Late ramp', blocks: [
+      { repeat: 1, steps: [{ name: 'Ramp', seconds: 30, target: 'watt', from: 100, to: 200 }] },
+    ] });
+    const cues = recordCues(h);
+    h.Ride.start();
+    h.advance(31000);
+    // At 27 s the target is 190 W, below the 191 W FTP; it only crosses FTP
+    // at 28 s. The step is decided at the countdown start, so it stays soft.
+    assert.deepEqual(cues, ['warn', 'end']);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('with FTP unset no workout step counts as hard', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(cueSettings({ ftpW: 0 }));
+    h.Ride.setMode('free');
+    h.Ride.setWorkout(cueWorkout());
+    const cues = recordCues(h);
+    h.Ride.start();
+    h.advance(91000);
+    assert.deepEqual(cues, ['warn', 'change', 'warn', 'change', 'warn', 'end']);
+    assert.equal(cues.indexOf('count'), -1);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('pausing after the warning does not replay it on resume', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(cueSettings());
+    h.Ride.setMode('free');
+    h.Ride.setProfile('hills', { duration: 300, flatGrade: 0, climbGrade: 4, flatLen: 30, climbLen: 600 });
+    const cues = recordCues(h);
+    h.Ride.start();
+    h.advance(28000);
+    assert.deepEqual(cues, ['warn']);
+    h.Ride.pause();
+    h.advance(5000);
+    assert.deepEqual(cues, ['warn']);
+    h.Ride.resume();
+    h.advance(2000);
+    assert.deepEqual(cues, ['warn', 'change']);
+    h.advance(1000);
+    assert.equal(cues.filter(function (k) { return k === 'warn'; }).length, 1);
+    assert.equal(cues.filter(function (k) { return k === 'change'; }).length, 1);
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a route ride emits no sound cue', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(cueSettings());
+    h.Ride.setRoute(route(1000));
+    const cues = recordCues(h);
+    h.Ride.start();
+    h.advance(5000);
+    assert.deepEqual(cues, []);
+  } finally {
+    h.cleanup();
+  }
+});

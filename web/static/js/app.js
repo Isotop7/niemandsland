@@ -13,6 +13,7 @@
   const LoopLength = window.LoopLength;
   const WORKOUTS = window.WORKOUTS;
   const Units = window.Units;
+  const SoundCues = window.SoundCues;
   const ACTIVE_ROUTE_KEY = 'niemandsland.activeRoute';
   const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
   const REFRESH_MS = 250;
@@ -715,6 +716,8 @@
   });
 
   startButton.addEventListener('click', function () {
+    // The click is the user gesture Web Audio needs; the same button resumes.
+    unlockSound();
     try {
       if (Ride.getState().status === 'paused') Ride.resume();
       else Ride.start();
@@ -1468,6 +1471,9 @@
   Ride.on('target', render);
   Ride.on('route', render);
   Ride.on('profile', render);
+  Ride.on('cue', function (kind) {
+    if (SoundCues) SoundCues.play(kind);
+  });
   // The engine drops a workout on its own when Free mode is left; the
   // library buttons, the strip and the stored profile follow it.
   Ride.on('workout', function (w) {
@@ -2129,6 +2135,13 @@
     }
   }
 
+  // The Start and Resume paths pass the click's user activation; a settings
+  // save that turns cues on mid-ride needs the same gesture to open the
+  // audio context now instead of at the next resume.
+  function unlockSound() {
+    if (SoundCues && Ride.getState().soundCues) SoundCues.unlock();
+  }
+
   function updateEstimate() {
     const card = activeProfile && $('.route-card');
     if (!card) return;
@@ -2200,6 +2213,7 @@
     const warning = $('#settings-warning');
     if (warning) warning.remove();
     applyBoot(boot);
+    unlockSound();
     // The route card, saved lists and chart axes carry server-rendered
     // units; a changed unit system is picked up by reloading the page.
     if (unitsMode !== document.body.dataset.units) {
@@ -2225,6 +2239,7 @@
     const warning = $('#settings-warning');
     if (warning) warning.remove();
     applyBoot(boot);
+    unlockSound();
     if (unitsMode !== document.body.dataset.units) {
       window.location.reload();
       return;
@@ -2867,8 +2882,14 @@
 
   function togglePauseByKey() {
     try {
-      if (Ride.getState().status === 'paused') Ride.resume();
-      else Ride.pause();
+      if (Ride.getState().status === 'paused') {
+        // A keydown is a user gesture too, so a restored ride resumed from
+        // the keyboard still gets its audio context.
+        unlockSound();
+        Ride.resume();
+      } else {
+        Ride.pause();
+      }
     } catch (err) {
       toast(err.message || String(err), 'danger');
     }
