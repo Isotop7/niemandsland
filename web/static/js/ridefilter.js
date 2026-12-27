@@ -1,6 +1,7 @@
 /*
  * Saved-ride filtering: match names and derive month choices from ride
- * timestamps. No DOM, so the file also runs under Node for tests.
+ * timestamps. The DOM adapter takes its document and window as arguments,
+ * so the file also runs under Node for tests.
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -50,5 +51,61 @@
     };
   }
 
-  return { monthKey: monthKey, monthLabel: monthLabel, evaluate: evaluate };
+  // createAdapter owns the DOM shared by the app and history pages. It does
+  // nothing without the filter markup or a usable helper, including when a
+  // page loads the rename adapter without this script.
+  function createAdapter(helper, doc, win) {
+    const $ = function (sel, root) { return (root || doc).querySelector(sel); };
+    const $$ = function (sel, root) { return Array.prototype.slice.call((root || doc).querySelectorAll(sel)); };
+    const rideFilter = $('[data-ride-filter]');
+    const name = $('[data-ride-filter-name]', rideFilter);
+    const month = $('[data-ride-filter-month]', rideFilter);
+    const empty = $('[data-ride-filter-empty]');
+
+    function apply() {
+      if (!helper || typeof helper.evaluate !== 'function') return;
+      const list = $('#rides-list');
+      if (!list || !name || !month) return;
+      const rows = $$('.ride-item', list);
+      const result = helper.evaluate(rows.map(function (row) {
+        const time = $('time[datetime]', row);
+        return {
+          name: row.dataset.name,
+          datetime: time ? time.getAttribute('datetime') : '',
+          editing: row.dataset.editing === 'on' || !!$('.rename-form', row),
+        };
+      }), name.value, month.value);
+
+      const selected = month.value;
+      month.replaceChildren(new win.Option('All months', ''));
+      result.months.forEach(function (choice) {
+        month.add(new win.Option(choice.label, choice.value));
+      });
+      month.value = selected;
+
+      rows.forEach(function (row, index) {
+        row.hidden = !result.visibility[index];
+      });
+      if (empty) empty.hidden = !result.empty;
+    }
+
+    if (rideFilter && name && month && helper && typeof helper.evaluate === 'function') {
+      rideFilter.hidden = false;
+      name.addEventListener('input', apply);
+      month.addEventListener('change', apply);
+      // Settling covers row and list swaps as well as OOB list replacements;
+      // the controls themselves sit outside #rides-list and keep their values.
+      doc.body.addEventListener('htmx:afterSettle', apply);
+      doc.body.addEventListener('htmx:oobAfterSwap', apply);
+      apply();
+    }
+    return { apply: apply };
+  }
+
+  return {
+    monthKey: monthKey,
+    monthLabel: monthLabel,
+    evaluate: evaluate,
+    createAdapter: createAdapter,
+  };
 });

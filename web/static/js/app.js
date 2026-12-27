@@ -1507,47 +1507,9 @@
 
   // --- saved ride filter ---------------------------------------------------
 
-  const rideFilter = $('[data-ride-filter]');
-  const rideFilterName = $('[data-ride-filter-name]', rideFilter);
-  const rideFilterMonth = $('[data-ride-filter-month]', rideFilter);
-  const rideFilterEmpty = $('[data-ride-filter-empty]');
-
-  function applyRideFilter() {
-    const list = $('#rides-list');
-    if (!list || !rideFilterName || !rideFilterMonth) return;
-    const rows = $$('.ride-item', list);
-    const result = RideFilter.evaluate(rows.map(function (row) {
-      const time = $('time[datetime]', row);
-      return {
-        name: row.dataset.name,
-        datetime: time ? time.getAttribute('datetime') : '',
-        editing: row.dataset.editing === 'on' || !!$('.rename-form', row),
-      };
-    }), rideFilterName.value, rideFilterMonth.value);
-
-    const selected = rideFilterMonth.value;
-    rideFilterMonth.replaceChildren(new window.Option('All months', ''));
-    result.months.forEach(function (month) {
-      rideFilterMonth.add(new window.Option(month.label, month.value));
-    });
-    rideFilterMonth.value = selected;
-
-    rows.forEach(function (row, index) {
-      row.hidden = !result.visibility[index];
-    });
-    if (rideFilterEmpty) rideFilterEmpty.hidden = !result.empty;
-  }
-
-  if (rideFilter && rideFilterName && rideFilterMonth) {
-    rideFilter.hidden = false;
-    rideFilterName.addEventListener('input', applyRideFilter);
-    rideFilterMonth.addEventListener('change', applyRideFilter);
-    // Settling covers row and list swaps as well as OOB list replacements;
-    // the controls themselves sit outside #rides-list and keep their values.
-    document.body.addEventListener('htmx:afterSettle', applyRideFilter);
-    document.body.addEventListener('htmx:oobAfterSwap', applyRideFilter);
-    applyRideFilter();
-  }
+  const applyRideFilter = RideFilter && typeof RideFilter.createAdapter === 'function'
+    ? RideFilter.createAdapter(RideFilter, document, window).apply
+    : function () {};
 
   // --- chart and map hover -------------------------------------------------
 
