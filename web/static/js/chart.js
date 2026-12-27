@@ -10,6 +10,7 @@
   const Units = root.Units;
   const VIEW_WIDTH = 960;
   const VIEW_HEIGHT = 300;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
 
   let profile = null;
   let svg = null;
@@ -19,6 +20,11 @@
   let scale = null;
   let focusDist = 0;
   let hoverListener = null;
+  // Lap boundary marks on the profile, { n, dist }, with the signature of
+  // the set last drawn so a repaint only happens when laps change.
+  let lapMarks = [];
+  let lapSig = '';
+  let lapGroup = null;
   // The display unit system for the tooltip; the profile stays metric.
   let unitsMode = 'metric';
   // The listeners attached to the current SVG, so detach can remove them.
@@ -60,12 +66,53 @@
       clip: svg.querySelector('#chart-progress-rect'),
     };
     tip = wrap.querySelector('.chart-tip');
+    lapGroup = svg.querySelector('#chart-laps');
+    lapSig = '';
     focusDist = 0;
     bound = { pointermove: onPointer, pointerleave: onLeave, keydown: onKey, blur: onLeave };
     Object.keys(bound).forEach(function (evt) {
       svg.addEventListener(evt, bound[evt]);
     });
     setCursor(0, false);
+    drawLaps();
+  }
+
+  // Lap boundary rules span the profile like the ride cursor.
+  function drawLaps() {
+    if (!lapGroup) return;
+    lapGroup.replaceChildren();
+    if (!scale) return;
+    for (let i = 0; i < lapMarks.length; i++) {
+      const mark = lapMarks[i];
+      const g = document.createElementNS(SVG_NS, 'g');
+      g.setAttribute('class', 'chart-lap');
+      g.setAttribute('transform', 'translate(' + x(mark.dist).toFixed(1) + ' 0)');
+      const title = document.createElementNS(SVG_NS, 'title');
+      title.textContent = 'Lap ' + mark.n;
+      const line = document.createElementNS(SVG_NS, 'line');
+      line.setAttribute('x1', '0');
+      line.setAttribute('x2', '0');
+      line.setAttribute('y1', '18');
+      line.setAttribute('y2', '263');
+      g.append(title, line);
+      lapGroup.appendChild(g);
+    }
+  }
+
+  function setLaps(marks) {
+    const next = [];
+    if (Array.isArray(marks)) {
+      for (let i = 0; i < marks.length; i++) {
+        const m = marks[i];
+        if (!m || typeof m.dist !== 'number' || !Number.isFinite(m.dist)) continue;
+        next.push({ n: m.n != null ? m.n : i + 1, dist: m.dist });
+      }
+    }
+    const sig = next.map(function (m) { return m.n + ':' + m.dist.toFixed(1); }).join(',');
+    if (sig === lapSig) return;
+    lapSig = sig;
+    lapMarks = next;
+    drawLaps();
   }
 
   function detach() {
@@ -82,6 +129,9 @@
     els = null;
     scale = null;
     focusDist = 0;
+    lapGroup = null;
+    lapMarks = [];
+    lapSig = '';
   }
 
   // Move the cursor and fill the ridden part of the profile.
@@ -197,6 +247,7 @@
     attach: attach,
     detach: detach,
     setCursor: setCursor,
+    setLaps: setLaps,
     showHover: showHover,
     hideHover: hideHover,
     onHover: onHover,

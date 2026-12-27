@@ -114,6 +114,72 @@
     return out;
   }
 
+  // Lap boundaries as Unix milliseconds; accepts lap records (endMs) or
+  // bare timestamps.
+  function lapEnds(laps) {
+    if (!Array.isArray(laps)) return [];
+    const out = [];
+    for (let i = 0; i < laps.length; i++) {
+      const item = laps[i];
+      const ts = number(item && typeof item === 'object' ? item.endMs : item);
+      if (ts != null) out.push(ts);
+    }
+    return out;
+  }
+
+  // Index of the recorded sample nearest to a timestamp.
+  function nearestSample(samples, ts) {
+    const list = Array.isArray(samples) ? samples : [];
+    if (!list.length) return -1;
+    let lo = 0;
+    let hi = list.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const t = number(list[mid] && list[mid].ts);
+      if (t == null || t < ts) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0) {
+      const prev = number(list[lo - 1] && list[lo - 1].ts);
+      const cur = number(list[lo] && list[lo].ts);
+      if (prev != null && (cur == null || ts - prev < cur - ts)) return lo - 1;
+    }
+    return lo;
+  }
+
+  // Project the lap boundaries onto the compressed moving-time clock the
+  // chart draws, numbered as the rider took them.
+  function lapMarks(samples, laps) {
+    const list = Array.isArray(samples) ? samples : [];
+    const ends = lapEnds(laps);
+    if (!list.length || !ends.length) return [];
+    const times = timeline(list);
+    const out = [];
+    for (let i = 0; i < ends.length; i++) {
+      const idx = nearestSample(list, ends[i]);
+      if (idx < 0) continue;
+      out.push({ n: i + 1, t: times[idx] });
+    }
+    return out;
+  }
+
+  // Distance of each lap boundary along the route: the closing sample's
+  // recorded distance, clamped to the route length.
+  function lapDistances(samples, laps, length) {
+    const list = Array.isArray(samples) ? samples : [];
+    const ends = lapEnds(laps);
+    const max = number(length);
+    const out = [];
+    for (let i = 0; i < ends.length; i++) {
+      const idx = nearestSample(list, ends[i]);
+      if (idx < 0) continue;
+      const dist = number(list[idx].dist);
+      if (dist == null) continue;
+      out.push({ n: i + 1, dist: max != null && max > 0 ? clamp(dist, 0, max) : Math.max(0, dist) });
+    }
+    return out;
+  }
+
   function niceTimeMax(total) {
     if (!(total > 0)) return 10;
     const step = niceStep(Math.max(total / 2, 5));
@@ -263,7 +329,7 @@
    * lane order, the shared time axis, and the raw aligned values for hover.
    * mode selects the display unit system for the speed lane.
    */
-  function build(samples, width, height, mode) {
+  function build(samples, width, height, mode, laps) {
     const list = Array.isArray(samples) ? samples : [];
     const times = timeline(list);
     const values = {};
@@ -295,6 +361,7 @@
       times: times,
       values: values,
       lanes: [],
+      laps: lapMarks(list, laps),
       empty: present.length === 0,
     };
     if (!(width > 0) || !(height > 0) || model.empty) return model;
@@ -380,6 +447,7 @@
   let observer = null;
   let lastSamples = [];
   let lastLive = {};
+  let lastLaps = [];
   let model = null;
   let modelSig = '';
   let dom = null;
@@ -477,6 +545,24 @@
     }
     svg.appendChild(lanes);
 
+    // Lap boundary rules sit behind the data lines and span every lane.
+    const lapEls = [];
+    if (model.laps.length) {
+      const lapGroup = svgEl('g', { class: 'live-laps' });
+      const y1 = model.lanes[0].plotTop;
+      const y2 = model.lanes[model.lanes.length - 1].plotBottom;
+      for (let i = 0; i < model.laps.length; i++) {
+        const g = svgEl('g', { class: 'live-lap', visibility: 'hidden' });
+        const title = svgEl('title', {});
+        title.textContent = 'Lap ' + model.laps[i].n;
+        const line = svgEl('line', { x1: model.plotX0, x2: model.plotX0, y1: y1, y2: y2 });
+        g.append(title, line);
+        lapGroup.appendChild(g);
+        lapEls.push({ g: g, line: line, t: model.laps[i].t });
+      }
+      svg.appendChild(lapGroup);
+    }
+
     // History paths stay in time coordinates; this group's x scale moves
     // them as the axis scrolls without rebuilding the paths every frame.
     const plots = svgEl('g', { class: 'live-plots' });
@@ -527,6 +613,7 @@
       dotEls: dotEls,
       ticksGroup: ticksGroup,
       tickPool: [],
+      lapEls: lapEls,
       hover: hover,
       hline: hline,
       dots: hoverDots,
@@ -569,6 +656,18 @@
     frameXMax = xMax;
     const sx = (model.plotX1 - model.plotX0) / xMax;
     dom.plots.setAttribute('transform', 'translate(' + model.plotX0 + ' 0) scale(' + sx.toFixed(6) + ' 1)');
+
+    for (let i = 0; i < dom.lapEls.length; i++) {
+      const lap = dom.lapEls[i];
+      if (lap.t > xMax + 1e-9) {
+        lap.g.setAttribute('visibility', 'hidden');
+        continue;
+      }
+      const lx = xAt(model, lap.t, xMax).toFixed(1);
+      lap.g.setAttribute('visibility', 'visible');
+      lap.line.setAttribute('x1', lx);
+      lap.line.setAttribute('x2', lx);
+    }
 
     for (let i = 0; i < model.lanes.length; i++) {
       const lane = model.lanes[i];
@@ -805,6 +904,7 @@
     modelSig = '';
     lastSamples = [];
     lastLive = {};
+    lastLaps = [];
     unitsMode = 'metric';
     hoverT = null;
     pointerY = null;
@@ -819,6 +919,7 @@
     lastSamples = Array.isArray(samples) ? samples : [];
     lastLive = live || {};
     const o = opts || {};
+    if (o.laps != null) lastLaps = lapEnds(o.laps);
     if (o.active != null) active = !!o.active;
     if (o.running != null) running = !!o.running;
     if (number(o.timerMs) != null) {
@@ -840,10 +941,11 @@
     if (!count) displayMs = null;
     const first = count ? number(lastSamples[0].ts) : null;
     const last = count ? number(lastSamples[count - 1].ts) : null;
-    const sig = size.w + 'x' + size.h + '|' + count + '|' + first + '|' + last + '|' + unitsMode;
+    const lapSig = lastLaps.length ? '|laps:' + lastLaps.join(',') : '|laps';
+    const sig = size.w + 'x' + size.h + '|' + count + '|' + first + '|' + last + '|' + unitsMode + lapSig;
     if (sig !== modelSig) {
       modelSig = sig;
-      model = build(lastSamples, size.w, size.h, unitsMode);
+      model = build(lastSamples, size.w, size.h, unitsMode, lastLaps);
       drawModel();
     }
     updateCurrent();
@@ -866,6 +968,8 @@
     timeTicks: timeTicks,
     yDomain: yDomain,
     decimate: decimate,
+    lapMarks: lapMarks,
+    lapDistances: lapDistances,
     build: build,
     formatTime: formatTime,
     xAt: xAt,

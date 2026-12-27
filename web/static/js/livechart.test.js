@@ -102,6 +102,48 @@ test('the live axis scrolls continuously instead of jumping at round durations',
   assert.deepEqual(LC.timeTicks(35), [0, 15, 30]);
 });
 
+test('a lap boundary projects onto the compressed moving-time clock', () => {
+  const ts = 1700000000000;
+  const samples = [
+    sample(ts, { power: 200 }),
+    sample(ts + 1000, { power: 210 }),
+    sample(ts + 2000, { power: 220 }),
+    sample(ts + 62000, { power: 230 }),
+    sample(ts + 63000, { power: 240 }),
+  ];
+  const m = LC.build(samples, 600, 300, 'metric', [ts + 2000]);
+  assert.deepEqual(m.laps, [{ n: 1, t: 2 }], 'the pause gap adds one step, not sixty');
+});
+
+test('multiple laps are numbered in order and zero laps leave no marks', () => {
+  const ts = 1700000000000;
+  const samples = [
+    sample(ts, { power: 200 }),
+    sample(ts + 1000, { power: 210 }),
+    sample(ts + 2000, { power: 220 }),
+    sample(ts + 3000, { power: 230 }),
+  ];
+  const m = LC.build(samples, 600, 300, 'metric', [{ endMs: ts + 1000 }, { endMs: ts + 3000 }]);
+  assert.deepEqual(m.laps, [{ n: 1, t: 1 }, { n: 2, t: 3 }]);
+  assert.deepEqual(LC.build(samples, 600, 300).laps, []);
+  assert.deepEqual(LC.build(samples, 600, 300, 'metric', []).laps, []);
+  assert.deepEqual(LC.lapMarks([], [ts + 1000]), [], 'no samples project nothing');
+});
+
+test('lap distances follow the closing sample and clamp to the route', () => {
+  const ts = 1700000000000;
+  const samples = [
+    sample(ts, { dist: 0 }),
+    sample(ts + 1000, { dist: 10 }),
+    sample(ts + 2000, { dist: 25 }),
+  ];
+  assert.deepEqual(LC.lapDistances(samples, [{ endMs: ts + 1000 }, { endMs: ts + 2000 }], 20),
+    [{ n: 1, dist: 10 }, { n: 2, dist: 20 }]);
+  assert.deepEqual(LC.lapDistances(samples, [], 20), []);
+  // A mark between two samples lands on the nearest closing sample.
+  assert.deepEqual(LC.lapDistances(samples, [ts + 1400], 20), [{ n: 1, dist: 10 }]);
+});
+
 test('build handles empty and single-sample rides with finite geometry', () => {
   const empty = LC.build([], 600, 300);
   assert.ok(empty.empty);

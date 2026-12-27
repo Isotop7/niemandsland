@@ -84,6 +84,44 @@ func TestRideChartBuildsLanesAndBreaksMissingReadings(t *testing.T) {
 	}
 }
 
+func TestRideChartDrawsLapRules(t *testing.T) {
+	ts := rideTS(10)
+	tr := ride.Trace{
+		TS:    ts,
+		Power: []int16{200, 210, 220, 230, 240, 250, 260, 270, 280, 290},
+		Laps:  []int64{ts[3], ts[7]},
+	}
+	c := NewRideChart(tr)
+	if c.Empty {
+		t.Fatal("chart is empty")
+	}
+	if len(c.Laps) != 2 {
+		t.Fatalf("laps = %+v, want 2 rules", c.Laps)
+	}
+	if c.Laps[0].Label != "Lap 1" || c.Laps[1].Label != "Lap 2" {
+		t.Errorf("lap labels = %q, %q", c.Laps[0].Label, c.Laps[1].Label)
+	}
+	if !(c.Laps[0].X > c.PlotX0 && c.Laps[0].X < c.Laps[1].X && c.Laps[1].X < c.PlotX1) {
+		t.Errorf("lap positions = %v, %v on plot %v..%v", c.Laps[0].X, c.Laps[1].X, c.PlotX0, c.PlotX1)
+	}
+	if c.PlotTop != c.Lanes[0].PlotTop || c.PlotBottom != c.Lanes[len(c.Lanes)-1].PlotBottom {
+		t.Errorf("lap span = %v..%v, lanes = %v..%v", c.PlotTop, c.PlotBottom,
+			c.Lanes[0].PlotTop, c.Lanes[len(c.Lanes)-1].PlotBottom)
+	}
+	// A mark between two samples lands on the nearest record; no marks draw none.
+	between := NewRideChart(ride.Trace{
+		TS:    ts,
+		Power: tr.Power,
+		Laps:  []int64{ts[3] + 400},
+	})
+	if len(between.Laps) != 1 || between.Laps[0].X != c.Laps[0].X {
+		t.Errorf("interpolated lap = %+v, want %v", between.Laps, c.Laps[0].X)
+	}
+	if none := NewRideChart(ride.Trace{TS: ts, Power: tr.Power}); len(none.Laps) != 0 {
+		t.Errorf("laps without marks = %+v", none.Laps)
+	}
+}
+
 func TestRideChartTimeAxisEndsAtLastTick(t *testing.T) {
 	for _, total := range []float64{1, 2, 5, 45 * 60, 3600, 7 * 24 * 3600} {
 		xMax := rideNiceTimeMax(total)

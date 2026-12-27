@@ -3,12 +3,14 @@ package ride
 import (
 	"encoding/binary"
 	"fmt"
+	"sort"
 
 	"niemandsland/internal/fit"
 )
 
 const (
 	fitRecordGlobal   uint16 = 20
+	fitLapGlobal      uint16 = 19
 	fitTimestampField uint8  = 253
 	fitInvalidGrade   uint16 = 0x7FFF
 	fitMaxInt16       uint16 = 0x7FFF
@@ -95,6 +97,7 @@ func TraceFromFIT(data []byte) (*Trace, error) {
 
 	defs := map[uint8]fitMsgDef{}
 	var ts []int64
+	var laps []int64
 	var power, hr, cadence fitIntSeries
 	var speed, grade fitFloatSeries
 	pos := headerSize
@@ -143,12 +146,32 @@ func TraceFromFIT(data []byte) (*Trace, error) {
 		if d.global == fitRecordGlobal {
 			appendFITRecord(data[pos:pos+total], d.fields, &ts, &power, &hr, &cadence, &speed, &grade)
 		}
+		if d.global == fitLapGlobal && len(laps) <= MaxLaps {
+			if stamp, ok := fitUint32(data[pos:pos+total], d.fields, fitTimestampField); ok {
+				laps = append(laps, (int64(stamp)+fit.EpochUnix)*1000)
+			}
+		}
 		pos += total
 	}
 	if len(ts) == 0 {
 		return nil, fmt.Errorf("FIT file has no records")
 	}
 	tr := &Trace{TS: ts}
+	// The last lap message closes the ride; the ones before it are the lap
+	// marks. FIT stores whole seconds, so a mark lands inside the ride's
+	// sample span and the chart projects it to the nearest record.
+	if len(laps) > 1 {
+		sort.Slice(laps, func(i, j int) bool { return laps[i] < laps[j] })
+		marks := make([]int64, 0, len(laps)-1)
+		for _, ms := range laps[:len(laps)-1] {
+			if ms > ts[0] && ms < ts[len(ts)-1] {
+				marks = append(marks, ms)
+			}
+		}
+		if len(marks) > 0 {
+			tr.Laps = marks
+		}
+	}
 	if power.has {
 		tr.Power = power.vals
 	}

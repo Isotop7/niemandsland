@@ -1329,11 +1329,39 @@ async function run() {
   await page.click('#btn-lap');
   check(await page.locator('[data-metric="lapCount"]').textContent() === '2', 'the Lap button starts the next lap');
   check(await page.locator('[data-metric="lastLapPower"]').textContent() !== '–', 'the last lap shows its averages');
+  await page.waitForFunction(function () { return document.querySelectorAll('#route-result .chart-lap').length === 1; }, null, { timeout: 5000 });
+  const profileLap = await page.evaluate(function () {
+    const lap = document.querySelector('#route-result .chart-lap');
+    return {
+      title: lap ? lap.querySelector('title').textContent : '',
+      transform: lap ? lap.getAttribute('transform') : '',
+    };
+  });
+  check(profileLap.title === 'Lap 1' && /translate\(/.test(profileLap.transform),
+    'one lap draws one rule on the route profile: ' + JSON.stringify(profileLap));
+  await page.click('[data-chart-mode="live"]');
+  await page.waitForFunction(function () {
+    const lap = document.querySelector('#live-chart .live-lap');
+    return !!lap && lap.getAttribute('visibility') === 'visible';
+  }, null, { timeout: 5000 });
+  const liveLap = await page.evaluate(function () {
+    return {
+      count: document.querySelectorAll('#live-chart .live-lap').length,
+      title: document.querySelector('#live-chart .live-lap title').textContent,
+    };
+  });
+  check(liveLap.count === 1 && liveLap.title === 'Lap 1',
+    'one lap draws one rule on the live chart: ' + JSON.stringify(liveLap));
+  await page.click('[data-chart-mode="profile"]');
+  await page.waitForSelector('#route-result .chart', { state: 'visible' });
   await page.evaluate(function () {
     if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   });
   await page.keyboard.press('l');
   check(await page.locator('[data-metric="lapCount"]').textContent() === '3', 'L starts a new lap from the keyboard');
+  await page.waitForFunction(function () { return document.querySelectorAll('#route-result .chart-lap').length === 2; }, null, { timeout: 5000 });
+  check(await page.locator('#route-result .chart-lap title').last().textContent() === 'Lap 2',
+    'the second lap adds a second rule');
   await page.click('#btn-pause');
   await page.waitForFunction(function () { return document.body.dataset.ride === 'paused'; });
   check(await page.locator('#btn-start').textContent() === 'Resume', 'paused: Start becomes Resume');
@@ -1498,6 +1526,8 @@ async function run() {
   check(await page.locator('[data-sheet-count="routes"]').textContent() === '1', 'the tray counts the saved route');
   // The trim changes what the trainer is told, never what the route recorded.
   const ridePayload = JSON.parse(ridePosts[ridePosts.length - 1]);
+  check(ridePayload.events.filter(function (e) { return e.type === 'lap'; }).length === 2,
+    'the ride payload carries both lap marks');
   const offTrack = ridePayload.samples.filter(function (s) {
     return s.grade != null && Math.abs(s.grade - Math.round(SIM.at(routeJSON, s.dist).grade * 100) / 100) > 0.02;
   });
@@ -2238,6 +2268,19 @@ async function run() {
   check(await historyPage.locator('.history-totals').isVisible(), 'history page shows totals');
   check(await historyPage.locator('.history-svg').count() >= 3, 'history page renders server SVG charts');
   check(await historyPage.locator('#rides-list .ride-item').count() >= 5, 'history page lists the saved rides');
+  const lapRideId = fitHref.split('/')[2];
+  const detailPage = await context.newPage();
+  await detailPage.setViewportSize({ width: 1280, height: 900 });
+  await detailPage.goto(BASE + '/rides/' + encodeURIComponent(lapRideId), { waitUntil: 'networkidle' });
+  const traceLaps = await detailPage.$$eval('.ride-chart .ride-lap', function (els) {
+    return els.map(function (el) {
+      const title = el.querySelector('title');
+      return title ? title.textContent : '';
+    });
+  });
+  check(traceLaps.length === 2 && traceLaps[0] === 'Lap 1' && traceLaps[1] === 'Lap 2',
+    'the saved trace page draws one rule per lap: ' + JSON.stringify(traceLaps));
+  await detailPage.close();
   await historyPage.locator('#rides-list .ride-open').first().click();
   await historyPage.waitForSelector('#ride-result .ride-saved', { timeout: 10000 });
   check(true, 'a history ride opens the saved card');

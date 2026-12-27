@@ -2216,6 +2216,15 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   stroke-width: 2;
 }
 
+/* Lap boundary rules on the profile, the live chart and the saved trace. */
+.chart-lap line,
+.live-lap line,
+.ride-lap-rule {
+  stroke: var(--nl-text-muted);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
 .live-line.is-power, .live-tip-line.is-power { stroke: var(--nl-series-power); }
 .live-line.is-hr, .live-tip-line.is-hr { stroke: var(--nl-series-hr); }
 .live-line.is-cadence, .live-tip-line.is-cadence { stroke: var(--nl-series-cadence); }

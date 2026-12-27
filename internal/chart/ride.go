@@ -64,13 +64,22 @@ type RideLane struct {
 type RideChart struct {
 	Width, Height  float64
 	PlotX0, PlotX1 float64
+	PlotTop        float64
+	PlotBottom     float64
 	AxisY          float64
 	TickX          float64
 	AxisTickY      float64
 	AxisLabelY     float64
 	Lanes          []RideLane
+	Laps           []RideLap
 	Ticks          []RideTick
 	Empty          bool
+}
+
+// RideLap is one lap boundary rule on the trace chart.
+type RideLap struct {
+	X     float64
+	Label string
 }
 
 type rideSeries struct {
@@ -196,8 +205,42 @@ func NewRideChartWithUnits(tr ride.Trace, mode string) RideChart {
 		c.Lanes = append(c.Lanes, lane)
 		top = plotBottom + rideLaneGap
 	}
+	c.PlotTop = c.Lanes[0].PlotTop
+	c.PlotBottom = c.Lanes[len(c.Lanes)-1].PlotBottom
+	for i, mark := range tr.Laps {
+		idx := rideSampleIndex(tr.TS, mark)
+		if idx < 0 {
+			continue
+		}
+		c.Laps = append(c.Laps, RideLap{
+			X:     rideXAt(times[idx], xMax, c.PlotX0, c.PlotX1),
+			Label: fmt.Sprintf("Lap %d", i+1),
+		})
+	}
 	c.Ticks = rideTimeTicks(xMax, c.PlotX0, c.PlotX1)
 	return c
+}
+
+// rideSampleIndex returns the index of the sample nearest to a lap mark,
+// so a mark between two records (a FIT file stores whole seconds) still
+// lands on the timeline.
+func rideSampleIndex(ts []int64, mark int64) int {
+	if len(ts) == 0 {
+		return -1
+	}
+	lo, hi := 0, len(ts)-1
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if ts[mid] < mark {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo > 0 && mark-ts[lo-1] < ts[lo]-mark {
+		return lo - 1
+	}
+	return lo
 }
 
 func intValues(vals []int16, n int) []float64 {

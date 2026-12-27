@@ -154,6 +154,98 @@ func TestSummarizeOmitsAbsentTraceSeries(t *testing.T) {
 	}
 }
 
+func TestSummarizeStoresLapMarksInTrace(t *testing.T) {
+	r := sampleRide()
+	r.Events = append(r.Events,
+		Event{TS: baseMS + 3000, Type: "lap"},
+		Event{TS: baseMS + 6000, Type: "lap"},
+	)
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Trace == nil {
+		t.Fatal("summary has no trace")
+	}
+	if len(s.Trace.Laps) != 2 || s.Trace.Laps[0] != baseMS+3000 || s.Trace.Laps[1] != baseMS+6000 {
+		t.Errorf("trace laps = %v, want [%d %d]", s.Trace.Laps, baseMS+3000, baseMS+6000)
+	}
+}
+
+func TestTraceFromFITRecoversLapMarks(t *testing.T) {
+	r := sampleRide()
+	r.Events = append(r.Events,
+		Event{TS: baseMS + 3000, Type: "lap"},
+		Event{TS: baseMS + 6000, Type: "lap"},
+	)
+	s, err := Summarize(r, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := EncodeFIT(r, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := TraceFromFIT(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.Laps) != 2 || tr.Laps[0] != baseMS+3000 || tr.Laps[1] != baseMS+6000 {
+		t.Errorf("FIT laps = %v, want [%d %d]", tr.Laps, baseMS+3000, baseMS+6000)
+	}
+	// A ride without lap marks keeps its single lap and reports no marks.
+	plain := sampleRide()
+	ps, err := Summarize(plain, "20251212-160000-abcd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdata, err := EncodeFIT(plain, ps)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ptr, err := TraceFromFIT(pdata)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ptr.Laps) != 0 {
+		t.Errorf("laps without lap marks = %v", ptr.Laps)
+	}
+}
+
+func TestCheckTraceSeriesValidatesLapMarks(t *testing.T) {
+	ts := []int64{baseMS, baseMS + 3000}
+	cases := []struct {
+		name string
+		laps []int64
+		ok   bool
+	}{
+		{"inside", []int64{baseMS + 1000, baseMS + 2000}, true},
+		{"at the ends", []int64{baseMS, baseMS + 3000}, true},
+		{"before the ride", []int64{baseMS - 1000}, false},
+		{"after the ride", []int64{baseMS + 4000}, false},
+		{"backwards", []int64{baseMS + 2000, baseMS + 1000}, false},
+	}
+	for _, tc := range cases {
+		err := checkTraceSeries("trace", &Trace{TS: ts, Laps: tc.laps})
+		if tc.ok && err != nil {
+			t.Errorf("%s: unexpected error: %v", tc.name, err)
+		}
+		if !tc.ok && err == nil {
+			t.Errorf("%s: accepted %v", tc.name, tc.laps)
+		}
+	}
+	many := make([]int64, MaxLaps+1)
+	for i := range many {
+		many[i] = baseMS
+	}
+	if err := checkTraceSeries("trace", &Trace{TS: ts, Laps: many}); err == nil {
+		t.Error("accepted more lap marks than MaxLaps")
+	}
+	if err := checkTraceSeries("trace", &Trace{TS: []int64{}, Laps: []int64{baseMS}}); err == nil {
+		t.Error("accepted lap marks on an empty trace")
+	}
+}
+
 func TestTraceFromFIT(t *testing.T) {
 	r := sampleRide()
 	r.Samples[5].Power = nil

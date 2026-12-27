@@ -65,6 +65,7 @@
         {{range .Chart.Ticks}}<line x1="{{.X}}" x2="{{.X}}" y1="266" y2="272"/><text x="{{.X}}" y="292" text-anchor="{{if .First}}start{{else if .Last}}end{{else}}middle{{end}}">{{.Label}}</text>
         {{end}}
       </g>
+      <g id="chart-laps" class="chart-laps"></g>
       <g id="chart-cursor" class="chart-cursor" transform="translate(56 0)" visibility="hidden">
         <line x1="0" x2="0" y1="18" y2="263"/>
         <circle id="chart-dot" cx="0" cy="18" r="5"/>
