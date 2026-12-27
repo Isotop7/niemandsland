@@ -2252,10 +2252,17 @@ const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 
 	"img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; " +
 	"base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
+// permissionsPolicy denies the browser features the app never uses. The ones
+// it does use stay out of the list: geolocation (start point), fullscreen
+// (cockpit), screen wake lock (ride) and the clipboard (copy buttons).
+const permissionsPolicy = "camera=(), microphone=(), payment=(), usb=(), midi=(), " +
+	"magnetometer=(), gyroscope=(), accelerometer=(), picture-in-picture=()"
+
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("Permissions-Policy", permissionsPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Frame-Options", "DENY")
