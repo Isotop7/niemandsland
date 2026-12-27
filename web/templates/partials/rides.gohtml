@@ -29,6 +29,19 @@
   {{if .Boot}}<span id="boot" data-boot="{{.Boot}}" hx-swap-oob="true" hidden></span>{{end}}
 </div>
 {{end}}
+{{define "ride_filter"}}
+<div class="ride-filter" data-ride-filter hidden>
+  <input class="input is-small ride-filter-name" type="search" placeholder="Filter by ride name"
+         aria-label="Filter rides by name" autocomplete="off" data-ride-filter-name>
+  <span class="select is-small">
+    <select aria-label="Filter rides by month" data-ride-filter-month>
+      <option value="">All months</option>
+    </select>
+  </span>
+</div>
+<p class="empty" data-ride-filter-empty role="status" hidden>No rides match</p>
+{{end}}
+
 {{define "rides_list"}}
 <div id="rides-list" class="rides-list"{{if .OOB}} hx-swap-oob="true"{{end}}>
   {{if .Error}}

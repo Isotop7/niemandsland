@@ -2519,6 +2519,39 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
   color: var(--nl-text-muted);
 }
 
+.ride-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ride-filter-name {
+  flex: 1 1 180px;
+  min-width: 0;
+  min-height: 44px;
+}
+
+.ride-filter .select {
+  flex: 0 1 180px;
+  min-width: 0;
+}
+
+.ride-filter .select select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+}
+
+@media (max-width: 479px) {
+  .ride-filter-name,
+  .ride-filter .select {
+    flex-basis: 100%;
+  }
+}
+
 .icon-button {
   appearance: none;
   display: inline-flex;

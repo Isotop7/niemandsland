@@ -7,6 +7,7 @@
 
   const $ = function (sel, root) { return (root || document).querySelector(sel); };
   const $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+  const RideFilter = window.RideFilter;
   const STRAVA_UPLOAD_URL = 'https://www.strava.com/upload/select';
 
   function toast(message, kind) {
@@ -117,6 +118,12 @@
     if (event.target.closest('[data-action="close-settings"]')) closeSettings();
   });
 
+  // --- saved ride filter ---------------------------------------------------
+
+  const applyRideFilter = RideFilter && typeof RideFilter.createAdapter === 'function'
+    ? RideFilter.createAdapter(RideFilter, document, window).apply
+    : function () {};
+
   // --- inline row rename ---------------------------------------------------
 
   function startRowRename(button) {
@@ -162,6 +169,7 @@
       row.innerHTML = row._renameOriginal;
       row._renameOriginal = null;
       delete row.dataset.editing;
+      applyRideFilter();
       const pencil = row.querySelector('[data-action="rename-row"]');
       if (pencil) pencil.focus();
       return;

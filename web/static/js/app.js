@@ -11,6 +11,7 @@
   const Chart = window.Chart;
   const LiveChart = window.LiveChart;
   const LoopLength = window.LoopLength;
+  const RideFilter = window.RideFilter;
   const WORKOUTS = window.WORKOUTS;
   const Units = window.Units;
   const SoundCues = window.SoundCues;
@@ -1504,6 +1505,12 @@
     window.htmx.ajax('GET', '/partials/rides', { target: '#rides-list', swap: 'outerHTML' });
   });
 
+  // --- saved ride filter ---------------------------------------------------
+
+  const applyRideFilter = RideFilter && typeof RideFilter.createAdapter === 'function'
+    ? RideFilter.createAdapter(RideFilter, document, window).apply
+    : function () {};
+
   // --- chart and map hover -------------------------------------------------
 
   // The two views share one hovered distance: the pointer over either one
@@ -1900,6 +1907,7 @@
       row.innerHTML = row._renameOriginal;
       row._renameOriginal = null;
       delete row.dataset.editing;
+      applyRideFilter();
       const pencil = row.querySelector('[data-action="rename-row"]');
       if (pencil) pencil.focus();
       return;

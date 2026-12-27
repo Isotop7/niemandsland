@@ -20,7 +20,10 @@
   <script src="/static/js/demo-mock.js" defer></script>
   <script src="/static/js/demo.js" defer></script>
   {{end}}
-  {{if or .HistoryPage .RidePage}}
+  {{if .HistoryPage}}
+  <script src="/static/js/ridefilter.js" defer></script>
+  <script src="/static/js/history.js" defer></script>
+  {{else if .RidePage}}
   <script src="/static/js/history.js" defer></script>
   {{else if .VerifyPage}}
   <script src="/static/js/history.js" defer></script>
@@ -52,6 +55,7 @@
   <script src="/static/js/chart.js" defer></script>
   <script src="/static/js/livechart.js" defer></script>
   <script src="/static/js/map.js" defer></script>
+  <script src="/static/js/ridefilter.js" defer></script>
   <script src="/static/js/app.js" defer></script>
   {{end}}
 </head>
