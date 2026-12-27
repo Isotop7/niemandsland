@@ -19,6 +19,7 @@ data/
   routes/<id>.summary.json  small sidecar for the saved-routes list
   rides/<id>.json        ride summary (includes timeZone)
   rides/<id>.fit         FIT file
+  workouts/<id>.json     saved workout library entry
 ```
 
 A ride sample in the posted JSON may carry `rr`, an array of heart rate RR intervals in milliseconds (200 to 3000 ms, at most 16 per sample). Older rides without it stay readable; the field is validated and kept in the upload only, not written to the summary, trace or FIT file.

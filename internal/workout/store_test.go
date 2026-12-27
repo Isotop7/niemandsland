@@ -166,6 +166,64 @@ func TestStoreDeleteAndLookupErrors(t *testing.T) {
 	}
 }
 
+func TestStoreImportAndPath(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Path("../escape"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("bad ID Path = %v, want ErrNotFound", err)
+	}
+	if _, err := st.Path("20260101-120000-aaaa"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("missing Path = %v, want ErrNotFound", err)
+	}
+	w := sampleWorkout(t)
+	w.ID = "20260101-120000-aaaa"
+	w.CreatedAt = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	if err := st.Import(w); err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	path, err := st.Path(w.ID)
+	if err != nil {
+		t.Fatalf("Path: %v", err)
+	}
+	if path != filepath.Join(dir, w.ID+".json") {
+		t.Errorf("Path = %q", path)
+	}
+	got, err := st.Get(w.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.ID != w.ID || got.Name != w.Name || got.FTPW != 250 || !got.CreatedAt.Equal(w.CreatedAt) {
+		t.Errorf("imported workout = %+v", got)
+	}
+	// A second import refuses to overwrite the stored workout.
+	other := sampleWorkout(t)
+	other.ID = w.ID
+	other.Name = "Replacement"
+	if err := st.Import(other); !errors.Is(err, ErrExists) {
+		t.Errorf("second Import = %v, want ErrExists", err)
+	}
+	unchanged, err := st.Get(w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unchanged.Name != w.Name {
+		t.Errorf("stored workout was overwritten: %+v", unchanged)
+	}
+	// Bad IDs and invalid workouts are refused.
+	bad := sampleWorkout(t)
+	bad.ID = "../escape"
+	if err := st.Import(bad); err == nil {
+		t.Error("Import accepted a bad ID")
+	}
+	empty := &Workout{ID: "20260101-120001-bbbb", Name: "Empty"}
+	if err := st.Import(empty); err == nil {
+		t.Error("Import accepted a workout without steps")
+	}
+}
+
 func TestStoreListsNewestFirst(t *testing.T) {
 	dir := t.TempDir()
 	st, err := NewStore(dir)

@@ -22,6 +22,9 @@ type workoutRow struct {
 
 type workoutsListData struct {
 	Workouts []workoutRow
+	// OOB marks the fragment for an htmx out-of-band swap, used when a
+	// backup import adds workouts to the library.
+	OOB bool
 	// Note confirms a save; Error reports a failed import; Warning names
 	// stored files that could not be read.
 	Note    string

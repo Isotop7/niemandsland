@@ -12,8 +12,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
+
+	"niemandsland/internal/workout"
 )
 
 // buildZip packs entries into an in-memory ZIP archive.
@@ -105,9 +109,9 @@ func exportZip(t *testing.T, srv *httptest.Server) map[string][]byte {
 	return files
 }
 
-// seedBackupData stores one route, one favourite, one ride and changes the
-// settings, so an export of dir covers every kind of file.
-func seedBackupData(t *testing.T) (*httptest.Server, *fakeUpstreams, string) {
+// seedBackupData stores one route, one favourite, one ride, one workout and
+// changes the settings, so an export of dir covers every kind of file.
+func seedBackupData(t *testing.T) (*httptest.Server, *fakeUpstreams, string, string) {
 	t.Helper()
 	dir := t.TempDir()
 	srv, up := newTestAppIn(t, dir)
@@ -126,20 +130,31 @@ func seedBackupData(t *testing.T) (*httptest.Server, *fakeUpstreams, string) {
 	}
 	form := settingsForm(up.brouter.URL + "/brouter")
 	form.Set("riderKg", "82")
+	form.Set("ftpW", "250")
 	if body := read(t, do(t, srv, http.MethodPost, "/settings", form)); !strings.Contains(body, "Settings saved.") {
 		t.Fatalf("save settings:\n%s", body)
 	}
-	return srv, up, routeID
+	// The percentage .zwo needs the FTP saved above.
+	_, wbody := uploadWorkout(t, srv, "sweet-spot.zwo", zwoSweetSpot)
+	if !strings.Contains(wbody, "Saved as Sweet Spot 2x20.") {
+		t.Fatalf("import workout:\n%s", wbody)
+	}
+	m := regexp.MustCompile(`data-workout-id="([^"]+)"`).FindStringSubmatch(wbody)
+	if m == nil {
+		t.Fatalf("no workout ID in list:\n%s", wbody)
+	}
+	return srv, up, routeID, m[1]
 }
 
 func TestBackupExportIncludesAllData(t *testing.T) {
-	srv, _, routeID := seedBackupData(t)
+	srv, _, routeID, workoutID := seedBackupData(t)
 	files := exportZip(t, srv)
 	for _, want := range []string{
 		"20251212-172000-abc1.fit",
 		"20251212-172000-abc1.json",
 		"20251212-172000-abc1.trace.json",
 		"routes/" + routeID + ".json",
+		"workouts/" + workoutID + ".json",
 		"favourites.json",
 		"settings.json",
 	} {
@@ -153,10 +168,37 @@ func TestBackupExportIncludesAllData(t *testing.T) {
 	if !bytes.Contains(files["settings.json"], []byte(`"riderKg": 82`)) {
 		t.Errorf("settings.json = %s", files["settings.json"])
 	}
+	var wk workout.Workout
+	if err := json.Unmarshal(files["workouts/"+workoutID+".json"], &wk); err != nil {
+		t.Fatalf("exported workout is not JSON: %v", err)
+	}
+	if wk.ID != workoutID || wk.Name != "Sweet Spot 2x20" || wk.FTPW != 250 || len(wk.Blocks) == 0 {
+		t.Errorf("exported workout = %+v", wk)
+	}
+}
+
+func TestBackupExportReportsSkippedWorkout(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := newTestAppIn(t, dir)
+	const badID = "20251212-160000-badd"
+	if err := os.WriteFile(filepath.Join(dir, "workouts", badID+".json"), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	files := exportZip(t, srv)
+	skipped, ok := files["skipped.txt"]
+	if !ok {
+		t.Fatal("export lacks skipped.txt")
+	}
+	if !strings.Contains(string(skipped), "workout "+badID+": invalid JSON") {
+		t.Errorf("skipped.txt = %s", skipped)
+	}
+	if _, ok := files["workouts/"+badID+".json"]; ok {
+		t.Error("corrupt workout was exported")
+	}
 }
 
 func TestBackupImportRoundTrip(t *testing.T) {
-	src, _, routeID := seedBackupData(t)
+	src, _, routeID, workoutID := seedBackupData(t)
 	archive := exportZip(t, src)
 	zipData := buildZip(t, archive)
 
@@ -166,7 +208,7 @@ func TestBackupImportRoundTrip(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("import: HTTP %d\n%s", code, body)
 	}
-	for _, want := range []string{"Imported 1 route, 1 ride, 1 favourite and settings.", routeID} {
+	for _, want := range []string{"Imported 1 route, 1 ride, 1 workout, 1 favourite and settings.", routeID} {
 		if !strings.Contains(body, want) {
 			t.Errorf("report lacks %q:\n%s", want, body)
 		}
@@ -174,12 +216,20 @@ func TestBackupImportRoundTrip(t *testing.T) {
 	if strings.Contains(body, "These entries were skipped") {
 		t.Errorf("unexpected skipped entries:\n%s", body)
 	}
-	// Routes, rides and favourites are listed by the restarted app.
+	// Routes, rides, workouts and favourites are listed by the restarted app.
 	if list := read(t, do(t, dst, http.MethodGet, "/partials/routes", nil)); !strings.Contains(list, "Hbf → Königstuhl") {
 		t.Errorf("imported route missing:\n%s", list)
 	}
 	if list := read(t, do(t, dst, http.MethodGet, "/partials/rides", nil)); !strings.Contains(list, "Evening ride") {
 		t.Errorf("imported ride missing:\n%s", list)
+	}
+	if list := read(t, do(t, dst, http.MethodGet, "/workouts", nil)); !strings.Contains(list, "Sweet Spot 2x20") {
+		t.Errorf("imported workout missing:\n%s", list)
+	}
+	// The import response swaps the workout library in out of band, so the
+	// new workout appears in the Free pane without a reload.
+	if !strings.Contains(body, `id="workouts-list" class="workouts-list" hx-swap-oob="true"`) || !strings.Contains(body, `data-workout-id="`+workoutID+`"`) {
+		t.Errorf("report lacks the out-of-band workout library:\n%s", body)
 	}
 	if fav := read(t, do(t, dst, http.MethodGet, "/favourites?field=from", nil)); !strings.Contains(fav, "data-label=\"Hauptstraße 1, Heidelberg\"") {
 		t.Errorf("imported favourite missing:\n%s", fav)
@@ -195,6 +245,24 @@ func TestBackupImportRoundTrip(t *testing.T) {
 	// The imported ride keeps its trace and FIT file.
 	if _, err := os.Stat(filepath.Join(dir, "rides", "20251212-172000-abc1.trace.json")); err != nil {
 		t.Errorf("trace sidecar missing: %v", err)
+	}
+	// The imported workout keeps its ID, steps, targets and FTP value.
+	var wantWk, gotWk workout.Workout
+	if err := json.Unmarshal(archive["workouts/"+workoutID+".json"], &wantWk); err != nil {
+		t.Fatalf("exported workout is not JSON: %v", err)
+	}
+	stored, err := os.ReadFile(filepath.Join(dir, "workouts", workoutID+".json")) //nolint:gosec // Path is under the test's temporary directory.
+	if err != nil {
+		t.Fatalf("imported workout missing: %v", err)
+	}
+	if err := json.Unmarshal(stored, &gotWk); err != nil {
+		t.Fatalf("imported workout is not JSON: %v", err)
+	}
+	if !reflect.DeepEqual(gotWk, wantWk) {
+		t.Errorf("imported workout = %+v, want %+v", gotWk, wantWk)
+	}
+	if gotWk.ID != workoutID || gotWk.FTPW != 250 || gotWk.StepCount() == 0 {
+		t.Errorf("imported workout lost its data: %+v", gotWk)
 	}
 }
 
@@ -228,6 +296,16 @@ func TestBackupImportRejectsMaliciousArchive(t *testing.T) {
 		{
 			"bad route file name",
 			map[string][]byte{"routes/not-an-id.json": []byte("{}")},
+			"unexpected archive entry",
+		},
+		{
+			"nested workout path",
+			map[string][]byte{"workouts/../evil.json": []byte("{}")},
+			"unexpected archive entry",
+		},
+		{
+			"bad workout file name",
+			map[string][]byte{"workouts/not-an-id.json": []byte("{}")},
 			"unexpected archive entry",
 		},
 	}
@@ -325,6 +403,87 @@ func TestBackupImportSkipsInvalidEntries(t *testing.T) {
 	}
 	if list := read(t, do(t, srv, http.MethodGet, "/partials/routes", nil)); !strings.Contains(list, "Good") || strings.Contains(list, "bbbb") {
 		t.Errorf("routes after import:\n%s", list)
+	}
+}
+
+func TestBackupImportSkipsInvalidWorkout(t *testing.T) {
+	srv, _ := newTestApp(t)
+	good := `{"id":"20251212-160000-aaaa","name":"Good workout","createdAt":"2025-12-12T16:00:00Z","ftpW":250,` +
+		`"blocks":[{"repeat":1,"steps":[{"name":"Steady","seconds":60,"target":"watt","from":200,"to":200}]}]}`
+	badTarget := strings.Replace(good, `"target":"watt"`, `"target":"bogus"`, 1)
+	badTarget = strings.Replace(badTarget, `"id":"20251212-160000-aaaa"`, `"id":"20251212-160000-cccc"`, 1)
+	entries := map[string][]byte{
+		"workouts/20251212-160000-aaaa.json": []byte(good),
+		// bbbb holds aaaa's ID, so it is refused as mismatched.
+		"workouts/20251212-160000-bbbb.json": []byte(good),
+		"workouts/20251212-160000-cccc.json": []byte(badTarget),
+		"workouts/20251212-160000-dddd.json": []byte(`{"name":`),
+	}
+	code, body := postBackup(t, srv, buildZip(t, entries))
+	if code != http.StatusOK {
+		t.Fatalf("HTTP %d\n%s", code, body)
+	}
+	for _, want := range []string{
+		"Imported 1 workout.",
+		"workout 20251212-160000-bbbb: ID does not match its file name",
+		"workout 20251212-160000-cccc: block 1 step 1: unknown target",
+		"workout 20251212-160000-dddd: invalid JSON",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("report lacks %q:\n%s", want, body)
+		}
+	}
+	list := read(t, do(t, srv, http.MethodGet, "/workouts", nil))
+	if !strings.Contains(list, "Good workout") || strings.Contains(list, "20251212-160000-bbbb") {
+		t.Errorf("workouts after import:\n%s", list)
+	}
+}
+
+func TestBackupImportDoesNotOverwriteExistingWorkout(t *testing.T) {
+	dir := t.TempDir()
+	srv, up := newTestAppIn(t, dir)
+	form := settingsForm(up.brouter.URL + "/brouter")
+	form.Set("ftpW", "250")
+	if body := read(t, do(t, srv, http.MethodPost, "/settings", form)); !strings.Contains(body, "Settings saved.") {
+		t.Fatalf("save settings:\n%s", body)
+	}
+	_, wbody := uploadWorkout(t, srv, "sweet-spot.zwo", zwoSweetSpot)
+	m := regexp.MustCompile(`data-workout-id="([^"]+)"`).FindStringSubmatch(wbody)
+	if m == nil {
+		t.Fatalf("no workout ID in list:\n%s", wbody)
+	}
+	id := m[1]
+	storedPath := filepath.Join(dir, "workouts", id+".json")
+	before, err := os.ReadFile(storedPath) //nolint:gosec // Path is under the test's temporary directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive := exportZip(t, srv)
+	// Change the archive's workout name to prove the stored file wins.
+	modified := map[string][]byte{}
+	for name, data := range archive {
+		if name == "workouts/"+id+".json" {
+			data = bytes.ReplaceAll(data, []byte("Sweet Spot 2x20"), []byte("Imported workout"))
+		}
+		modified[name] = data
+	}
+	code, body := postBackup(t, srv, buildZip(t, modified))
+	if code != http.StatusOK {
+		t.Fatalf("HTTP %d\n%s", code, body)
+	}
+	if !strings.Contains(body, "Nothing was imported.") || !strings.Contains(body, "workout "+id+": already stored") {
+		t.Errorf("existing workout not reported as skipped:\n%s", body)
+	}
+	after, err := os.ReadFile(storedPath) //nolint:gosec // Path is under the test's temporary directory.
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Errorf("stored workout was overwritten:\n%s", after)
+	}
+	list := read(t, do(t, srv, http.MethodGet, "/workouts", nil))
+	if !strings.Contains(list, "Sweet Spot 2x20") || strings.Contains(list, "Imported workout") {
+		t.Errorf("existing workout was overwritten:\n%s", list)
 	}
 }
 
@@ -452,7 +611,7 @@ func sameSnapshot(a, b map[string]string) string {
 }
 
 func TestBackupImportFailedWriteLeavesDataUnchanged(t *testing.T) {
-	src, _, _ := seedBackupData(t)
+	src, _, _, _ := seedBackupData(t)
 	archive := buildZip(t, exportZip(t, src))
 
 	dir := t.TempDir()
@@ -498,10 +657,13 @@ func TestBackupImportFailedWriteLeavesDataUnchanged(t *testing.T) {
 	if fav := read(t, do(t, dst, http.MethodGet, "/favourites?field=from", nil)); strings.Contains(fav, "Hauptstraße") {
 		t.Errorf("favourite after failed import:\n%s", fav)
 	}
+	if list := read(t, do(t, dst, http.MethodGet, "/workouts", nil)); strings.Contains(list, "Sweet Spot") {
+		t.Errorf("workout after failed import:\n%s", list)
+	}
 }
 
 func TestBackupImportRollsBackAfterFavouritesWriteFails(t *testing.T) {
-	src, _, _ := seedBackupData(t)
+	src, _, _, _ := seedBackupData(t)
 	archive := buildZip(t, exportZip(t, src))
 
 	dir := t.TempDir()
@@ -523,6 +685,9 @@ func TestBackupImportRollsBackAfterFavouritesWriteFails(t *testing.T) {
 	}
 	if diff := sameSnapshot(before, dataSnapshot(t, dir)); diff != "" {
 		t.Errorf("failed import changed the data directory: %s", diff)
+	}
+	if list := read(t, do(t, dst, http.MethodGet, "/workouts", nil)); strings.Contains(list, "Sweet Spot") {
+		t.Errorf("workout after failed import:\n%s", list)
 	}
 }
 

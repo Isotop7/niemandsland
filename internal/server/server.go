@@ -1665,14 +1665,21 @@ func writeRideSaved(w http.ResponseWriter, status int, sum ride.Summary) {
 }
 
 // handleRidesExport streams a backup of all data as a ZIP: every ride's FIT
-// file, summary and trace at the root, every route under routes/, the
-// favourites list and the settings file. The original ride-only layout is
-// still there, so an archive from an earlier version still imports.
+// file, summary and trace at the root, every route under routes/, every
+// workout under workouts/, the favourites list and the settings file. The
+// original ride-only layout is still there, so an archive from an earlier
+// version still imports.
 func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 	listing, err := s.rides.ListDetailed()
 	if err != nil {
 		s.log.Printf("export rides: %v", err)
 		http.Error(w, "rides could not be listed", http.StatusInternalServerError)
+		return
+	}
+	workoutListing, err := s.workouts.ListDetailed()
+	if err != nil {
+		s.log.Printf("export workouts: %v", err)
+		http.Error(w, "workouts could not be listed", http.StatusInternalServerError)
 		return
 	}
 	manifest, err := json.Marshal(backupManifest{
@@ -1698,11 +1705,14 @@ func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 		s.log.Printf("export %s: %v", manifestName, err)
 		return
 	}
-	if len(listing.Skipped) > 0 {
+	if len(listing.Skipped) > 0 || len(workoutListing.Skipped) > 0 {
 		buf := &strings.Builder{}
-		buf.WriteString("These summary files were skipped because they could not be read:\n")
+		buf.WriteString("These files were skipped because they could not be used:\n")
 		for _, sk := range listing.Skipped {
 			fmt.Fprintf(buf, "%s: %s\n", sk.ID, sk.Reason)
+		}
+		for _, sk := range workoutListing.Skipped {
+			fmt.Fprintf(buf, "workout %s: %s\n", sk.ID, sk.Reason)
 		}
 		dst, err := zw.Create("skipped.txt")
 		if err != nil {
@@ -1752,8 +1762,9 @@ func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Routes, favourites and settings: the files that complete a backup so
-	// moving machines does not lose the saved places and the profile.
+	// Routes, workouts, favourites and settings: the files that complete a
+	// backup so moving machines does not lose the saved places, the workout
+	// library and the profile.
 	routeListing, err := s.routes.ListDetailed()
 	if err != nil {
 		s.log.Printf("export backup: list routes: %v", err)
@@ -1770,6 +1781,19 @@ func (s *Server) handleRidesExport(w http.ResponseWriter, r *http.Request) {
 		if err := zipFile(zw, "routes/"+sum.ID+".json", path); err != nil {
 			s.log.Printf("export routes/%s.json: %v", sum.ID, err)
 			s.exportIncomplete(zw, exportFail("route "+sum.ID, "written"))
+			return
+		}
+	}
+	for _, sum := range workoutListing.Workouts {
+		path, err := s.workouts.Path(sum.ID)
+		if err != nil {
+			s.log.Printf("export workouts/%s.json: %v", sum.ID, err)
+			s.exportIncomplete(zw, exportFail("workout "+sum.ID, "read"))
+			return
+		}
+		if err := zipFile(zw, "workouts/"+sum.ID+".json", path); err != nil {
+			s.log.Printf("export workouts/%s.json: %v", sum.ID, err)
+			s.exportIncomplete(zw, exportFail("workout "+sum.ID, "written"))
 			return
 		}
 	}

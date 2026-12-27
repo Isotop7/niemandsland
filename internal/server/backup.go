@@ -19,6 +19,7 @@ import (
 	"niemandsland/internal/ride"
 	"niemandsland/internal/routes"
 	"niemandsland/internal/settings"
+	"niemandsland/internal/workout"
 )
 
 // Limits for an uploaded backup archive: the compressed upload, the number
@@ -58,15 +59,17 @@ type backupReport struct {
 	Error    string
 	Routes   *routesListData
 	Rides    *ridesListData
+	Workouts *workoutsListData
 	Boot     string
 	Settings bool
 }
 
 // validBackupName accepts only the archive entries the export writes:
 // rides at the root as <id>.fit, <id>.json and <id>.trace.json, routes under
-// routes/<id>.json, the manifest.json, favourites.json and settings.json
-// files, and the informational skipped.txt listing. Anything else, including
-// paths that try to climb out of the archive, is refused.
+// routes/<id>.json, workouts under workouts/<id>.json, the manifest.json,
+// favourites.json and settings.json files, and the informational skipped.txt
+// listing. Anything else, including paths that try to climb out of the
+// archive, is refused.
 //
 // EXPORT-INCOMPLETE.txt is deliberately not accepted here; it is detected
 // earlier in handleBackupImport and rejected with the recorded reason.
@@ -85,11 +88,13 @@ func validBackupName(name string) bool {
 	if name == manifestName || name == "skipped.txt" || name == "favourites.json" || name == "settings.json" {
 		return true
 	}
-	if rest, ok := strings.CutPrefix(name, "routes/"); ok {
-		if !strings.HasSuffix(rest, ".json") {
-			return false
+	for _, prefix := range []string{"routes/", "workouts/"} {
+		if rest, ok := strings.CutPrefix(name, prefix); ok {
+			if !strings.HasSuffix(rest, ".json") {
+				return false
+			}
+			return fsutil.ValidID(strings.TrimSuffix(rest, ".json"))
 		}
-		return fsutil.ValidID(strings.TrimSuffix(rest, ".json"))
 	}
 	if strings.Contains(name, "/") {
 		return false
@@ -102,9 +107,9 @@ func validBackupName(name string) bool {
 	return false
 }
 
-// handleBackupImport restores routes, rides, favourites and settings from a
-// ZIP archive like the one handleRidesExport writes. The archive layout is
-// checked up front and any entry outside the expected names, too many
+// handleBackupImport restores routes, workouts, rides, favourites and settings
+// from a ZIP archive like the one handleRidesExport writes. The archive layout
+// is checked up front and any entry outside the expected names, too many
 // entries, or too much uncompressed data rejects the whole upload before a
 // single file is written. Valid entries are merged into the stores; the
 // stored files win, and every skipped entry is reported.
@@ -340,11 +345,13 @@ func (s *Server) rejectBackup(w http.ResponseWriter, reason string) {
 var importStep = func(name string) error { return nil }
 
 // backupPlan holds the parsed archive contents that an import is about
-// to merge into the stores. Routes, favourites and settings are validated
-// during planning; rides are validated by ride.Store.Import at write time.
-// Nothing is written until the whole archive has been parsed and checked.
+// to merge into the stores. Routes, workouts, favourites and settings are
+// validated during planning; rides are validated by ride.Store.Import at
+// write time. Nothing is written until the whole archive has been parsed and
+// checked.
 type backupPlan struct {
 	routes   []*routes.Route
+	workouts []*workout.Workout
 	rides    []plannedRide
 	favs     []favourites.Favourite
 	hasFavs  bool
@@ -360,8 +367,8 @@ type plannedRide struct {
 
 // planBackup parses the archive entries without writing anything, returning
 // the items to merge and the report lines for the skipped ones. Routes,
-// favourites and settings are validated here; rides are validated later by
-// ride.Store.Import, which applyBackup calls for each planned ride.
+// workouts, favourites and settings are validated here; rides are validated
+// later by ride.Store.Import, which applyBackup calls for each planned ride.
 func (s *Server) planBackup(files map[string]*zip.File, read func(string) ([]byte, error)) (backupPlan, []string) {
 	var (
 		plan    backupPlan
@@ -400,6 +407,37 @@ func (s *Server) planBackup(files map[string]*zip.File, read func(string) ([]byt
 			continue
 		}
 		plan.routes = append(plan.routes, &rt)
+	}
+
+	// Workouts: one full workout file per ID.
+	var workoutIDs []string
+	for name := range files {
+		if rest, ok := strings.CutPrefix(name, "workouts/"); ok {
+			workoutIDs = append(workoutIDs, strings.TrimSuffix(rest, ".json"))
+		}
+	}
+	sort.Strings(workoutIDs)
+	for _, id := range workoutIDs {
+		name := "workouts/" + id + ".json"
+		data, err := read(name)
+		if err != nil {
+			addSkipped("workout %s: could not be read", id)
+			continue
+		}
+		var wk workout.Workout
+		if err := json.Unmarshal(data, &wk); err != nil {
+			addSkipped("workout %s: invalid JSON", id)
+			continue
+		}
+		if wk.ID != id {
+			addSkipped("workout %s: ID does not match its file name", id)
+			continue
+		}
+		if err := wk.Validate(); err != nil {
+			addSkipped("workout %s: %s", id, reasonFor(err))
+			continue
+		}
+		plan.workouts = append(plan.workouts, &wk)
 	}
 
 	// Rides: the summary, FIT file and optional trace sidecar share an ID.
@@ -587,6 +625,33 @@ func (s *Server) applyBackup(ctx context.Context, report *backupReport, plan bac
 		routesN++
 	}
 
+	workoutsN := 0
+	for _, wk := range plan.workouts {
+		if err := ctx.Err(); err != nil {
+			rollback()
+			return err
+		}
+		if err := importStep("workout " + wk.ID); err != nil {
+			rollback()
+			return err
+		}
+		err := s.workouts.Import(wk)
+		switch {
+		case errors.Is(err, workout.ErrExists):
+			report.Skipped = append(report.Skipped, fmt.Sprintf("workout %s: already stored", wk.ID))
+			continue
+		case err != nil && fsutil.Installed(err):
+			s.log.Printf("import workout %s: installed without durable sync: %v", wk.ID, err)
+		case err != nil:
+			s.log.Printf("import workout %s: %v", wk.ID, err)
+			rollback()
+			return err
+		}
+		id := wk.ID
+		undo = append(undo, func() error { return s.workouts.Delete(id) })
+		workoutsN++
+	}
+
 	ridesN := 0
 	for _, pl := range plan.rides {
 		if err := ctx.Err(); err != nil {
@@ -699,6 +764,9 @@ func (s *Server) applyBackup(ctx context.Context, report *backupReport, plan bac
 	if ridesN > 0 {
 		parts = append(parts, plural(ridesN, "ride"))
 	}
+	if workoutsN > 0 {
+		parts = append(parts, plural(workoutsN, "workout"))
+	}
 	if favsN > 0 {
 		parts = append(parts, plural(favsN, "favourite"))
 	}
@@ -716,6 +784,11 @@ func (s *Server) applyBackup(ctx context.Context, report *backupReport, plan bac
 		ridesList := s.ridesList(mode, true)
 		report.Routes = &routesList
 		report.Rides = &ridesList
+	}
+	if workoutsN > 0 {
+		workoutsList := s.workoutsList("", "")
+		workoutsList.OOB = true
+		report.Workouts = &workoutsList
 	}
 	return nil
 }

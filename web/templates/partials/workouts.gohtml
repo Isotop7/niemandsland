@@ -1,5 +1,5 @@
 {{define "workouts_list"}}
-<div id="workouts-list" class="workouts-list">
+<div id="workouts-list" class="workouts-list"{{if .OOB}} hx-swap-oob="true"{{end}}>
   {{if .Error}}
   <div class="notice is-danger" role="alert">
     <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
