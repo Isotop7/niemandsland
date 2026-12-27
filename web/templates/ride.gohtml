@@ -98,6 +98,13 @@
       <svg class="ride-chart-svg" viewBox="0 0 {{$chart.Width}} {{$chart.Height}}" role="img" aria-labelledby="ride-chart-title ride-chart-desc">
         <title id="ride-chart-title">Ride trace of {{.Summary.Name}}</title>
         <desc id="ride-chart-desc">Recorded power, heart rate, cadence, speed and grade over moving time. Gaps mark missing sensor readings.</desc>
+        {{if $chart.Laps}}
+        <g class="ride-laps">
+          {{range $chart.Laps}}
+          <g class="ride-lap"><title>{{.Label}}</title><line class="ride-lap-rule" x1="{{.X}}" x2="{{.X}}" y1="{{$chart.PlotTop}}" y2="{{$chart.PlotBottom}}"/></g>
+          {{end}}
+        </g>
+        {{end}}
         <g class="live-lanes">
           {{range $chart.Lanes}}
           <g class="live-lane {{.Class}}">

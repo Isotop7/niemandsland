@@ -1700,10 +1700,17 @@
     return state.samples;
   }
 
+  // The closed laps of the ride, each with the closing sample's timestamp
+  // in endMs. Callers must not keep or mutate the array.
+  function getLaps() {
+    return state.laps;
+  }
+
   root.Ride = {
     on: on,
     getState: getState,
     getSamples: getSamples,
+    getLaps: getLaps,
     setRoute: setRoute,
     setMode: setMode,
     setSource: setSource,

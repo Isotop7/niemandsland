@@ -5,6 +5,7 @@ package ride
 import (
 	"fmt"
 	"math"
+	"sort"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -89,6 +90,9 @@ type Trace struct {
 	Speed   []float32 `json:"speed,omitempty"`
 	Grade   []float32 `json:"grade,omitempty"`
 	TargetW []int16   `json:"targetW,omitempty"`
+	// Laps holds the lap marks as Unix milliseconds, sorted, so the saved
+	// trace chart can draw the same rules the live chart showed.
+	Laps []int64 `json:"laps,omitempty"`
 }
 
 // Summary is the stored description of a ride.
@@ -323,7 +327,7 @@ func SummarizeWithFTP(r *Ride, id string, ftpW float64) (Summary, error) {
 		// roughly one kilocalorie per watt-hour.
 		s.Calories = int(math.Round(float64(*s.AvgPower) * float64(timer) / 3600000))
 	}
-	s.Trace = buildTrace(samples)
+	s.Trace = buildTrace(samples, r.Events)
 	s.Load = computeLoad(samples, ftpW)
 	return s, nil
 }
@@ -332,11 +336,11 @@ func SummarizeWithFTP(r *Ride, id string, ftpW float64) (Summary, error) {
 // not record are left nil, so a ride without a heart rate strap does not
 // spend space on an array of sentinels. The value slices keep one contiguous
 // allocation per series instead of one heap object per reading.
-func buildTrace(samples []Sample) *Trace {
+func buildTrace(samples []Sample, events []Event) *Trace {
 	if len(samples) == 0 {
 		return nil
 	}
-	tr := &Trace{TS: make([]int64, len(samples))}
+	tr := &Trace{TS: make([]int64, len(samples)), Laps: lapMarks(events)}
 	for i, smp := range samples {
 		tr.TS[i] = smp.TS
 		if smp.Power != nil {
@@ -377,6 +381,22 @@ func buildTrace(samples []Sample) *Trace {
 		}
 	}
 	return tr
+}
+
+// lapMarks returns the lap event timestamps in order. The event list is
+// bounded by Validate; sorting keeps the trace independent of event order.
+func lapMarks(events []Event) []int64 {
+	var out []int64
+	for _, ev := range events {
+		if ev.Type == "lap" {
+			out = append(out, ev.TS)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
+	return out
 }
 
 func missingInts(n int) []int16 {

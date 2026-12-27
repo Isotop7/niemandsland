@@ -1289,6 +1289,7 @@
         running: s.status === 'running',
         timerMs: s.timerMs,
         units: unitsMode,
+        laps: Ride.getLaps(),
       });
     } else {
       LiveChart.setActive(false);
@@ -1368,8 +1369,12 @@
       // The map eases the distance and paints the chart cursor from the same
       // clock; a direct draw is only the fallback with no map view.
       if (!RouteMap.setPosition(s.dist, riding)) Chart.setCursor(s.dist, riding);
+      Chart.setLaps(riding && LiveChart
+        ? LiveChart.lapDistances(Ride.getSamples(), Ride.getLaps(), s.route.length)
+        : []);
     } else {
       Chart.setCursor(s.dist, false);
+      Chart.setLaps([]);
     }
     const rideChanged = document.body.dataset.ride !== s.status;
     document.body.dataset.ride = s.status;

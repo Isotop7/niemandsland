@@ -287,6 +287,20 @@ func checkTraceSeries(kind string, tr *Trace) error {
 			return fmt.Errorf("%s timestamps go backwards", kind)
 		}
 	}
+	if len(tr.Laps) > MaxLaps {
+		return fmt.Errorf("%s has %d lap marks, the limit is %d", kind, len(tr.Laps), MaxLaps)
+	}
+	if len(tr.Laps) > 0 && len(tr.TS) == 0 {
+		return fmt.Errorf("%s has lap marks without samples", kind)
+	}
+	for i, lap := range tr.Laps {
+		if lap < tr.TS[0] || lap > tr.TS[len(tr.TS)-1] {
+			return fmt.Errorf("%s lap mark %d is outside the ride", kind, lap)
+		}
+		if i > 0 && lap < tr.Laps[i-1] {
+			return fmt.Errorf("%s lap marks go backwards", kind)
+		}
+	}
 	return nil
 }
 
