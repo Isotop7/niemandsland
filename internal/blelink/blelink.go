@@ -12,8 +12,13 @@ package blelink
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
+
+// ErrNotFound is returned when a service or characteristic is not present on
+// the connected peripheral.
+var ErrNotFound = errors.New("blelink: service or characteristic not found")
 
 // Device is one peripheral found during a scan. ID is the stable identifier
 // Connect expects (the MAC address on BlueZ). Services lists the advertised
