@@ -658,6 +658,10 @@ body {
   padding-block: 8px;
 }
 
+.logout-form {
+  margin-right: auto;
+}
+
 .settings-version {
   color: var(--nl-text-muted);
   font-family: var(--nl-font-num);

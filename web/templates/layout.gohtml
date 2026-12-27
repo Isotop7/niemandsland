@@ -184,6 +184,11 @@
         {{template "settings_form" .SettingsForm}}
       </section>
       <footer class="modal-card-foot settings-foot">
+        {{if .Auth}}
+        <form method="post" action="/logout" class="logout-form">
+          <button type="submit" class="button is-small">Sign out</button>
+        </form>
+        {{end}}
         <span class="settings-version" title="Version {{version}}">Niemandsland v{{version}}</span>
       </footer>
     </div>

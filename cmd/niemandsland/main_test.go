@@ -13,7 +13,7 @@ import (
 
 func TestLogOptions(t *testing.T) {
 	var buf bytes.Buffer
-	opts := cli.Options{
+	opts := cli.Options{ //nolint:gosec // Test fixture token, not a credential.
 		Addr:                "0.0.0.0:8443",
 		DataDir:             "data",
 		PhotonURL:           "https://photon.example",
@@ -23,6 +23,7 @@ func TestLogOptions(t *testing.T) {
 		AllowedHosts:        []string{"a.example", "b.example:8443"},
 		AllowPrivateBRouter: true,
 		Demo:                true,
+		AuthToken:           "do-not-print-this-token",
 	}
 	logOptions(log.New(&buf, "", 0), opts)
 	got := buf.String()
@@ -36,10 +37,14 @@ func TestLogOptions(t *testing.T) {
 		`allowed-hosts="a.example,b.example:8443"`,
 		`allow-private-brouter=true`,
 		`demo=true`,
+		`auth=true`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("log missing %q: %s", want, got)
 		}
+	}
+	if strings.Contains(got, "do-not-print-this-token") {
+		t.Errorf("log leaks the auth token: %s", got)
 	}
 }
 
