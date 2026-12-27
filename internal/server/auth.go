@@ -122,7 +122,7 @@ func (s *Server) authGate(next http.Handler) http.Handler {
 			return
 		}
 		w.Header().Set("WWW-Authenticate", "Bearer")
-		if bearerToken(r) != "" && s.loginLimit != nil && !s.loginLimit.allow(peerIP(r), time.Now()) {
+		if presentedCredential(r) && s.loginLimit != nil && !s.loginLimit.allow(peerIP(r), time.Now()) {
 			w.Header().Set("Retry-After", "60")
 			writeErrorPageWithLink(w, http.StatusTooManyRequests, "Too many failed sign-in attempts. Try again in a minute.", "/login", "Sign in")
 			return
@@ -147,6 +147,18 @@ func peerIP(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// presentedCredential reports whether the request offers a credential at
+// all: a bearer header or a session cookie. A failed bearer token and a
+// forged or stale cookie are both guesses at the secret, so both charge the
+// sign-in limiter; a request with neither is anonymous and does not.
+func presentedCredential(r *http.Request) bool {
+	if bearerToken(r) != "" {
+		return true
+	}
+	_, err := r.Cookie(sessionCookie)
+	return err == nil
 }
 
 // authorized reports whether the request carries the bearer token or a valid
@@ -189,11 +201,16 @@ func bearerToken(r *http.Request) string {
 }
 
 // handleLoginPage shows the sign-in form. It only redirects on a valid
-// session cookie: the page is auth-exempt, so checking a bearer token here
-// would be an unthrottled guessing oracle that the gate never sees.
+// session cookie; a presented but invalid cookie or bearer charges the
+// limiter, so the exempt page cannot be used as an unthrottled guessing
+// oracle and never compares tokens unthrottled.
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil && validSession(s.cfg.AuthToken, c.Value, time.Now()) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	if presentedCredential(r) && s.loginLimit != nil && !s.loginLimit.allow(peerIP(r), time.Now()) {
+		s.renderLogin(w, http.StatusTooManyRequests, "Too many sign-in attempts. Try again in a minute.")
 		return
 	}
 	s.renderLogin(w, http.StatusOK, "")

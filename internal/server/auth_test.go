@@ -308,6 +308,55 @@ func TestAuthLoginIsRateLimited(t *testing.T) {
 	}
 }
 
+// secureCookie builds a test session cookie with the real attributes.
+func secureCookie(value string) *http.Cookie {
+	return &http.Cookie{
+		Name: sessionCookie, Value: value,
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	}
+}
+
+func TestAuthCookieGuessingIsRateLimited(t *testing.T) {
+	srv := newAuthApp(t)
+	forged := secureCookie(issueSession("wrong token", time.Now()))
+	for i := 0; i < loginBurst; i++ {
+		resp, body := authDo(t, srv, http.MethodGet, "/", "", []*http.Cookie{forged}, nil)
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("forged cookie %d: HTTP %d, want 401\n%s", i+1, resp.StatusCode, body)
+		}
+	}
+	resp, body := authDo(t, srv, http.MethodGet, "/", "", []*http.Cookie{forged}, nil)
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("forged cookie past the burst: HTTP %d, want 429\n%s", resp.StatusCode, body)
+	}
+	// A valid session still works while the bucket is empty.
+	valid := secureCookie(issueSession(testToken, time.Now()))
+	if resp, body := authDo(t, srv, http.MethodGet, "/", "", []*http.Cookie{valid}, nil); resp.StatusCode != http.StatusOK {
+		t.Fatalf("valid cookie while limited: HTTP %d\n%s", resp.StatusCode, body)
+	}
+}
+
+func TestAuthLoginPageForgedCookieIsRateLimited(t *testing.T) {
+	srv := newAuthApp(t)
+	forged := secureCookie(issueSession("wrong token", time.Now()))
+	for i := 0; i < loginBurst; i++ {
+		resp, body := authDo(t, srv, http.MethodGet, "/login", "", []*http.Cookie{forged}, nil)
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("forged cookie %d: HTTP %d, want the form\n%s", i+1, resp.StatusCode, body)
+		}
+	}
+	resp, body := authDo(t, srv, http.MethodGet, "/login", "", []*http.Cookie{forged}, nil)
+	if resp.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("forged cookie past the burst: HTTP %d, want 429\n%s", resp.StatusCode, body)
+	}
+	// The owner with a valid cookie still gets through.
+	valid := secureCookie(issueSession(testToken, time.Now()))
+	resp, body = authDo(t, srv, http.MethodGet, "/login", "", []*http.Cookie{valid}, nil)
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/" {
+		t.Fatalf("valid cookie on /login while limited: HTTP %d, Location %q\n%s", resp.StatusCode, resp.Header.Get("Location"), body)
+	}
+}
+
 // TestAuthLoginPageBearerIsNotAnOracle checks that the exempt login page
 // never compares a bearer token, so it cannot be used to guess one.
 func TestAuthLoginPageBearerIsNotAnOracle(t *testing.T) {
