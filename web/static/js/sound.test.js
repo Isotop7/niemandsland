@@ -84,13 +84,22 @@ test('PATTERNS describes one warn beep, two change beeps and three end beeps', (
   }
 });
 
-test('no context is created at load and play is silent without one', () => {
+test('no context at load; unlock and play do not throw without Web Audio', () => {
   withAudioContext(undefined, () => {
     const s = loadSound();
+    assert.equal(globalThis.AudioContext, undefined);
     s.unlock();
     s.play('warn');
     s.play('change');
     s.play('end');
+  });
+  // Neither load nor play creates a context on its own.
+  const { FakeContext, state } = fakeAudioContext();
+  withAudioContext(FakeContext, () => {
+    const s = loadSound();
+    assert.equal(state.instances, 0);
+    s.play('warn');
+    assert.equal(state.instances, 0);
   });
 });
 

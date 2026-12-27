@@ -37,6 +37,9 @@
   // trainer dropout instead of pausing on one missing notification.
   const AUTO_PAUSE_SPEED_KMH = 1;
   const AUTO_PAUSE_MS = 3000;
+  // Audio cues lead a step change by this many seconds: a soft step gets one
+  // warning beep at the lead, a hard step one beep per remaining second.
+  const CUE_LEAD_S = 3;
   // The 3 s power average spans one recorded sample per second; a wider gap
   // between samples (a pause, a stalled tab) starts a fresh window.
   const AVG_SAMPLE_GAP_MS = 1500;
@@ -671,7 +674,7 @@
   function emitThresholdCue(prevLeft, newLeft, hard) {
     if (hard) {
       // The smallest crossed threshold only: a stalled tab cannot stack tones.
-      for (let k = 1; k <= 3; k++) {
+      for (let k = 1; k <= CUE_LEAD_S; k++) {
         if (prevLeft > k && newLeft <= k) {
           emit('cue', 'count');
           return;
@@ -679,7 +682,7 @@
       }
       return;
     }
-    if (prevLeft > 3 && newLeft <= 3) emit('cue', 'warn');
+    if (prevLeft > CUE_LEAD_S && newLeft <= CUE_LEAD_S) emit('cue', 'warn');
   }
 
   function emitProfileCues(prev, next) {
@@ -716,7 +719,11 @@
     }
     let hard = false;
     if (b.segment.target === 'watt' && settings.ftpW > 0) {
-      const target = WORKOUTS.targetAt(b.segment, b.offset);
+      // Decide once per step from the target at the start of the countdown
+      // window, so a ramp crossing FTP inside the last 3 s cannot warn first
+      // and count second.
+      const at = Math.max(0, b.segment.seconds - CUE_LEAD_S);
+      const target = WORKOUTS.targetAt(b.segment, at);
       hard = !!target && target.value >= settings.ftpW;
     }
     emitThresholdCue(a.left, b.left, hard);

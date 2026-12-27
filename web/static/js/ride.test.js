@@ -2084,6 +2084,25 @@ test('a workout ramp counts once its interpolated target reaches FTP', () => {
   }
 });
 
+test('a ramp that crosses FTP inside the last 3 s still warns once', () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSettings(cueSettings({ ftpW: 191 }));
+    h.Ride.setMode('free');
+    h.Ride.setWorkout({ id: 'w-late', name: 'Late ramp', blocks: [
+      { repeat: 1, steps: [{ name: 'Ramp', seconds: 30, target: 'watt', from: 100, to: 200 }] },
+    ] });
+    const cues = recordCues(h);
+    h.Ride.start();
+    h.advance(31000);
+    // At 27 s the target is 190 W, below the 191 W FTP; it only crosses FTP
+    // at 28 s. The step is decided at the countdown start, so it stays soft.
+    assert.deepEqual(cues, ['warn', 'end']);
+  } finally {
+    h.cleanup();
+  }
+});
+
 test('with FTP unset no workout step counts as hard', () => {
   const h = loadRide({ trainer: true });
   try {

@@ -717,7 +717,7 @@
 
   startButton.addEventListener('click', function () {
     // The click is the user gesture Web Audio needs; the same button resumes.
-    if (Ride.getState().soundCues && SoundCues) SoundCues.unlock();
+    unlockSound();
     try {
       if (Ride.getState().status === 'paused') Ride.resume();
       else Ride.start();
@@ -2135,6 +2135,13 @@
     }
   }
 
+  // The Start and Resume paths pass the click's user activation; a settings
+  // save that turns cues on mid-ride needs the same gesture to open the
+  // audio context now instead of at the next resume.
+  function unlockSound() {
+    if (SoundCues && Ride.getState().soundCues) SoundCues.unlock();
+  }
+
   function updateEstimate() {
     const card = activeProfile && $('.route-card');
     if (!card) return;
@@ -2206,6 +2213,7 @@
     const warning = $('#settings-warning');
     if (warning) warning.remove();
     applyBoot(boot);
+    unlockSound();
     // The route card, saved lists and chart axes carry server-rendered
     // units; a changed unit system is picked up by reloading the page.
     if (unitsMode !== document.body.dataset.units) {
@@ -2231,6 +2239,7 @@
     const warning = $('#settings-warning');
     if (warning) warning.remove();
     applyBoot(boot);
+    unlockSound();
     if (unitsMode !== document.body.dataset.units) {
       window.location.reload();
       return;
@@ -2876,7 +2885,7 @@
       if (Ride.getState().status === 'paused') {
         // A keydown is a user gesture too, so a restored ride resumed from
         // the keyboard still gets its audio context.
-        if (Ride.getState().soundCues && SoundCues) SoundCues.unlock();
+        unlockSound();
         Ride.resume();
       } else {
         Ride.pause();

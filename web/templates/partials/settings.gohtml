@@ -138,10 +138,10 @@
     <div class="control">
       <label class="checkbox">
         <input id="set-sound-cues" name="soundCues" type="checkbox" value="on"{{if .Settings.SoundCues}} checked{{end}}>
-        Beep at step changes and workout endings
+        Beep at profile and workout step boundaries
       </label>
     </div>
-    <p class="help">Off by default. In a free profile or workout: one beep 3 s before a step ends, countdown beeps on hard steps, two beeps at a change and three at the end. Nothing is played while off.</p>
+    <p class="help">Off by default. In a free profile or workout: one beep 3 s before a step ends, countdown beeps at 3, 2 and 1 s left on hard steps, two beeps at a change and three at the end. A hard step is an interval's on or climb segment, or a workout watt step at or above your FTP setting; without an FTP no workout step counts as hard. Nothing is played while off.</p>
   </div>
 
   <div class="form-actions">
