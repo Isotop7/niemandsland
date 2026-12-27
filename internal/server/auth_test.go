@@ -293,12 +293,33 @@ func TestAuthLoginIsRateLimited(t *testing.T) {
 			t.Fatalf("attempt %d: HTTP %d, want 401\n%s", i+1, resp.StatusCode, body)
 		}
 	}
-	resp, body := authDo(t, srv, http.MethodPost, "/login", "", nil, url.Values{"token": {testToken}})
+	resp, body := authDo(t, srv, http.MethodPost, "/login", "", nil, url.Values{"token": {"guess"}})
 	if resp.StatusCode != http.StatusTooManyRequests {
 		t.Fatalf("attempt past the burst: HTTP %d, want 429\n%s", resp.StatusCode, body)
 	}
 	if len(resp.Cookies()) != 0 {
 		t.Errorf("rate-limited sign-in set cookies: %v", resp.Cookies())
+	}
+	// The right token still signs in while the guessing bucket is empty, so
+	// a flood of wrong guesses cannot lock the owner out.
+	resp, body = authDo(t, srv, http.MethodPost, "/login", "", nil, url.Values{"token": {testToken}})
+	if resp.StatusCode != http.StatusSeeOther {
+		t.Fatalf("correct token while limited: HTTP %d\n%s", resp.StatusCode, body)
+	}
+}
+
+// TestAuthLoginPageBearerIsNotAnOracle checks that the exempt login page
+// never compares a bearer token, so it cannot be used to guess one.
+func TestAuthLoginPageBearerIsNotAnOracle(t *testing.T) {
+	srv := newAuthApp(t)
+	for _, bearer := range []string{"wrong token", testToken} {
+		resp, body := authDo(t, srv, http.MethodGet, "/login", bearer, nil, nil)
+		if resp.StatusCode != http.StatusOK || !strings.Contains(body, `name="token"`) {
+			t.Errorf("GET /login with bearer %q: HTTP %d, want the form\n%s", bearer, resp.StatusCode, body)
+		}
+		if got := resp.Header.Get("HX-Redirect"); got != "" {
+			t.Errorf("GET /login with bearer %q: HX-Redirect = %q", bearer, got)
+		}
 	}
 }
 
@@ -337,7 +358,7 @@ func TestAuthLoginLimitIgnoresForwardedFor(t *testing.T) {
 			t.Fatalf("spoofed attempt %d: HTTP %d, want 401", i+1, code)
 		}
 	}
-	if code := spoofLogin(t, srv, testToken, "10.0.0.99"); code != http.StatusTooManyRequests {
+	if code := spoofLogin(t, srv, "guess", "10.0.0.99"); code != http.StatusTooManyRequests {
 		t.Fatalf("spoofed attempt past the burst: HTTP %d, want 429", code)
 	}
 }

@@ -188,8 +188,11 @@ func bearerToken(r *http.Request) string {
 	return strings.TrimSpace(value)
 }
 
+// handleLoginPage shows the sign-in form. It only redirects on a valid
+// session cookie: the page is auth-exempt, so checking a bearer token here
+// would be an unthrottled guessing oracle that the gate never sees.
 func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
-	if s.authorized(r) {
+	if c, err := r.Cookie(sessionCookie); err == nil && validSession(s.cfg.AuthToken, c.Value, time.Now()) {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
@@ -197,29 +200,31 @@ func (s *Server) handleLoginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLoginSubmit(w http.ResponseWriter, r *http.Request) {
-	if s.loginLimit != nil && !s.loginLimit.allow(peerIP(r), time.Now()) {
-		s.renderLogin(w, http.StatusTooManyRequests, "Too many sign-in attempts. Try again in a minute.")
-		return
-	}
 	r.Body = http.MaxBytesReader(w, r.Body, 4<<10)
 	if err := r.ParseForm(); err != nil {
 		s.renderLogin(w, http.StatusBadRequest, "The form could not be read.")
 		return
 	}
-	if !tokenEqual(s.cfg.AuthToken, strings.TrimSpace(r.PostFormValue("token"))) {
-		s.renderLogin(w, http.StatusUnauthorized, "Wrong access token.")
+	// Check the token before the limiter so failed attempts drain the bucket
+	// but a correct token still signs in while the bucket is empty.
+	if tokenEqual(s.cfg.AuthToken, strings.TrimSpace(r.PostFormValue("token"))) {
+		http.SetCookie(w, &http.Cookie{
+			Name:     sessionCookie,
+			Value:    issueSession(s.cfg.AuthToken, time.Now()),
+			Path:     "/",
+			MaxAge:   int(sessionMaxAge / time.Second),
+			HttpOnly: true,
+			Secure:   true,
+			SameSite: http.SameSiteStrictMode,
+		})
+		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     sessionCookie,
-		Value:    issueSession(s.cfg.AuthToken, time.Now()),
-		Path:     "/",
-		MaxAge:   int(sessionMaxAge / time.Second),
-		HttpOnly: true,
-		Secure:   true,
-		SameSite: http.SameSiteStrictMode,
-	})
-	http.Redirect(w, r, "/", http.StatusSeeOther)
+	if s.loginLimit != nil && !s.loginLimit.allow(peerIP(r), time.Now()) {
+		s.renderLogin(w, http.StatusTooManyRequests, "Too many sign-in attempts. Try again in a minute.")
+		return
+	}
+	s.renderLogin(w, http.StatusUnauthorized, "Wrong access token.")
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
