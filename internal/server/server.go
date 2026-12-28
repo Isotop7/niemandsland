@@ -328,6 +328,8 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /workouts", s.handleWorkoutsList)
 	mux.HandleFunc("POST /workouts", s.handleWorkoutCreate)
 	mux.HandleFunc("DELETE /workouts/{id}", s.handleWorkoutDelete)
+	mux.HandleFunc("POST /api/workouts", s.handleWorkoutBuild)
+	mux.HandleFunc("PUT /api/workouts/{id}", s.handleWorkoutUpdate)
 
 	// Server-side Bluetooth: the event stream and the command endpoints.
 	// In browser mode they answer 409; the page never calls them there.

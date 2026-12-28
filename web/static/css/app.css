@@ -563,6 +563,12 @@ body {
   border-color: var(--nl-border);
 }
 
+/* The icon-only header close button would otherwise shrink below the 44px
+   touch target every other control keeps. */
+.modal-card-head .button.is-small {
+  min-width: 44px;
+}
+
 .modal-card-title {
   font-size: 18px;
   font-weight: 700;
@@ -1846,6 +1852,7 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 .workout-upload {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   margin-top: 8px;
 }
@@ -1858,6 +1865,101 @@ input[type="range"]:focus-visible::-moz-range-thumb {
 
 .workout-upload .button {
   flex: none;
+}
+
+.workout-item .workout-edit:hover {
+  color: var(--nl-accent);
+}
+
+/* --- workout builder ------------------------------------------------------ */
+
+.workout-builder-card {
+  width: min(720px, calc(100vw - 32px));
+}
+
+.workout-builder-blocks {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.builder-block {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: var(--nl-surface-2);
+  border: 1px solid var(--nl-border);
+  border-radius: var(--nl-radius);
+}
+
+.builder-block-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.builder-block-title {
+  margin-right: auto;
+  font-weight: 600;
+}
+
+.builder-repeat {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--nl-text-muted);
+  white-space: nowrap;
+}
+
+.builder-repeat .input {
+  width: 72px;
+}
+
+.builder-steps {
+  display: grid;
+  gap: 6px;
+}
+
+.builder-step {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.builder-step-name {
+  flex: 1 1 120px;
+  min-width: 80px;
+}
+
+.builder-step-seconds {
+  flex: none;
+  width: 84px;
+}
+
+.builder-step-target {
+  flex: none;
+  width: 96px;
+}
+
+.builder-step-from,
+.builder-step-to {
+  flex: none;
+  width: 92px;
+}
+
+.builder-ramp {
+  flex: none;
+}
+
+.builder-ramp[aria-pressed="true"] {
+  border-color: var(--nl-accent);
+  color: var(--nl-accent);
+}
+
+#workout-builder-preview {
+  margin-top: 12px;
 }
 
 .ride-actions {

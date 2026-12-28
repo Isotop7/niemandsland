@@ -20,6 +20,11 @@
         <span class="workout-item-name">{{.Name}}</span>
         <span class="workout-item-meta">{{duration .TotalMS}} · {{.Meta}}</span>
       </button>
+      <button type="button" class="icon-button workout-edit"
+              data-action="edit-workout" data-workout-id="{{.ID}}"
+              aria-label="Edit workout {{.Name}}" title="Edit workout">
+        <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
+      </button>
       <button type="button" class="icon-button workout-delete"
               hx-delete="/workouts/{{.ID}}"
               hx-target="#workouts-list"

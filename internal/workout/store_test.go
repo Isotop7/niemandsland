@@ -224,6 +224,63 @@ func TestStoreImportAndPath(t *testing.T) {
 	}
 }
 
+func TestStoreUpdate(t *testing.T) {
+	dir := t.TempDir()
+	st, err := NewStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := sampleWorkout(t)
+	if err := st.Save(w); err != nil {
+		t.Fatal(err)
+	}
+	created := w.CreatedAt
+
+	// An update keeps the ID and the creation time and replaces the body.
+	edited := sampleWorkout(t)
+	edited.ID = w.ID
+	edited.Name = "Edited"
+	edited.Blocks = edited.Blocks[:1]
+	if err := st.Update(edited); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	got, err := st.Get(w.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Name != "Edited" || len(got.Blocks) != 1 {
+		t.Errorf("updated workout = %+v", got)
+	}
+	if !got.CreatedAt.Equal(created) {
+		t.Errorf("CreatedAt = %v, want the stored %v", got.CreatedAt, created)
+	}
+
+	// Unknown and malformed IDs are refused, invalid bodies too.
+	missing := sampleWorkout(t)
+	missing.ID = "20260101-120000-aaaa"
+	if err := st.Update(missing); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Update of a missing workout = %v, want ErrNotFound", err)
+	}
+	bad := sampleWorkout(t)
+	bad.ID = "../escape"
+	if err := st.Update(bad); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Update with a bad ID = %v, want ErrNotFound", err)
+	}
+	invalid := sampleWorkout(t)
+	invalid.ID = w.ID
+	invalid.Blocks = nil
+	if err := st.Update(invalid); err == nil {
+		t.Error("Update accepted a workout without steps")
+	}
+	unchanged, err := st.Get(w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unchanged.Name != "Edited" {
+		t.Errorf("a refused update changed the stored workout: %+v", unchanged)
+	}
+}
+
 func TestStoreListsNewestFirst(t *testing.T) {
 	dir := t.TempDir()
 	st, err := NewStore(dir)
