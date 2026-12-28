@@ -62,14 +62,17 @@ type Event struct {
 type Ride struct {
 	// ID is chosen by the browser once per ride, so retrying a save after a
 	// lost response stores the ride once. Empty lets the server pick one.
-	ID        string   `json:"id,omitempty"`
-	Name      string   `json:"name"`
-	RouteID   string   `json:"routeId"`
-	RouteName string   `json:"routeName"`
-	TimerMS   int64    `json:"timerMs"` // moving time
-	TimeZone  string   `json:"timeZone"`
-	Samples   []Sample `json:"samples"`
-	Events    []Event  `json:"events"`
+	ID        string `json:"id,omitempty"`
+	Name      string `json:"name"`
+	RouteID   string `json:"routeId"`
+	RouteName string `json:"routeName"`
+	// Source says what drove the ride: "trainer" or "reference". It is
+	// omitted for rides saved before the field existed.
+	Source   string   `json:"source,omitempty"`
+	TimerMS  int64    `json:"timerMs"` // moving time
+	TimeZone string   `json:"timeZone"`
+	Samples  []Sample `json:"samples"`
+	Events   []Event  `json:"events"`
 }
 
 // Missing readings inside a Trace series. Validate bounds every reading to
@@ -117,14 +120,24 @@ type Summary struct {
 	Calories   int       `json:"calories"`
 	RouteID    string    `json:"routeId,omitempty"`
 	RouteName  string    `json:"routeName,omitempty"`
-	Samples    int       `json:"samples"`
-	FITFile    string    `json:"fitFile"`
+	// Source says what drove the ride: "trainer" or "reference". Empty
+	// for summaries saved before the field existed.
+	Source  string `json:"source,omitempty"`
+	Samples int    `json:"samples"`
+	FITFile string `json:"fitFile"`
 	// Load is the training load of the ride. It is nil when the ride
 	// recorded too little power data to say anything.
 	Load *Load `json:"load,omitempty"`
 	// Trace is loaded by Get and Summarize; listings leave it nil so they
 	// never decode sample arrays for rides they only show as rows.
 	Trace *Trace `json:"-"`
+}
+
+// validSource reports whether s is a source a ride may carry: empty for
+// rides saved before the field existed, or the trainer and the reference
+// simulation that cannot hold a route record.
+func validSource(s string) bool {
+	return s == "" || s == "trainer" || s == "reference"
 }
 
 // Validate checks a ride for anything that would produce a corrupt file.
@@ -140,6 +153,9 @@ func Validate(r *Ride) error {
 		if err := checkName(name); err != nil {
 			return err
 		}
+	}
+	if !validSource(r.Source) {
+		return fmt.Errorf("ride source %q must be trainer or reference", r.Source)
 	}
 	if n > MaxSamples {
 		return fmt.Errorf("ride has %d samples, the limit is %d", n, MaxSamples)
@@ -288,6 +304,7 @@ func SummarizeWithFTP(r *Ride, id string, ftpW float64) (Summary, error) {
 		Distance:  last.Dist,
 		RouteID:   r.RouteID,
 		RouteName: r.RouteName,
+		Source:    r.Source,
 		Samples:   len(samples),
 	}
 	if s.Name == "" {

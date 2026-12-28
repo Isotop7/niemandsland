@@ -313,11 +313,12 @@ test('completing a reference ride waits for the rider, then saves with a marker'
 
     assert.equal(h.requests.length, 1);
     const payload = h.requests[0];
-    assert.deepEqual(Object.keys(payload).sort(), ['events', 'id', 'name', 'routeId', 'routeName', 'samples', 'timeZone', 'timerMs']);
+    assert.deepEqual(Object.keys(payload).sort(), ['events', 'id', 'name', 'routeId', 'routeName', 'samples', 'source', 'timeZone', 'timerMs']);
     // The browser chooses the ride ID, so a retried save is not a second ride.
     assert.match(payload.id, /^\d{8}-\d{6}-[0-9a-f]{4}$/);
     assert.equal(payload.name, 'Loop (reference power 150 W)');
     assert.equal(payload.routeId, 'r1');
+    assert.equal(payload.source, 'reference');
     assert.ok(payload.samples.length > 1);
     const sample = payload.samples[1];
     assert.ok(sample.speed > 0);
@@ -327,6 +328,65 @@ test('completing a reference ride waits for the rider, then saves with a marker'
     // The source returns to the trainer after a save.
     assert.equal(h.Ride.getState().source, 'trainer');
     assert.equal(h.Ride.getState().status, 'idle');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a trainer ride saves with source trainer', async () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setRoute(route(200, 'Loop'));
+    h.Ride.start();
+    h.Ride.finish();
+    assert.equal(h.Ride.getState().status, 'finished');
+    assert.equal(h.Ride.getState().summary.source, 'trainer');
+    assert.equal(await h.Ride.save(), true);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].source, 'trainer');
+    assert.equal(h.requests[0].name, 'Loop');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('a free ride started after picking reference source still saves trainer', async () => {
+  const h = loadRide({ trainer: true });
+  try {
+    h.Ride.setSource('reference');
+    h.Ride.setMode('free');
+    h.Ride.start();
+    h.Ride.finish();
+    assert.equal(h.Ride.getState().summary.source, 'trainer');
+    assert.equal(await h.Ride.save(), true);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].source, 'trainer');
+    assert.equal(h.requests[0].name, 'Free ride');
+  } finally {
+    h.cleanup();
+  }
+});
+
+test('renaming a finished reference ride keeps source reference in the payload', async () => {
+  const h = loadRide();
+  try {
+    h.Ride.setRoute(route(200, 'Loop'));
+    h.Ride.setSource('reference');
+    h.Ride.start();
+    h.advance(40000);
+    assert.equal(h.Ride.getState().status, 'finished');
+    const summary = h.Ride.getState().summary;
+    assert.equal(summary.source, 'reference');
+    // Renaming the finished ride must not strip or alter the frozen source.
+    summary.name = 'Renamed loop without marker';
+    const downloaded = JSON.parse(h.Ride.saveJSON());
+    assert.equal(downloaded.name, 'Renamed loop without marker');
+    assert.equal(downloaded.source, 'reference');
+
+    assert.equal(await h.Ride.save(), true);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.requests[0].name, 'Renamed loop without marker');
+    assert.equal(h.requests[0].source, 'reference');
   } finally {
     h.cleanup();
   }
@@ -1114,6 +1174,7 @@ test('a finished ride restored from autosave keeps its ID and saves once', async
     assert.equal(saved.status, 'finished');
     assert.equal(saved.id, id);
     assert.equal(saved.summary.id, id);
+    assert.equal(saved.summary.source, 'reference');
   } finally {
     first.cleanup();
   }
@@ -1123,11 +1184,27 @@ test('a finished ride restored from autosave keeps its ID and saves once', async
     assert.equal(second.Ride.restore(second.Ride.loadAutosave()), true);
     assert.equal(second.Ride.getState().status, 'finished');
     assert.equal(second.Ride.getState().summary.id, saved.id);
+    assert.equal(second.Ride.getState().summary.source, 'reference');
     assert.equal(await second.Ride.save(), true);
     assert.equal(second.requests.length, 1);
     assert.equal(second.requests[0].id, saved.id);
+    assert.equal(second.requests[0].source, 'reference');
   } finally {
     second.cleanup();
+  }
+
+  // An older finished autosave lacks source in its summary; it still saves
+  // as the reference ride it was.
+  const old = JSON.parse(JSON.stringify(saved));
+  delete old.summary.source;
+  const third = loadRide({ store: [[AUTOSAVE_KEY, JSON.stringify(old)]] });
+  try {
+    assert.equal(third.Ride.restore(third.Ride.loadAutosave()), true);
+    assert.equal(await third.Ride.save(), true);
+    assert.equal(third.requests.length, 1);
+    assert.equal(third.requests[0].source, 'reference');
+  } finally {
+    third.cleanup();
   }
 });
 

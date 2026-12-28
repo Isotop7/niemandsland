@@ -1207,6 +1207,7 @@
       name: sum.name || rideName(),
       routeId: sum.routeId || '',
       routeName: sum.routeName || '',
+      source: sum.source || '',
       timerMs: Math.max(MIN_TIMER_MS, Math.round(sum.timerMs == null ? state.timerMs : sum.timerMs)),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
       samples: state.samples,
@@ -1228,6 +1229,9 @@
       reason: reason,
       routeId: route ? route.id : '',
       routeName: route ? route.name : '',
+      // Only a route ride can be driven by the reference simulation; a free
+      // or ERG ride started after that choice is still a trainer ride.
+      source: isReference() ? 'reference' : 'trainer',
       timerMs: Math.round(state.timerMs),
       dist: state.dist,
       avgPower: power.avg,
@@ -1508,6 +1512,9 @@
       if ((saved.status === 'finished' || saved.status === 'saving') && saved.summary) {
         state.finishReason = saved.finishReason || saved.summary.reason || 'manual';
         state.summary = saved.summary;
+        // Older autosaves carry no source in the summary; derive it from the
+        // restored ride, which already defaults to trainer when absent.
+        if (!state.summary.source) state.summary.source = state.source;
         if (!state.summary.id && saved.id) state.summary.id = saved.id;
         state.status = 'finished';
       } else {

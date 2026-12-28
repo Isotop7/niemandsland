@@ -182,6 +182,9 @@ func CheckImport(id string, meta, fitData, traceData []byte) error {
 	if sum.FITFile != "" && sum.FITFile != id+".fit" {
 		return fmt.Errorf("%w: summary names FIT file %q", ErrInvalid, sum.FITFile)
 	}
+	if !validSource(sum.Source) {
+		return fmt.Errorf("%w: summary source %q must be trainer or reference", ErrInvalid, sum.Source)
+	}
 	if sum.Trace != nil {
 		return fmt.Errorf("%w: summary carries a trace", ErrInvalid)
 	}

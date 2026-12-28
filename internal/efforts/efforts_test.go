@@ -126,6 +126,96 @@ func TestBuildKeepsARideWithoutPower(t *testing.T) {
 	}
 }
 
+func TestBuildExcludesReferenceSourceRides(t *testing.T) {
+	routes := []Route{{ID: "r1", Length: 1000}}
+	summaries := []ride.Summary{
+		{ID: "a", RouteID: "r1", StartedAt: at(0), TimerMS: 240000, Distance: 1000, AvgPower: intPtr(250), Source: "reference"},
+	}
+	best := Build(summaries, routes)["r1"]
+	if best.Fastest != nil || best.Power != nil {
+		t.Errorf("best = %+v, want no record", best)
+	}
+	if best.Rides != 0 {
+		t.Errorf("rides = %d, want 0", best.Rides)
+	}
+}
+
+func TestBuildKeepsTrainerSourceRides(t *testing.T) {
+	routes := []Route{{ID: "r1", Length: 1000}}
+	summaries := []ride.Summary{
+		{ID: "a", RouteID: "r1", StartedAt: at(0), TimerMS: 240000, Distance: 1000, AvgPower: intPtr(250), Source: "trainer"},
+	}
+	best := Build(summaries, routes)["r1"]
+	if best.Fastest == nil || best.Fastest.RideID != "a" {
+		t.Errorf("fastest = %+v, want ride a", best.Fastest)
+	}
+	if best.Power == nil || best.Power.RideID != "a" {
+		t.Errorf("strongest = %+v, want ride a", best.Power)
+	}
+	if best.Rides != 1 {
+		t.Errorf("rides = %d, want 1", best.Rides)
+	}
+}
+
+func TestBuildExcludesLegacyReferenceSuffix(t *testing.T) {
+	routes := []Route{{ID: "r1", Length: 1000}}
+	summaries := []ride.Summary{
+		{ID: "a", Name: "Loop (reference power 140 W)", RouteID: "r1", StartedAt: at(0), TimerMS: 240000, Distance: 1000, AvgPower: intPtr(250)},
+	}
+	best := Build(summaries, routes)["r1"]
+	if best.Fastest != nil || best.Power != nil {
+		t.Errorf("best = %+v, want no record", best)
+	}
+	if best.Rides != 0 {
+		t.Errorf("rides = %d, want 0", best.Rides)
+	}
+}
+
+func TestBuildKeepsOtherLegacyReferenceNames(t *testing.T) {
+	names := []string{
+		"Loop (reference power fast)",
+		"Loop reference power 140 W",
+		"Loop (reference power 140 W) extra",
+		"Loop (reference power 140.5 W)",
+		"Loop (reference power  140 W)",
+		"Loop (reference power -140 W)",
+		"Loop [reference power 140 W]",
+	}
+	routes := []Route{{ID: "r1", Length: 1000}}
+	for i, name := range names {
+		summaries := []ride.Summary{
+			{ID: "a", Name: name, RouteID: "r1", StartedAt: at(0), TimerMS: 240000, Distance: 1000, AvgPower: intPtr(250)},
+		}
+		best := Build(summaries, routes)["r1"]
+		if best.Fastest == nil || best.Fastest.RideID != "a" {
+			t.Errorf("name %d (%q): fastest = %+v, want ride a", i, name, best.Fastest)
+		}
+		if best.Power == nil || best.Power.RideID != "a" {
+			t.Errorf("name %d (%q): strongest = %+v, want ride a", i, name, best.Power)
+		}
+		if best.Rides != 1 {
+			t.Errorf("name %d (%q): rides = %d, want 1", i, name, best.Rides)
+		}
+	}
+}
+
+func TestBuildExplicitTrainerSourceOverridesLegacySuffix(t *testing.T) {
+	routes := []Route{{ID: "r1", Length: 1000}}
+	summaries := []ride.Summary{
+		{ID: "a", Name: "Loop (reference power 140 W)", RouteID: "r1", StartedAt: at(0), TimerMS: 240000, Distance: 1000, AvgPower: intPtr(250), Source: "trainer"},
+	}
+	best := Build(summaries, routes)["r1"]
+	if best.Fastest == nil || best.Fastest.RideID != "a" {
+		t.Errorf("fastest = %+v, want ride a", best.Fastest)
+	}
+	if best.Power == nil || best.Power.RideID != "a" {
+		t.Errorf("strongest = %+v, want ride a", best.Power)
+	}
+	if best.Rides != 1 {
+		t.Errorf("rides = %d, want 1", best.Rides)
+	}
+}
+
 func TestBuildSkipsUnknownRoutes(t *testing.T) {
 	routes := []Route{{ID: "r1", Length: 1000}}
 	summaries := []ride.Summary{
@@ -138,5 +228,44 @@ func TestBuildSkipsUnknownRoutes(t *testing.T) {
 	got := best["r1"]
 	if !got.Known || got.Fastest != nil || got.Power != nil || got.Rides != 0 {
 		t.Errorf("r1 = %+v, want known route without rides", got)
+	}
+}
+
+func TestBuildExcludesStoredReferenceRideAfterRename(t *testing.T) {
+	st, err := ride.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := time.Date(2026, 1, 12, 9, 0, 0, 0, time.UTC).UnixMilli()
+	power := 250
+	r := &ride.Ride{
+		ID:       "20260112-090000-aaaa",
+		Name:     "Loop (reference power 140 W)",
+		RouteID:  "r1",
+		Source:   "reference",
+		TimerMS:  60000,
+		Samples:  []ride.Sample{{TS: base, Dist: 0, Power: &power}, {TS: base + 60000, Dist: 1000, Power: &power}},
+		Events:   nil,
+		TimeZone: "UTC",
+	}
+	sum, err := st.Save(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The legacy suffix that used to mark the ride is gone after the rename;
+	// the stored source is what keeps it out of the records.
+	if _, err := st.Rename(sum.ID, "Sunday spin"); err != nil {
+		t.Fatal(err)
+	}
+	summaries, err := st.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	best := Build(summaries, []Route{{ID: "r1", Length: 1000}})["r1"]
+	if best.Fastest != nil || best.Power != nil {
+		t.Errorf("best = %+v, want no record", best)
+	}
+	if best.Rides != 0 {
+		t.Errorf("rides = %d, want 0", best.Rides)
 	}
 }
