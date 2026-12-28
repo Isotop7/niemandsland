@@ -87,7 +87,16 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    # The Playwright image ships the browsers and their system dependencies,
+    # so no install step is needed. The tag must match the playwright version
+    # in package.json; PLAYWRIGHT_BROWSERS_PATH points the local playwright at
+    # the image's browsers. The image has no C compiler, so the build runs
+    # with CGO_ENABLED=0 like the release assets.
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.0-noble
+      env:
+        PLAYWRIGHT_BROWSERS_PATH: /ms-playwright
     steps:
       - uses: actions/checkout@v7
 
@@ -103,11 +112,9 @@ jobs:
 
       - run: npm ci
 
-      - run: npx playwright install --with-deps chromium
-
       - name: Browser test
         run: |
-          go build -o niemandsland ./cmd/niemandsland
+          CGO_ENABLED=0 go build -o niemandsland ./cmd/niemandsland
           NL_START=./niemandsland NL_BASE=https://127.0.0.1:8444 NL_DATA=.e2e-data node e2e/e2e.js
 
   gate:
