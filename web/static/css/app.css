@@ -213,6 +213,7 @@
   --nl-series-cadence: var(--nl-route);
   --nl-series-speed: var(--nl-live);
   --nl-series-grade: var(--nl-warn);
+  --nl-series-target: var(--nl-cyan);
 
   --nl-space-1: 4px;
   --nl-space-2: 8px;
@@ -303,6 +304,7 @@
   --nl-series-cadence: var(--nl-route);
   --nl-series-speed: var(--nl-live);
   --nl-series-grade: var(--nl-warn);
+  --nl-series-target: var(--nl-cyan);
 }
 
 /* Bulma theme overrides. The page is dark: it is a bike computer. */
@@ -2332,6 +2334,16 @@ body[data-chart="live"] #route-result:not(:has(.route-card)) {
 .live-line.is-cadence, .live-tip-line.is-cadence { stroke: var(--nl-series-cadence); }
 .live-line.is-speed, .live-tip-line.is-speed { stroke: var(--nl-series-speed); }
 .live-line.is-grade, .live-tip-line.is-grade { stroke: var(--nl-series-grade); }
+
+/* Workout target power: dashed companion line inside the power lane. */
+.live-line.is-target {
+  stroke: var(--nl-series-target);
+  stroke-dasharray: 5 4;
+  stroke-width: 1.5;
+}
+
+.live-dot.is-target { fill: var(--nl-series-target); }
+.live-lane-now.is-target { fill: var(--nl-series-target); }
 
 .live-dot.is-power, .live-hover-dot.is-power { fill: var(--nl-series-power); }
 .live-dot.is-hr, .live-hover-dot.is-hr { fill: var(--nl-series-hr); }

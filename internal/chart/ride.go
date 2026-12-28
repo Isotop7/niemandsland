@@ -55,9 +55,17 @@ type RideLane struct {
 	HiY, LoY   float64
 	Path       string
 	HasPath    bool
+	// TargetPath is the prescribed workout power drawn as a dashed
+	// companion line inside the power lane. Empty when the ride had no
+	// workout targets.
+	TargetPath string
+	HasTarget  bool
 	LastText   string
 	DotX, DotY float64
 	HasDot     bool
+	// DotIsTarget is true when the dot shows a target value rather than
+	// an actual sensor reading (target-only ride).
+	DotIsTarget bool
 }
 
 // RideChart is the server-rendered geometry of a saved ride's trace.
@@ -112,6 +120,13 @@ func NewRideChartWithUnits(tr ride.Trace, mode string) RideChart {
 		return c
 	}
 	times := rideTimeline(tr.TS)
+
+	// Workout target power shares the power lane. It is drawn as a dashed
+	// companion line when the ride recorded targets, and keeps the power
+	// lane alive when no actual power sensor was present.
+	targetValues := intValues(tr.TargetW, n)
+	hasTarget := hasReading(targetValues)
+
 	all := []rideSeries{
 		{
 			key: "power", label: "Power", unit: "W", class: "is-power", digits: 0,
@@ -137,7 +152,11 @@ func NewRideChartWithUnits(tr ride.Trace, mode string) RideChart {
 	present := make([]rideSeries, 0, len(all))
 	weightSum := 0.0
 	for _, s := range all {
-		if !hasReading(s.values) {
+		readings := hasReading(s.values)
+		if s.key == "power" && hasTarget {
+			readings = true
+		}
+		if !readings {
 			continue
 		}
 		present = append(present, s)
@@ -176,7 +195,14 @@ func NewRideChartWithUnits(tr ride.Trace, mode string) RideChart {
 		used += plotH
 		plotTop := top + rideHeaderH
 		plotBottom := plotTop + plotH
-		lo, hi, _ := rideYDomain(s, s.values)
+		// The power lane's Y domain must encompass both actual and
+		// target power so both lines are visible.
+		var lo, hi float64
+		if s.key == "power" && hasTarget {
+			lo, hi, _ = rideYDomain(s, s.values, targetValues)
+		} else {
+			lo, hi, _ = rideYDomain(s, s.values)
+		}
 		lane := RideLane{
 			Key: s.key, Label: s.label, Unit: s.unit, Class: s.class,
 			Lo: lo, Hi: hi, Digits: s.digits,
@@ -191,8 +217,20 @@ func NewRideChartWithUnits(tr ride.Trace, mode string) RideChart {
 		}
 		lane.Path = rideLanePath(s.values, times, lo, hi, plotTop, plotBottom, xMax, c.PlotX0, c.PlotX1, bins)
 		lane.HasPath = lane.Path != ""
-		for q := len(s.values) - 1; q >= 0; q-- {
-			v := s.values[q]
+		if s.key == "power" && hasTarget {
+			lane.TargetPath = rideLanePath(targetValues, times, lo, hi, plotTop, plotBottom, xMax, c.PlotX0, c.PlotX1, bins)
+			lane.HasTarget = lane.TargetPath != ""
+		}
+		// The last-value dot and text come from actual readings first,
+		// falling back to targets when no actual sensor data exists.
+		lastValues := s.values
+		dotIsTarget := false
+		if s.key == "power" && !hasReading(s.values) && hasTarget {
+			lastValues = targetValues
+			dotIsTarget = true
+		}
+		for q := len(lastValues) - 1; q >= 0; q-- {
+			v := lastValues[q]
 			if math.IsNaN(v) {
 				continue
 			}
@@ -200,6 +238,7 @@ func NewRideChartWithUnits(tr ride.Trace, mode string) RideChart {
 			lane.DotX = rideXAt(times[q], xMax, c.PlotX0, c.PlotX1)
 			lane.DotY = rideYAt(lo, hi, plotTop, plotBottom, v)
 			lane.HasDot = true
+			lane.DotIsTarget = dotIsTarget
 			break
 		}
 		c.Lanes = append(c.Lanes, lane)
@@ -348,17 +387,19 @@ func rideTimeLabel(seconds float64) string {
 	return fmt.Sprintf("%d:%02d", m, sec)
 }
 
-func rideYDomain(s rideSeries, values []float64) (lo, hi, step float64) {
+func rideYDomain(s rideSeries, allValues ...[]float64) (lo, hi, step float64) {
 	lo, hi = math.Inf(1), math.Inf(-1)
-	for _, v := range values {
-		if math.IsNaN(v) {
-			continue
-		}
-		if v < lo {
-			lo = v
-		}
-		if v > hi {
-			hi = v
+	for _, values := range allValues {
+		for _, v := range values {
+			if math.IsNaN(v) {
+				continue
+			}
+			if v < lo {
+				lo = v
+			}
+			if v > hi {
+				hi = v
+			}
 		}
 	}
 	if math.IsInf(lo, 0) {

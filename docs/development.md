@@ -19,10 +19,13 @@ data/
   routes/<id>.summary.json  small sidecar for the saved-routes list
   rides/<id>.json        ride summary (includes timeZone)
   rides/<id>.fit         FIT file
+  rides/<id>.trace.json  compact per-sample trace sidecar
   workouts/<id>.json     saved workout library entry
 ```
 
 A ride sample in the posted JSON may carry `rr`, an array of heart rate RR intervals in milliseconds (200 to 3000 ms, at most 16 per sample). Older rides without it stay readable; the field is validated and kept in the upload only, not written to the summary, trace or FIT file.
+
+A workout sample may also carry `targetW`, the prescribed watt target of the current workout step. It is stored in the trace sidecar and shown as a dashed companion line on the saved-ride chart's power lane. The Garmin FIT SDK defines no native target-power field on activity `record` messages, so the FIT file does not preserve targets; the trace sidecar is the preservation format. Rides saved before the sidecar existed are rebuilt from the FIT file on demand and therefore have no target series.
 
 Certificate about to expire replaced on next start.
 
