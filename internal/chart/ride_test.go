@@ -167,3 +167,135 @@ func TestRideChartHandlesEmptyAndSingleSampleTrace(t *testing.T) {
 		}
 	}
 }
+
+func TestRideChartDrawsTargetPowerAlongsideActual(t *testing.T) {
+	tr := ride.Trace{
+		TS:      rideTS(4),
+		Power:   []int16{180, 200, 220, 190},
+		TargetW: []int16{200, 200, 250, 250},
+	}
+	c := NewRideChart(tr)
+	if c.Empty {
+		t.Fatal("chart is empty")
+	}
+	if len(c.Lanes) != 1 {
+		t.Fatalf("lanes = %d, want 1 (power only)", len(c.Lanes))
+	}
+	power := c.Lanes[0]
+	if power.Key != "power" {
+		t.Fatalf("lane key = %q, want power", power.Key)
+	}
+	if !power.HasPath {
+		t.Error("power lane has no actual path")
+	}
+	if !power.HasTarget {
+		t.Error("power lane has no target path")
+	}
+	if power.TargetPath == "" {
+		t.Error("target path is empty")
+	}
+	// Both paths share the same lane geometry.
+	if !strings.HasPrefix(power.TargetPath, "M") {
+		t.Errorf("target path does not start with M: %q", power.TargetPath)
+	}
+	// Dot shows actual power, not target.
+	if power.DotIsTarget {
+		t.Error("dot marked as target when actual power exists")
+	}
+}
+
+func TestRideChartBreaksTargetPathAtMissingReadings(t *testing.T) {
+	tr := ride.Trace{
+		TS:      rideTS(5),
+		Power:   []int16{180, 200, 220, 190, 210},
+		TargetW: []int16{200, ride.MissingInt, 250, ride.MissingInt, 250},
+	}
+	c := NewRideChart(tr)
+	if c.Empty {
+		t.Fatal("chart is empty")
+	}
+	power := c.Lanes[0]
+	if !power.HasTarget {
+		t.Fatal("power lane has no target path")
+	}
+	// Two gaps means three separate M segments.
+	if got := strings.Count(power.TargetPath, "M"); got != 3 {
+		t.Errorf("target path has %d M segments, want 3: %q", got, power.TargetPath)
+	}
+}
+
+func TestRideChartOmitsTargetWhenNoWorkout(t *testing.T) {
+	tr := ride.Trace{
+		TS:    rideTS(3),
+		Power: []int16{180, 200, 220},
+	}
+	c := NewRideChart(tr)
+	if c.Empty {
+		t.Fatal("chart is empty")
+	}
+	power := c.Lanes[0]
+	if power.HasTarget {
+		t.Error("ride without targets has a target path")
+	}
+	if power.TargetPath != "" {
+		t.Errorf("target path = %q, want empty", power.TargetPath)
+	}
+}
+
+func TestRideChartOmitsTargetWhenAllMissing(t *testing.T) {
+	tr := ride.Trace{
+		TS:      rideTS(3),
+		Power:   []int16{180, 200, 220},
+		TargetW: []int16{ride.MissingInt, ride.MissingInt, ride.MissingInt},
+	}
+	c := NewRideChart(tr)
+	if c.Empty {
+		t.Fatal("chart is empty")
+	}
+	power := c.Lanes[0]
+	if power.HasTarget {
+		t.Error("ride with all-missing targets has a target path")
+	}
+}
+
+func TestRideChartTargetOnlyRide(t *testing.T) {
+	// A ride where only targets were recorded (no actual power sensor).
+	// The power lane should still appear because targets are present.
+	tr := ride.Trace{
+		TS:      rideTS(3),
+		TargetW: []int16{200, 220, 250},
+	}
+	c := NewRideChart(tr)
+	if c.Empty {
+		t.Fatal("chart is empty")
+	}
+	if len(c.Lanes) != 1 {
+		t.Fatalf("lanes = %d, want 1", len(c.Lanes))
+	}
+	power := c.Lanes[0]
+	if power.Key != "power" {
+		t.Fatalf("lane key = %q, want power", power.Key)
+	}
+	if power.HasPath {
+		t.Error("target-only ride has an actual power path")
+	}
+	if !power.HasTarget {
+		t.Error("target-only ride has no target path")
+	}
+	if power.TargetPath == "" {
+		t.Error("target-only ride target path is empty")
+	}
+	if !strings.HasPrefix(power.TargetPath, "M") {
+		t.Errorf("target path does not start with M: %q", power.TargetPath)
+	}
+	// The last-value dot falls back to the target reading.
+	if !power.HasDot {
+		t.Error("target-only ride has no dot")
+	}
+	if !power.DotIsTarget {
+		t.Error("target-only ride dot is not marked as target")
+	}
+	if power.LastText != "250 W" {
+		t.Errorf("last text = %q, want 250 W (from target)", power.LastText)
+	}
+}

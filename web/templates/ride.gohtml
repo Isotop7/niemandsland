@@ -115,9 +115,10 @@
             <text class="live-tick" x="{{$chart.TickX}}" y="{{.LoY}}" text-anchor="end">{{.LoLabel}}</text>
             {{end}}
             <text class="live-lane-name" x="{{$chart.PlotX0}}" y="{{.HeaderY}}">{{.Label}}</text>
-            <text class="live-lane-now" x="{{$chart.PlotX1}}" y="{{.HeaderY}}" text-anchor="end">{{.LastText}}</text>
+            <text class="live-lane-now{{if .DotIsTarget}} is-target{{end}}" x="{{$chart.PlotX1}}" y="{{.HeaderY}}" text-anchor="end">{{.LastText}}</text>
             {{if .HasPath}}<path class="live-line {{.Class}}" d="{{.Path}}"/>{{end}}
-            {{if .HasDot}}<circle class="live-dot {{.Class}}" cx="{{.DotX}}" cy="{{.DotY}}" r="3"/>{{end}}
+            {{if .HasTarget}}<path class="live-line is-target" d="{{.TargetPath}}"/>{{end}}
+            {{if .HasDot}}<circle class="live-dot {{if .DotIsTarget}}is-target{{else}}{{.Class}}{{end}}" cx="{{.DotX}}" cy="{{.DotY}}" r="3"/>{{end}}
           </g>
           {{end}}
         </g>
