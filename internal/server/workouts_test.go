@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"niemandsland/internal/workout"
 )
 
 const zwoSweetSpot = `<workout_file>
@@ -248,4 +250,147 @@ func htmlUnescape(s string) string {
 	s = strings.ReplaceAll(s, "&quot;", `"`)
 	s = strings.ReplaceAll(s, "&amp;", "&")
 	return s
+}
+
+// doJSON sends a JSON request the way the workout builder does.
+func doJSON(t *testing.T, srv *httptest.Server, method, path, body string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := srv.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+const builtWorkout = `{"name":"Built intervals","ftpW":250,"blocks":[{"repeat":3,"steps":[` +
+	`{"name":"On","seconds":180,"target":"watt","from":300,"to":300},` +
+	`{"name":"Off","seconds":120,"target":"watt","from":100,"to":100}]}]}`
+
+// createdWorkout decodes the JSON a build or update endpoint answers with.
+func createdWorkout(t *testing.T, resp *http.Response) map[string]any {
+	t.Helper()
+	var out map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("response is not JSON: %v", err)
+	}
+	return out
+}
+
+func TestWorkoutBuildCreateAndUpdate(t *testing.T) {
+	dir := t.TempDir()
+	srv, _ := newTestAppIn(t, dir)
+
+	// Create: the server assigns the ID and the creation time, even when
+	// the payload carries its own.
+	payload := strings.Replace(builtWorkout, `{"name"`, `{"id":"20260101-120000-aaaa","createdAt":"2020-01-01T00:00:00Z","name"`, 1)
+	resp := doJSON(t, srv, http.MethodPost, "/api/workouts", payload)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create: HTTP %d\n%s", resp.StatusCode, read(t, resp))
+	}
+	created := createdWorkout(t, resp)
+	id, _ := created["id"].(string)
+	if id == "" || id == "20260101-120000-aaaa" {
+		t.Errorf("create kept the payload ID: %v", created["id"])
+	}
+	if created["name"] != "Built intervals" {
+		t.Errorf("create name = %v", created["name"])
+	}
+	if created["createdAt"] == "2020-01-01T00:00:00Z" || created["createdAt"] == nil {
+		t.Errorf("create kept the payload creation time: %v", created["createdAt"])
+	}
+
+	// The library fragment lists the new workout.
+	body := read(t, do(t, srv, http.MethodGet, "/workouts", nil))
+	if !strings.Contains(body, "Built intervals") || !strings.Contains(body, `data-workout-id="`+id+`"`) {
+		t.Errorf("list after create:\n%s", body)
+	}
+
+	// Update: the path ID wins, the name changes and the creation time is
+	// kept from the stored workout.
+	edited := strings.Replace(builtWorkout, "Built intervals", "Edited intervals", 1)
+	edited = strings.Replace(edited, `{"name"`, `{"id":"20260101-120000-bbbb","name"`, 1)
+	resp = doJSON(t, srv, http.MethodPut, "/api/workouts/"+id, edited)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("update: HTTP %d\n%s", resp.StatusCode, read(t, resp))
+	}
+	updated := createdWorkout(t, resp)
+	if updated["id"] != id {
+		t.Errorf("update ID = %v, want the path ID %q", updated["id"], id)
+	}
+	if updated["name"] != "Edited intervals" {
+		t.Errorf("update name = %v", updated["name"])
+	}
+	if updated["createdAt"] != created["createdAt"] {
+		t.Errorf("update moved the creation time: %v → %v", created["createdAt"], updated["createdAt"])
+	}
+	body = read(t, do(t, srv, http.MethodGet, "/workouts", nil))
+	if !strings.Contains(body, "Edited intervals") || strings.Contains(body, "Built intervals") {
+		t.Errorf("list after update:\n%s", body)
+	}
+
+	// A restart reads the edited workout back.
+	restarted, _ := newTestAppIn(t, dir)
+	body = read(t, do(t, restarted, http.MethodGet, "/workouts", nil))
+	if !strings.Contains(body, "Edited intervals") {
+		t.Errorf("list after restart:\n%s", body)
+	}
+
+	// Unknown and malformed IDs are refused.
+	resp = doJSON(t, srv, http.MethodPut, "/api/workouts/20260101-120000-cccc", builtWorkout)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("update of a missing workout: HTTP %d", resp.StatusCode)
+	}
+	read(t, resp)
+	resp = doJSON(t, srv, http.MethodPut, "/api/workouts/..%2F..%2Fsettings.json", builtWorkout)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("update with a bad ID: HTTP %d", resp.StatusCode)
+	}
+	read(t, resp)
+}
+
+func TestWorkoutBuildValidation(t *testing.T) {
+	srv, _ := newTestApp(t)
+
+	for _, c := range []struct {
+		what, method, path, body, want string
+		status                         int
+	}{
+		{"malformed json", http.MethodPost, "/api/workouts", "{not json", "could not be read", http.StatusBadRequest},
+		{"trailing data", http.MethodPost, "/api/workouts", builtWorkout + " x", "could not be read", http.StatusBadRequest},
+		{"no steps", http.MethodPost, "/api/workouts", `{"name":"Empty","blocks":[]}`, "no steps", http.StatusBadRequest},
+		{"zero seconds", http.MethodPost, "/api/workouts", `{"name":"Zero","blocks":[{"repeat":1,"steps":[{"name":"A","seconds":0,"target":"watt","from":100,"to":100}]}]}`, "duration out of range", http.StatusBadRequest},
+		{"bad target", http.MethodPost, "/api/workouts", `{"name":"Bad","blocks":[{"repeat":1,"steps":[{"name":"A","seconds":60,"target":"slope","from":1,"to":1}]}]}`, "unknown target", http.StatusBadRequest},
+		{"watt out of range", http.MethodPost, "/api/workouts", `{"name":"Hard","blocks":[{"repeat":1,"steps":[{"name":"A","seconds":60,"target":"watt","from":5000,"to":5000}]}]}`, "outside 20 to 1000 W", http.StatusBadRequest},
+		{"bad repeat", http.MethodPut, "/api/workouts/20260101-120000-aaaa", `{"name":"Rep","blocks":[{"repeat":0,"steps":[{"name":"A","seconds":60,"target":"watt","from":100,"to":100}]}]}`, "repeat must be between", http.StatusBadRequest},
+	} {
+		resp := doJSON(t, srv, c.method, c.path, c.body)
+		if resp.StatusCode != c.status {
+			t.Errorf("%s: HTTP %d, want %d", c.what, resp.StatusCode, c.status)
+		}
+		body := read(t, resp)
+		if !strings.Contains(body, c.want) {
+			t.Errorf("%s: want %q in:\n%s", c.what, c.want, body)
+		}
+	}
+
+	// An oversized body is refused like an oversized upload.
+	resp := doJSON(t, srv, http.MethodPost, "/api/workouts", `{"name":"`+strings.Repeat("x", workout.MaxZwoBytes)+`"}`)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("oversized body: HTTP %d", resp.StatusCode)
+	}
+	if body := read(t, resp); !strings.Contains(body, "larger than 256 kB") {
+		t.Errorf("oversized body message:\n%s", body)
+	}
+
+	// Nothing was stored by any of the refused requests.
+	body := read(t, do(t, srv, http.MethodGet, "/workouts", nil))
+	if strings.Contains(body, "data-workout-id") {
+		t.Errorf("a refused workout was stored:\n%s", body)
+	}
 }

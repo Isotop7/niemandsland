@@ -1257,7 +1257,13 @@ async function run() {
   check(liveBefore.paths >= 4 && liveBefore.d.length > 10, 'live lanes carry drawn paths');
   check(/\d W/.test(liveBefore.now) && liveBefore.now.indexOf(liveBefore.top) >= 0, 'the power lane shows the live watts: ' + liveBefore.now);
   await page.waitForFunction(function (n) { return window.Ride.getState().samples > n; }, liveBefore.samples, { timeout: 5000 });
-  await page.waitForTimeout(150);
+  // The path redraws on the next 250 ms state read after the sample lands,
+  // not synchronously; wait for the redraw itself instead of a fixed sleep,
+  // which raced the render cadence and failed at random.
+  await page.waitForFunction(function (d) {
+    const el = document.querySelector('#live-chart .live-line');
+    return el && el.getAttribute('d') !== d;
+  }, liveBefore.d, { timeout: 5000 });
   const liveAfter = await page.evaluate(function () {
     return {
       d: document.querySelector('#live-chart .live-line').getAttribute('d'),
@@ -1684,6 +1690,122 @@ async function run() {
   check(workoutTail.length === 3 && workoutTail[0].op === 0x11 && workoutTail[0].grade === 0 && workoutTail[1].op === 0x08 && workoutTail[2].op === 0x01,
     'a workout that ends by itself resets the bike: ' + JSON.stringify(workoutTail));
   await closeSheets(page);
+
+  console.log('== workout builder');
+  // The library is empty in this run; the builder creates its first entry.
+  await page.click('#tab-free');
+  await page.click('#workout-new');
+  check(await page.locator('#workout-modal').isVisible(), 'New workout opens the builder');
+  check(await page.locator('#workout-modal-title').textContent() === 'New workout', 'the builder title says New workout');
+  check(await page.locator('#workout-builder-blocks [data-block]').count() === 1
+    && await page.locator('#workout-builder-blocks [data-step]').count() === 1,
+  'a new workout starts with one block and one step');
+  // A name is required before anything is stored.
+  await page.click('#workout-builder-save');
+  check(await page.locator('#workout-builder-error').isVisible(), 'saving without a name shows the error');
+  check(await page.locator('#workout-modal').isVisible(), 'the builder stays open on a validation error');
+  // 3 x (1 min at 200 W + 30 s at 100 W).
+  await page.fill('#workout-builder-name', 'Built intervals');
+  const builtBlock = page.locator('#workout-builder-blocks [data-block]').first();
+  await builtBlock.locator('[data-field="repeat"]').fill('3');
+  const builtOn = builtBlock.locator('[data-step]').first();
+  await builtOn.locator('[data-field="name"]').fill('On');
+  await builtOn.locator('[data-field="seconds"]').fill('60');
+  await builtOn.locator('[data-field="from"]').fill('200');
+  await builtBlock.locator('[data-action="workout-step-add"]').click();
+  const builtOff = builtBlock.locator('[data-step]').nth(1);
+  await builtOff.locator('[data-field="name"]').fill('Off');
+  await builtOff.locator('[data-field="seconds"]').fill('30');
+  await builtOff.locator('[data-field="from"]').fill('100');
+  check(/Workout · 4:30 · 6 steps/.test(await page.locator('#workout-builder-total').textContent()),
+    'the preview totals the built workout: ' + await page.locator('#workout-builder-total').textContent());
+  check(await page.locator('#workout-builder-error').isHidden(), 'the error clears once the draft is valid');
+  // % FTP needs the FTP setting, which this run has not set.
+  await builtOff.locator('[data-field="target"]').selectOption('percent');
+  await page.click('#workout-builder-save');
+  check(/FTP/.test(await page.locator('#workout-builder-error-text').textContent()),
+    'percent targets without an FTP are refused: ' + await page.locator('#workout-builder-error-text').textContent());
+  await builtOff.locator('[data-field="target"]').selectOption('watt');
+  // A ramp step keeps its end target through save and edit.
+  await builtOff.locator('[data-action="workout-step-ramp"]').click();
+  check(await builtOff.locator('[data-field="ramp"]').getAttribute('aria-pressed') === 'true', 'the ramp toggle presses');
+  check(await builtOff.locator('[data-field="to"]').isVisible(), 'the ramp reveals the end target');
+  await builtOff.locator('[data-field="to"]').fill('50');
+  await layoutAudit(page, 'workout builder');
+  await page.click('#workout-builder-save');
+  await page.waitForSelector('#workout-modal', { state: 'hidden' });
+  await page.waitForFunction(function () {
+    const el = document.querySelector('#workouts-list .workout-item-name');
+    return el && el.textContent === 'Built intervals';
+  });
+  check(await page.locator('#workouts-list .workout-item').count() === 1, 'the create stored exactly one workout');
+  const builtMeta = await page.locator('#workouts-list [data-workout-row]', { hasText: 'Built intervals' })
+    .locator('.workout-item-meta').textContent();
+  check(/4:30/.test(builtMeta) && /6 steps/.test(builtMeta) && /peak 200 W/.test(builtMeta),
+    'the library row describes the built workout: ' + builtMeta);
+  // Edit keeps the ID and brings the steps back.
+  await page.locator('#workouts-list [data-workout-row]', { hasText: 'Built intervals' }).locator('.workout-edit').click();
+  check(await page.locator('#workout-modal-title').textContent() === 'Edit workout', 'Edit opens the builder with its own title');
+  check(await page.inputValue('#workout-builder-name') === 'Built intervals', 'the edit fills the name');
+  const editBlock = page.locator('#workout-builder-blocks [data-block]').first();
+  check(await editBlock.locator('[data-field="repeat"]').inputValue() === '3'
+    && await editBlock.locator('[data-step]').count() === 2
+    && await editBlock.locator('[data-step]').first().locator('[data-field="from"]').inputValue() === '200',
+  'the edit brings the blocks and steps back');
+  const editOff = editBlock.locator('[data-step]').nth(1);
+  check(await editOff.locator('[data-field="ramp"]').getAttribute('aria-pressed') === 'true'
+    && await editOff.locator('[data-field="to"]').inputValue() === '50',
+  'the edit brings the ramp and its end target back');
+  await page.fill('#workout-builder-name', 'Built edited');
+  await page.click('#workout-builder-save');
+  await page.waitForSelector('#workout-modal', { state: 'hidden' });
+  await page.waitForFunction(function () {
+    const el = document.querySelector('#workouts-list .workout-item-name');
+    return el && el.textContent === 'Built edited';
+  });
+  check(await page.locator('#workouts-list .workout-item').count() === 1, 'the edit renames instead of duplicating');
+  // Escape closes the builder without saving.
+  await page.click('#workout-new');
+  await page.keyboard.press('Escape');
+  check(await page.locator('#workout-modal').isHidden(), 'Escape closes the builder');
+  // The built workout rides like an imported one: pick it and start.
+  await page.click('#workouts-list [data-action="pick-workout"]');
+  check(await page.getAttribute('#workouts-list [data-action="pick-workout"]', 'aria-pressed') === 'true', 'the built workout can be picked');
+  check(/Workout · 4:30 · 6 steps/.test(await page.locator('#profile-total').textContent()),
+    'the strip shows the built workout: ' + await page.locator('#profile-total').textContent());
+  await page.click('#btn-start');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'running'; });
+  await page.waitForTimeout(2500);
+  const builtRide = await page.evaluate(function () {
+    const s = window.Ride.getState();
+    return {
+      target: s.workout && s.workout.target,
+      ergTarget: s.ergTarget,
+      line: document.querySelector('#profile-line').textContent,
+    };
+  });
+  check(builtRide.target === 'watt' && builtRide.ergTarget === 200, 'the built workout drives ERG at 200 W: ' + JSON.stringify(builtRide));
+  check(/^On · 200 W · \d+:\d\d left/.test(builtRide.line), 'the cockpit line names the built step: ' + builtRide.line);
+  const builtTargetW = await page.evaluate(function () {
+    const tagged = window.Ride.getSamples().filter(function (s) { return s.targetW != null; });
+    return tagged.length ? tagged[tagged.length - 1].targetW : null;
+  });
+  check(builtTargetW === 200, 'the built workout records targetW in samples: ' + builtTargetW);
+  // Finish and discard, so the later sections find a clean idle desk.
+  await page.click('#btn-finish');
+  await openSummary(page, 'Ride finished');
+  await page.click('#ride-summary-discard');
+  await page.waitForTimeout(500);
+  await page.click('#ride-summary-discard');
+  await page.waitForFunction(function () { return document.body.dataset.ride === 'idle'; });
+  if (await page.getAttribute('#workouts-list [data-action="pick-workout"]', 'aria-pressed') === 'true') {
+    await page.click('#workouts-list [data-action="pick-workout"]');
+  }
+  check(await page.getAttribute('#workouts-list [data-action="pick-workout"]', 'aria-pressed') === 'false', 'the builder leaves nothing picked');
+  // The discard toast must expire before the settings section counts toasts.
+  await page.waitForFunction(function () {
+    return document.querySelectorAll('#toasts .toast').length === 0;
+  }, null, { timeout: 15000 });
 
   console.log('== settings');
   await page.click('[data-action="open-settings"]');

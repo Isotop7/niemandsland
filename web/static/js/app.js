@@ -1087,11 +1087,320 @@
   function setWorkoutIdle(editable) {
     $$('[data-action="pick-workout"]').forEach(function (button) { button.disabled = !editable; });
     $$('.workout-delete').forEach(function (button) { button.disabled = !editable; });
+    $$('.workout-edit').forEach(function (button) { button.disabled = !editable; });
     const importButton = $('#workout-import');
     if (importButton) importButton.disabled = !editable;
     const file = $('#workout-file');
     if (file) file.disabled = !editable;
+    const newButton = $('#workout-new');
+    if (newButton) newButton.disabled = !editable;
   }
+
+  // --- workout builder -----------------------------------------------------
+
+  // The modal builds the same workout JSON the .zwo import stores, so the
+  // library, the runner and the ride engine need no changes. The rows live
+  // in the DOM; WORKOUTS.builder validates and resolves them for the
+  // preview and the save, and the server validates once more.
+  const workoutModal = $('#workout-modal');
+  const builderName = $('#workout-builder-name');
+  const builderBlocks = $('#workout-builder-blocks');
+  const builderError = $('#workout-builder-error');
+  const builderErrorText = $('#workout-builder-error-text');
+  const builderSave = $('#workout-builder-save');
+  const builderPreview = $('#workout-builder-preview');
+  const builderStrip = $('#workout-builder-strip');
+  const builderTotal = $('#workout-builder-total');
+  const builderBlockTpl = $('#workout-builder-block-tpl');
+  const builderStepTpl = $('#workout-builder-step-tpl');
+  let builderOpener = null;
+  let builderEditID = null;
+  let builderKeepFTPW = 0;
+  let builderErrorShown = false;
+
+  function showBuilderError(message) {
+    builderErrorText.textContent = message;
+    builderError.hidden = false;
+    builderErrorShown = true;
+  }
+
+  function hideBuilderError() {
+    builderError.hidden = true;
+    builderErrorText.textContent = '';
+    builderErrorShown = false;
+  }
+
+  function builderStepRow(step) {
+    const node = builderStepTpl.content.firstElementChild.cloneNode(true);
+    if (step) {
+      $('[data-field="name"]', node).value = step.name;
+      $('[data-field="seconds"]', node).value = String(step.seconds);
+      $('[data-field="target"]', node).value = step.target;
+      $('[data-field="from"]', node).value = String(step.from);
+      $('[data-field="ramp"]', node).setAttribute('aria-pressed', step.ramp ? 'true' : 'false');
+      const to = $('[data-field="to"]', node);
+      to.value = String(step.to);
+      to.hidden = !step.ramp;
+    }
+    return node;
+  }
+
+  function addBuilderBlock(block) {
+    const node = builderBlockTpl.content.firstElementChild.cloneNode(true);
+    const steps = $('[data-steps]', node);
+    const list = block && block.steps && block.steps.length ? block.steps : [null];
+    list.forEach(function (step) { steps.appendChild(builderStepRow(step)); });
+    if (block) $('[data-field="repeat"]', node).value = String(block.repeat || 1);
+    builderBlocks.appendChild(node);
+    renumberBuilder();
+    return node;
+  }
+
+  // Block and step numbers follow the DOM order; the edge move buttons
+  // disable so a row cannot move out of its list.
+  function renumberBuilder() {
+    const blocks = $$('[data-block]', builderBlocks);
+    blocks.forEach(function (block, i) {
+      $('[data-block-title]', block).textContent = 'Block ' + (i + 1);
+      $('[data-action="workout-block-up"]', block).disabled = i === 0;
+      $('[data-action="workout-block-down"]', block).disabled = i === blocks.length - 1;
+      const steps = $$('[data-step]', block);
+      steps.forEach(function (step, j) {
+        $('[data-action="workout-step-up"]', step).disabled = j === 0;
+        $('[data-action="workout-step-down"]', step).disabled = j === steps.length - 1;
+      });
+    });
+  }
+
+  function readBuilder() {
+    const blocks = $$('[data-block]', builderBlocks).map(function (block) {
+      return {
+        repeat: Number($('[data-field="repeat"]', block).value),
+        steps: $$('[data-step]', block).map(function (row) {
+          const ramp = $('[data-field="ramp"]', row).getAttribute('aria-pressed') === 'true';
+          return {
+            name: $('[data-field="name"]', row).value,
+            seconds: Number($('[data-field="seconds"]', row).value),
+            target: $('[data-field="target"]', row).value,
+            from: $('[data-field="from"]', row).value,
+            to: ramp ? $('[data-field="to"]', row).value : '',
+          };
+        }),
+      };
+    });
+    return { name: builderName.value, blocks: blocks };
+  }
+
+  function buildDraft() {
+    const rows = readBuilder();
+    return WORKOUTS.builder(rows.name, rows.blocks, { ftpW: ftpW, keepFTPW: builderKeepFTPW });
+  }
+
+  // The preview follows every edit; the error box only speaks after a save
+  // attempt, so typing a name is not scolded mid-word.
+  function updateBuilderPreview() {
+    const res = buildDraft();
+    if (res.error) {
+      builderPreview.hidden = true;
+      if (builderErrorShown) showBuilderError(res.error);
+      return;
+    }
+    if (builderErrorShown) hideBuilderError();
+    const profile = WORKOUTS.build(res.workout);
+    builderPreview.hidden = !profile;
+    if (!profile) return;
+    buildStrip(profile, builderStrip);
+    const steps = profile.segments.length;
+    builderTotal.textContent = 'Workout · ' + SIM.formatDuration(profile.total * 1000)
+      + ' · ' + steps + (steps === 1 ? ' step' : ' steps');
+  }
+
+  function openWorkoutBuilder(id) {
+    if (Ride.getState().status !== 'idle' || !workoutModal.hidden) return;
+    // One dialog at a time; while another owns the screen its trigger is
+    // inert anyway.
+    if (!summaryModal.hidden || !trainerModal.hidden || !modal.hidden || !helpModal.hidden) return;
+    builderEditID = id || null;
+    builderKeepFTPW = 0;
+    builderName.value = '';
+    builderBlocks.replaceChildren();
+    hideBuilderError();
+    let title = 'New workout';
+    if (id) {
+      const button = $('#workouts-list [data-action="pick-workout"][data-workout-id="' + id + '"]');
+      let raw;
+      try {
+        raw = JSON.parse((button && button.dataset.workout) || 'null');
+      } catch (err) {
+        raw = null;
+      }
+      if (!raw) {
+        toast('The workout data could not be read.', 'danger');
+        return;
+      }
+      title = 'Edit workout';
+      builderName.value = raw.name || '';
+      builderKeepFTPW = Number(raw.ftpW) || 0;
+      WORKOUTS.rows(raw).forEach(function (block) { addBuilderBlock(block); });
+    }
+    if (!builderBlocks.children.length) addBuilderBlock(null);
+    $('#workout-modal-title').textContent = title;
+    builderOpener = document.activeElement;
+    setDevices(false, false);
+    closeSuggestions();
+    workoutModal.hidden = false;
+    workoutModal.classList.add('is-active');
+    pageShell.forEach(function (el) { el.inert = true; });
+    updateBuilderPreview();
+    builderName.focus();
+  }
+
+  function closeWorkoutBuilder() {
+    if (workoutModal.hidden) return;
+    workoutModal.hidden = true;
+    workoutModal.classList.remove('is-active');
+    pageShell.forEach(function (el) { el.inert = false; });
+    // The opener may have been swapped away by the list refresh after a
+    // save; walk to a stable control instead of dropping focus to <body>.
+    const candidates = [builderOpener, $('#workout-new'), $('[data-action="open-settings"]')];
+    let target = null;
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (el && el.isConnected && !el.disabled && !el.hidden && typeof el.focus === 'function') {
+        target = el;
+        break;
+      }
+    }
+    builderOpener = null;
+    if (target) target.focus();
+  }
+
+  function saveWorkoutBuilder() {
+    // The click path cannot re-fire while the button is disabled, but the
+    // Enter handler calls this directly; one save in flight at a time.
+    if (builderSave.disabled) return;
+    const res = buildDraft();
+    if (res.error) {
+      showBuilderError(res.error);
+      return;
+    }
+    const workout = res.workout;
+    if (builderEditID) workout.id = builderEditID;
+    builderSave.disabled = true;
+    fetch(builderEditID ? '/api/workouts/' + encodeURIComponent(builderEditID) : '/api/workouts', {
+      method: builderEditID ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(workout),
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (body) {
+        if (!resp.ok) throw new Error(body.error || 'The workout could not be saved.');
+        return body;
+      });
+    }).then(function (saved) {
+      closeWorkoutBuilder();
+      toast('Saved as ' + (saved.name || workout.name) + '.');
+      // The list fragment carries the new row and its pick button.
+      window.htmx.ajax('GET', '/workouts', { target: '#workouts-list', swap: 'outerHTML' });
+      // An edit of the chosen workout must not leave the engine riding the
+      // old steps.
+      if (workoutSource && saved.id && workoutSource.id === saved.id && Ride.getState().status === 'idle') {
+        workoutSource = saved;
+        Ride.setWorkout(saved);
+        renderPreview(WORKOUTS.build(saved));
+        syncWorkoutButtons();
+      }
+    }).catch(function (err) {
+      showBuilderError(err && err.message ? err.message : 'The workout could not be saved.');
+    }).finally(function () {
+      builderSave.disabled = false;
+    });
+  }
+
+  builderSave.addEventListener('click', saveWorkoutBuilder);
+  workoutModal.addEventListener('keydown', trapTab);
+
+  // Enter in the name box saves the workout, like the favourites name box.
+  builderName.addEventListener('keydown', function (event) {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    saveWorkoutBuilder();
+  });
+
+  // Typing and target changes repaint the preview.
+  workoutModal.addEventListener('input', function () {
+    updateBuilderPreview();
+  });
+
+  // Delegated: the library list is swapped by htmx, so its edit buttons
+  // come and go, and the modal rows are clones that change often.
+  document.addEventListener('click', function (event) {
+    const trigger = event.target.closest ? event.target.closest('[data-action]') : null;
+    if (!trigger) return;
+    const action = trigger.dataset.action;
+    if (action === 'new-workout') {
+      openWorkoutBuilder(null);
+      return;
+    }
+    if (action === 'edit-workout') {
+      openWorkoutBuilder(trigger.dataset.workoutId);
+      return;
+    }
+    if (action === 'close-workout-builder') {
+      closeWorkoutBuilder();
+      return;
+    }
+    if (action.indexOf('workout-') !== 0 || !workoutModal.contains(trigger)) return;
+    const block = trigger.closest('[data-block]');
+    const step = trigger.closest('[data-step]');
+    switch (action) {
+      case 'workout-add-block':
+        addBuilderBlock(null);
+        break;
+      case 'workout-block-del':
+        if (block) block.remove();
+        break;
+      case 'workout-block-up':
+        if (block && block.previousElementSibling) {
+          builderBlocks.insertBefore(block, block.previousElementSibling);
+        }
+        break;
+      case 'workout-block-down':
+        if (block && block.nextElementSibling) {
+          builderBlocks.insertBefore(block.nextElementSibling, block);
+        }
+        break;
+      case 'workout-step-add':
+        if (block) $('[data-steps]', block).appendChild(builderStepRow(null));
+        break;
+      case 'workout-step-ramp':
+        if (step) {
+          const ramp = $('[data-field="ramp"]', step);
+          const on = ramp.getAttribute('aria-pressed') !== 'true';
+          ramp.setAttribute('aria-pressed', on ? 'true' : 'false');
+          const to = $('[data-field="to"]', step);
+          to.hidden = !on;
+          if (on && !to.value) to.value = $('[data-field="from"]', step).value;
+        }
+        break;
+      case 'workout-step-del':
+        if (step) step.remove();
+        break;
+      case 'workout-step-up':
+        if (step && step.previousElementSibling) {
+          step.parentNode.insertBefore(step, step.previousElementSibling);
+        }
+        break;
+      case 'workout-step-down':
+        if (step && step.nextElementSibling) {
+          step.parentNode.insertBefore(step.nextElementSibling, step);
+        }
+        break;
+      default:
+        return;
+    }
+    renumberBuilder();
+    updateBuilderPreview();
+  });
 
   // A time step that gives the axis about five labels.
   function timeStep(total) {
@@ -1104,13 +1413,16 @@
 
   // The preview strip takes the current programme: a profile (grade) or a
   // library workout (target). Either is drawn from the same segment list.
-  function buildStrip(profile) {
+  // A target draws into another SVG (the workout builder) without touching
+  // the ride cursor state.
+  function buildStrip(profile, target) {
+    const el = target || strip;
     const H = 120;
     const pad = 6;
     const total = profile.total > 0 ? profile.total : 1;
     const cap = profile.isWorkout ? 1 : (maxGrade > 0 ? maxGrade : 1);
     const frag = document.createDocumentFragment();
-    stripSegs = [];
+    const segs = [];
     profile.segments.forEach(function (seg, i) {
       const x = profile.starts[i] / total * 1000;
       const w = Math.max(seg.seconds / total * 1000, 1);
@@ -1123,7 +1435,7 @@
       rect.setAttribute('height', h.toFixed(1));
       rect.setAttribute('class', 'strip-seg' + (profile.isWorkout ? ' is-workout' : ''));
       frag.appendChild(rect);
-      stripSegs.push(rect);
+      segs.push(rect);
     });
     // Minute guides through the blocks, so the widths read as time.
     const step = timeStep(total);
@@ -1137,8 +1449,11 @@
       line.setAttribute('class', 'strip-tick');
       frag.appendChild(line);
     }
-    strip.replaceChildren(frag);
-    stripIndex = -1;
+    el.replaceChildren(frag);
+    if (!target) {
+      stripSegs = segs;
+      stripIndex = -1;
+    }
   }
 
   function buildAxis(profile) {
@@ -2185,6 +2500,7 @@
   function openSettings() {
     // The ride summary owns the screen while it is open.
     if (summaryModal && !summaryModal.hidden) return;
+    if (!workoutModal.hidden) return;
     // The dialog covers the popover; leaving the popover open behind it would
     // add a layer to close after Settings.
     setDevices(false, false);
@@ -2284,6 +2600,11 @@
     if (!helpModal.hidden) {
       event.preventDefault();
       closeShortcuts();
+      return;
+    }
+    if (!workoutModal.hidden) {
+      event.preventDefault();
+      closeWorkoutBuilder();
       return;
     }
     // A place list or dialog sits above a desk sheet; close that first.
@@ -2792,6 +3113,7 @@
 
   function openTrainerDetails() {
     if (summaryModal && !summaryModal.hidden) return;
+    if (!workoutModal.hidden) return;
     // The popover closes under the dialog; focus returns to the Devices
     // button, which stays visible, not to a row inside the hidden panel.
     trainerOpener = devicesMenu.contains(document.activeElement) ? devicesToggle : document.activeElement;
@@ -2832,9 +3154,10 @@
 
   function openShortcuts() {
     if (!helpModal.hidden) return;
-    // One dialog at a time: the summary, the trainer details and Settings
-    // own the screen first; while they are open the trigger is inert anyway.
-    if (!summaryModal.hidden || !trainerModal.hidden || !modal.hidden) return;
+    // One dialog at a time: the summary, the trainer details, Settings and
+    // the workout builder own the screen first; while they are open the
+    // trigger is inert anyway.
+    if (!summaryModal.hidden || !trainerModal.hidden || !modal.hidden || !workoutModal.hidden) return;
     helpOpener = document.activeElement;
     setDevices(false, false);
     if (rideToolsOpen()) setRideTools(false, false);
@@ -2889,6 +3212,7 @@
     if (!modal.hidden) return true;
     if (!trainerModal.hidden) return true;
     if (!helpModal.hidden) return true;
+    if (!workoutModal.hidden) return true;
     return !!(summaryModal && !summaryModal.hidden);
   }
 

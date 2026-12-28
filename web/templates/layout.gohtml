@@ -230,6 +230,84 @@
     </div>
   </div>
 
+  <div id="workout-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="workout-modal-title" hidden>
+    <div class="modal-background" data-action="close-workout-builder"></div>
+    <div class="modal-card workout-builder-card" role="document" tabindex="-1">
+      <header class="modal-card-head">
+        <h2 class="modal-card-title" id="workout-modal-title">New workout</h2>
+        <button type="button" class="button is-small" data-action="close-workout-builder" aria-label="Close workout builder">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+        </button>
+      </header>
+      <section class="modal-card-body">
+        <div class="notice is-danger" id="workout-builder-error" role="alert" hidden>
+          <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+          <p id="workout-builder-error-text"></p>
+        </div>
+        <div class="field">
+          <label class="label" for="workout-builder-name">Name</label>
+          <input class="input" id="workout-builder-name" type="text" maxlength="100"
+                 placeholder="Morning intervals" autocomplete="off">
+        </div>
+        <div class="workout-builder-blocks" id="workout-builder-blocks"></div>
+        <button type="button" class="button is-small" data-action="workout-add-block">
+          <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg><span>Add block</span>
+        </button>
+        <div class="profile-preview" id="workout-builder-preview" hidden>
+          <svg id="workout-builder-strip" class="profile-strip" viewBox="0 0 1000 120" preserveAspectRatio="none"
+               role="img" aria-label="Workout target over time"></svg>
+          <p class="hint" id="workout-builder-total">–</p>
+        </div>
+      </section>
+      <footer class="modal-card-foot">
+        <button type="button" class="button is-primary" id="workout-builder-save">Save workout</button>
+        <button type="button" class="button" data-action="close-workout-builder">Cancel</button>
+      </footer>
+    </div>
+  </div>
+
+  <template id="workout-builder-block-tpl">
+    <div class="builder-block" data-block>
+      <div class="builder-block-head">
+        <span class="builder-block-title" data-block-title>Block</span>
+        <label class="builder-repeat">Repeat
+          <input class="input is-small" type="number" data-field="repeat" min="1" max="100" step="1" value="1">
+        </label>
+        <button type="button" class="icon-button" data-action="workout-block-up" aria-label="Move block up" title="Move block up">↑</button>
+        <button type="button" class="icon-button" data-action="workout-block-down" aria-label="Move block down" title="Move block down">↓</button>
+        <button type="button" class="icon-button" data-action="workout-block-del" aria-label="Delete block" title="Delete block">
+          <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
+        </button>
+      </div>
+      <div class="builder-steps" data-steps></div>
+      <button type="button" class="button is-small" data-action="workout-step-add">Add step</button>
+    </div>
+  </template>
+  <template id="workout-builder-step-tpl">
+    <div class="builder-step" data-step>
+      <input class="input is-small builder-step-name" type="text" data-field="name" maxlength="100"
+             placeholder="Name" aria-label="Step name" autocomplete="off">
+      <input class="input is-small builder-step-seconds" type="number" data-field="seconds"
+             min="1" max="43200" step="1" value="60" aria-label="Duration in seconds">
+      <select class="input is-small builder-step-target" data-field="target" aria-label="Target type">
+        <option value="watt">W</option>
+        <option value="percent">% FTP</option>
+        <option value="grade">Grade %</option>
+      </select>
+      <input class="input is-small builder-step-from" type="number" data-field="from"
+             step="any" value="100" aria-label="Target start">
+      <button type="button" class="button is-small builder-ramp" data-action="workout-step-ramp"
+              data-field="ramp" aria-pressed="false">Ramp</button>
+      <input class="input is-small builder-step-to" type="number" data-field="to"
+             step="any" value="100" aria-label="Target end" hidden>
+      <button type="button" class="icon-button" data-action="workout-step-up" aria-label="Move step up" title="Move step up">↑</button>
+      <button type="button" class="icon-button" data-action="workout-step-down" aria-label="Move step down" title="Move step down">↓</button>
+      <button type="button" class="icon-button" data-action="workout-step-del" aria-label="Delete step" title="Delete step">
+        <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
+      </button>
+    </div>
+  </template>
+
   <div id="shortcuts-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" hidden>
     <div class="modal-background" data-action="close-shortcuts"></div>
     <div class="modal-card" role="document" tabindex="-1">

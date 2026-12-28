@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"niemandsland/internal/fsutil"
 	"niemandsland/internal/workout"
@@ -149,6 +151,84 @@ func (s *Server) handleWorkoutCreate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.renderWorkouts(w, s.workoutsList("Saved as "+parsed.Name+".", ""))
+}
+
+// decodeWorkoutJSON reads a workout JSON payload with the same body cap as
+// the .zwo upload. It answers the error itself and returns false when the
+// payload could not be read.
+func decodeWorkoutJSON(w http.ResponseWriter, r *http.Request, out *workout.Workout) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, workout.MaxZwoBytes)
+	dec := json.NewDecoder(r.Body)
+	if err := dec.Decode(out); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeJSONError(w, http.StatusBadRequest, "The workout is larger than 256 kB.")
+		} else {
+			writeJSONError(w, http.StatusBadRequest, "The workout data could not be read.")
+		}
+		return false
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		writeJSONError(w, http.StatusBadRequest, "The workout data could not be read.")
+		return false
+	}
+	return true
+}
+
+// handleWorkoutBuild stores a workout created in the app's builder. The
+// browser resolves % FTP targets against the settings before sending, so
+// the payload is a plain workout and Validate applies the same rules as
+// the .zwo parser. The server assigns the ID and the creation time.
+func (s *Server) handleWorkoutBuild(w http.ResponseWriter, r *http.Request) {
+	var in workout.Workout
+	if !decodeWorkoutJSON(w, r, &in) {
+		return
+	}
+	in.ID = ""
+	in.CreatedAt = time.Time{}
+	if err := in.Validate(); err != nil {
+		writeJSONError(w, http.StatusBadRequest, sentence(err.Error()))
+		return
+	}
+	if err := s.workouts.Save(&in); err != nil {
+		if fsutil.Installed(err) {
+			s.log.Printf("save workout: installed without durable sync: %v", err)
+		} else {
+			s.log.Printf("save workout: %v", err)
+			writeJSONError(w, http.StatusInternalServerError, "The workout could not be saved.")
+			return
+		}
+	}
+	writeJSON(w, http.StatusCreated, &in)
+}
+
+// handleWorkoutUpdate replaces a stored workout with the builder's
+// payload. The path ID wins over any ID in the body; the store keeps the
+// original creation time.
+func (s *Server) handleWorkoutUpdate(w http.ResponseWriter, r *http.Request) {
+	var in workout.Workout
+	if !decodeWorkoutJSON(w, r, &in) {
+		return
+	}
+	in.ID = r.PathValue("id")
+	if err := in.Validate(); err != nil {
+		writeJSONError(w, http.StatusBadRequest, sentence(err.Error()))
+		return
+	}
+	if err := s.workouts.Update(&in); err != nil {
+		if errors.Is(err, workout.ErrNotFound) {
+			writeJSONError(w, http.StatusNotFound, "That workout no longer exists.")
+			return
+		}
+		if fsutil.Installed(err) {
+			s.log.Printf("update workout: installed without durable sync: %v", err)
+		} else {
+			s.log.Printf("update workout: %v", err)
+			writeJSONError(w, http.StatusInternalServerError, "The workout could not be saved.")
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, &in)
 }
 
 func (s *Server) handleWorkoutDelete(w http.ResponseWriter, r *http.Request) {

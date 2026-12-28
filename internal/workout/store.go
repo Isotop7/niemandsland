@@ -168,6 +168,43 @@ func (s *Store) Import(w *Workout) error {
 	return writeFile(s.path(w.ID), data)
 }
 
+// Update replaces a stored workout with w. The ID must name an existing
+// workout, and the stored CreatedAt is kept so an edit does not move the
+// workout in the library order. An *fsutil.UnsyncedError means the workout
+// was installed.
+func (s *Store) Update(w *Workout) error {
+	if !fsutil.ValidID(w.ID) {
+		return ErrNotFound
+	}
+	if err := w.Validate(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path := s.path(w.ID)
+	//nolint:gosec // the ID passed ValidID above, so the path stays in the store directory.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ErrNotFound
+		}
+		return fmt.Errorf("read workout: %w", err)
+	}
+	var stored Workout
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		return fmt.Errorf("%w: %w", ErrCorrupt, err)
+	}
+	if stored.ID != w.ID {
+		return fmt.Errorf("%w: workout %s has mismatched ID %q", ErrCorrupt, w.ID, stored.ID)
+	}
+	w.CreatedAt = stored.CreatedAt
+	data, err := json.Marshal(w)
+	if err != nil {
+		return fmt.Errorf("encode workout: %w", err)
+	}
+	return writeFile(path, data)
+}
+
 // Get loads a workout by ID.
 func (s *Store) Get(id string) (*Workout, error) {
 	if !fsutil.ValidID(id) {
