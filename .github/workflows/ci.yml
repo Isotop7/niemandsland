@@ -88,13 +88,6 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # The Playwright image ships the browsers and their system dependencies,
-    # so no install step is needed. The tag must match the playwright version
-    # in package.json; PLAYWRIGHT_BROWSERS_PATH points the local playwright at
-    # the image's browsers. The image has no C compiler, so the build runs
-    # with CGO_ENABLED=0 like the release assets, and -buildvcs=false because
-    # the container's git cannot stamp this repository (the app version comes
-    # from internal/version/version.go, not from VCS info).
     container:
       image: mcr.microsoft.com/playwright:v1.66.0-noble
       env:
