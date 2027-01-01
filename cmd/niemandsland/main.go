@@ -69,6 +69,8 @@ func main() {
 		Logger:              logger,
 		AllowedHosts:        opts.AllowedHosts,
 		AllowPrivateBRouter: opts.AllowPrivateBRouter,
+		AllowPrivateDreeve:  opts.AllowPrivateDreeve,
+		DreeveAPIKey:        opts.DreeveAPIKey,
 		Demo:                opts.Demo,
 		BLE:                 opts.BLE,
 		BLEAdapter:          opts.BLEAdapter,
@@ -119,10 +121,10 @@ func main() {
 
 // logOptions dumps the resolved startup options.
 func logOptions(logger *log.Logger, opts cli.Options) {
-	// Never log the token itself, only whether authentication is on.
-	logger.Printf("config: addr=%q data=%q photon=%q cert=%q key=%q cert-info=%t allowed-hosts=%q allow-private-brouter=%t demo=%t ble=%q ble-adapter=%q auth=%t",
+	// Never log the token or the Dreeve key itself, only whether they are set.
+	logger.Printf("config: addr=%q data=%q photon=%q cert=%q key=%q cert-info=%t allowed-hosts=%q allow-private-brouter=%t allow-private-dreeve=%t dreeve-key=%t demo=%t ble=%q ble-adapter=%q auth=%t",
 		opts.Addr, opts.DataDir, opts.PhotonURL, opts.CertFile, opts.KeyFile, opts.CertInfo,
-		strings.Join(opts.AllowedHosts, ","), opts.AllowPrivateBRouter, opts.Demo, opts.BLE, opts.BLEAdapter, opts.AuthToken != "")
+		strings.Join(opts.AllowedHosts, ","), opts.AllowPrivateBRouter, opts.AllowPrivateDreeve, opts.DreeveAPIKey != "", opts.Demo, opts.BLE, opts.BLEAdapter, opts.AuthToken != "")
 }
 
 // logSettings dumps the stored rider settings. A read error is logged and the

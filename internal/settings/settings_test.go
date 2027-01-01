@@ -150,3 +150,149 @@ func TestStore(t *testing.T) {
 		t.Errorf("filled-in settings invalid: %v", err)
 	}
 }
+
+func TestDreeveSettings(t *testing.T) {
+	// Defaults: Dreeve off with empty URL.
+	d := Defaults()
+	if d.DreeveURL != "" || d.DreeveUpload != DreeveUploadOff {
+		t.Errorf("defaults: DreeveURL=%q DreeveUpload=%q", d.DreeveURL, d.DreeveUpload)
+	}
+
+	// Valid modes.
+	for _, mode := range []string{DreeveUploadOff, DreeveUploadOnDemand, DreeveUploadAuto} {
+		if !ValidDreeveUpload(mode) {
+			t.Errorf("ValidDreeveUpload(%q) = false", mode)
+		}
+	}
+	if ValidDreeveUpload("invalid") || ValidDreeveUpload("") {
+		t.Error("ValidDreeveUpload accepted an invalid mode")
+	}
+
+	// URL validation: empty is OK (Dreeve disabled).
+	s := Defaults()
+	if errs := s.Check(); len(errs) > 0 {
+		t.Errorf("defaults have errors: %v", errs)
+	}
+
+	// URL set but mode off: valid.
+	s.DreeveURL = "https://dreeve.example.com"
+	if errs := s.Check(); len(errs) > 0 {
+		t.Errorf("URL with mode off: %v", errs)
+	}
+
+	// Mode onDemand without URL: invalid.
+	s.DreeveURL = ""
+	s.DreeveUpload = DreeveUploadOnDemand
+	errs := s.Check()
+	if _, ok := errs[FieldDreeveURL]; !ok {
+		t.Error("mode onDemand without URL should flag dreeveUrl")
+	}
+
+	// Mode onDemand with URL: valid.
+	s.DreeveURL = "https://dreeve.example.com"
+	if errs := s.Check(); len(errs) > 0 {
+		t.Errorf("mode onDemand with URL: %v", errs)
+	}
+
+	// Invalid mode.
+	s.DreeveUpload = "sometimes"
+	errs = s.Check()
+	if _, ok := errs[FieldDreeveUpload]; !ok {
+		t.Error("invalid mode should flag dreeveUpload")
+	}
+
+	// Invalid URL shapes.
+	for _, raw := range []string{"ftp://dreeve.example.com", "not a url", "https://"} {
+		s.DreeveURL = raw
+		s.DreeveUpload = DreeveUploadOff
+		errs = s.Check()
+		if _, ok := errs[FieldDreeveURL]; !ok {
+			t.Errorf("URL %q should flag dreeveUrl", raw)
+		}
+	}
+}
+
+func TestCheckDreeveDestination(t *testing.T) {
+	// Public host passes without the flag.
+	if err := CheckDreeveDestination("https://dreeve.example.com", false); err != nil {
+		t.Errorf("public host: %v", err)
+	}
+	// Private host rejected without the flag.
+	if err := CheckDreeveDestination("http://192.168.1.10:8080", false); err == nil {
+		t.Error("private host accepted without flag")
+	}
+	if err := CheckDreeveDestination("http://localhost:8080", false); err == nil {
+		t.Error("localhost accepted without flag")
+	}
+	// Private host passes with the flag.
+	if err := CheckDreeveDestination("http://192.168.1.10:8080", true); err != nil {
+		t.Errorf("private host with flag: %v", err)
+	}
+	if err := CheckDreeveDestination("http://localhost:8080", true); err != nil {
+		t.Errorf("localhost with flag: %v", err)
+	}
+}
+
+func TestDreeveSettingsRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	st := NewStore(path)
+
+	s := Defaults()
+	s.DreeveURL = "https://dreeve.example.com"
+	s.DreeveUpload = DreeveUploadAuto
+	if err := st.Save(s); err != nil {
+		t.Fatal(err)
+	}
+	back, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.DreeveURL != s.DreeveURL || back.DreeveUpload != s.DreeveUpload {
+		t.Errorf("round trip: got URL=%q mode=%q", back.DreeveURL, back.DreeveUpload)
+	}
+
+	// A file without the Dreeve fields still loads with defaults.
+	if err := os.WriteFile(path, []byte(`{"riderKg":90}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	back, err = st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.DreeveURL != "" || back.DreeveUpload != DreeveUploadOff {
+		t.Errorf("legacy file: DreeveURL=%q DreeveUpload=%q", back.DreeveURL, back.DreeveUpload)
+	}
+}
+
+func TestParseFormDreeve(t *testing.T) {
+	form := map[string]string{
+		"riderKg":      "75",
+		"bikeKg":       "10",
+		"maxGrade":     "10",
+		"crr":          "0.004",
+		"estPowerW":    "150",
+		"brouterUrl":   "https://brouter.de/brouter",
+		"dreeveUrl":    "https://dreeve.example.com",
+		"dreeveUpload": "onDemand",
+		"units":        "metric",
+	}
+	s, errs := ParseForm(func(key string) string { return form[key] })
+	if len(errs) > 0 {
+		t.Fatalf("unexpected errors: %v", errs)
+	}
+	if s.DreeveURL != "https://dreeve.example.com" || s.DreeveUpload != DreeveUploadOnDemand {
+		t.Errorf("parsed: DreeveURL=%q DreeveUpload=%q", s.DreeveURL, s.DreeveUpload)
+	}
+
+	// Missing Dreeve fields default to off/empty.
+	delete(form, "dreeveUrl")
+	delete(form, "dreeveUpload")
+	s, errs = ParseForm(func(key string) string { return form[key] })
+	if len(errs) > 0 {
+		t.Fatalf("unexpected errors: %v", errs)
+	}
+	if s.DreeveURL != "" || s.DreeveUpload != DreeveUploadOff {
+		t.Errorf("defaults: DreeveURL=%q DreeveUpload=%q", s.DreeveURL, s.DreeveUpload)
+	}
+}

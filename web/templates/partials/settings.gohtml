@@ -112,6 +112,39 @@
   </div>
 
   <div class="field">
+    <label class="label" for="set-dreeve-url">Dreeve address <span class="optional">(optional)</span></label>
+    <div class="control">
+      <input class="input{{if .Errors.dreeveUrl}} is-danger{{end}}" id="set-dreeve-url" name="dreeveUrl" type="url"
+             value="{{.Settings.DreeveURL}}" placeholder="https://dreeve.example.com"
+             {{if .Errors.dreeveUrl}}aria-invalid="true" aria-describedby="set-dreeve-url-error"{{end}}>
+    </div>
+    <p class="help">Your self-hosted Dreeve instance. Leave empty to disable Dreeve uploads.</p>
+    {{with .Errors.dreeveUrl}}<p class="help is-danger" id="set-dreeve-url-error">{{.}}</p>{{end}}
+  </div>
+
+  <div class="field">
+    <label class="label" for="set-dreeve-upload">Dreeve upload mode</label>
+    <div class="control">
+      <div class="select is-fullwidth">
+        <select class="input{{if .Errors.dreeveUpload}} is-danger{{end}}" id="set-dreeve-upload" name="dreeveUpload"
+                {{if .Errors.dreeveUpload}}aria-invalid="true" aria-describedby="set-dreeve-upload-error"{{end}}>
+          <option value="off"{{if eq .Settings.DreeveUpload "off"}} selected{{end}}>Off</option>
+          <option value="onDemand"{{if eq .Settings.DreeveUpload "onDemand"}} selected{{end}}>On demand (button per ride)</option>
+          <option value="auto"{{if eq .Settings.DreeveUpload "auto"}} selected{{end}}>Automatic (upload on save)</option>
+        </select>
+      </div>
+    </div>
+    <p class="help">
+      {{if .DreeveKeySet}}
+      API key is configured via <code>NL_DREEVE_API_KEY</code>.
+      {{else}}
+      No API key configured. Set <code>NL_DREEVE_API_KEY</code> in the environment before enabling uploads.
+      {{end}}
+    </p>
+    {{with .Errors.dreeveUpload}}<p class="help is-danger" id="set-dreeve-upload-error">{{.}}</p>{{end}}
+  </div>
+
+  <div class="field">
     <label class="label" for="set-autopause">Auto-pause</label>
     <div class="control">
       <label class="checkbox">

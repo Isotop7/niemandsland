@@ -345,3 +345,60 @@ func TestDemoRefusesRealData(t *testing.T) {
 		t.Fatalf("marked demo dir refused: %v", err)
 	}
 }
+
+func TestDreeveFlags(t *testing.T) {
+	// Flag parsing.
+	opts, _, err := Parse([]string{"--dreeve-api-key", "drv_test123", "--allow-private-dreeve"}, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.DreeveAPIKey != "drv_test123" {
+		t.Errorf("--dreeve-api-key: got %q", opts.DreeveAPIKey)
+	}
+	if !opts.AllowPrivateDreeve {
+		t.Error("--allow-private-dreeve: got false")
+	}
+
+	// Environment parsing.
+	opts, _, err = Parse(nil, env(map[string]string{
+		"NL_DREEVE_API_KEY":       "drv_env456",
+		"NL_ALLOW_PRIVATE_DREEVE": "true",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.DreeveAPIKey != "drv_env456" {
+		t.Errorf("NL_DREEVE_API_KEY: got %q", opts.DreeveAPIKey)
+	}
+	if !opts.AllowPrivateDreeve {
+		t.Error("NL_ALLOW_PRIVATE_DREEVE: got false")
+	}
+
+	// Flag beats environment.
+	opts, _, err = Parse([]string{"--dreeve-api-key", "from-flag"}, env(map[string]string{"NL_DREEVE_API_KEY": "from-env"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.DreeveAPIKey != "from-flag" {
+		t.Errorf("flag did not win: got %q", opts.DreeveAPIKey)
+	}
+
+	// Defaults: both unset.
+	opts, _, err = Parse(nil, env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.DreeveAPIKey != "" || opts.AllowPrivateDreeve {
+		t.Errorf("defaults: got key=%q allowPrivate=%t", opts.DreeveAPIKey, opts.AllowPrivateDreeve)
+	}
+
+	// Usage mentions both options.
+	var buf bytes.Buffer
+	Usage(&buf)
+	out := buf.String()
+	for _, want := range []string{"--dreeve-api-key", "NL_DREEVE_API_KEY", "--allow-private-dreeve", "NL_ALLOW_PRIVATE_DREEVE"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("usage missing %q", want)
+		}
+	}
+}

@@ -24,6 +24,25 @@
          data-action="strava-upload" title="Download FIT and open Strava upload">
         <span>Upload to Strava</span>
       </a>
+      {{if .DreeveConfigured}}
+      <button type="button" class="button"
+              hx-post="/rides/{{.Summary.ID}}/dreeve?context=detail"
+              hx-target="closest .ride-detail-actions"
+              hx-swap="outerHTML">
+        <span>Upload to Dreeve</span>
+      </button>
+      {{if .DreeveState}}
+      <button type="button" class="button"
+              hx-get="/rides/{{.Summary.ID}}/dreeve/import?context=detail"
+              hx-target="closest .ride-detail-actions"
+              hx-swap="outerHTML">
+        <span>Check Dreeve import</span>
+      </button>
+      {{end}}
+      {{end}}
+      {{if .DreeveState}}
+      <p class="hint" data-dreeve-status="{{.DreeveState.Status}}">Dreeve: {{.DreeveState.Status}}{{if .DreeveState.Message}} — {{.DreeveState.Message}}{{end}}</p>
+      {{end}}
     </div>
   </header>
 
