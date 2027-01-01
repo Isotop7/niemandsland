@@ -92,6 +92,27 @@
      aria-label="Download the FIT file of {{.Name}} and open Strava upload">
     <span>Strava</span>
   </a>
+  {{if .DreeveConfigured}}
+  <button type="button" class="button is-small"
+          hx-post="/rides/{{.ID}}/dreeve?context=row"
+          hx-target="closest li"
+          hx-swap="outerHTML"
+          title="Upload FIT to Dreeve"
+          aria-label="Upload {{.Name}} to Dreeve">
+    <span>Dreeve</span>
+  </button>
+  {{if .DreeveState}}
+  <button type="button" class="button is-small"
+          hx-get="/rides/{{.ID}}/dreeve/import?context=row"
+          hx-target="closest li"
+          hx-swap="outerHTML"
+          title="Check Dreeve import status"
+          aria-label="Check Dreeve import status of {{.Name}}">
+    <span>Check</span>
+  </button>
+  <span class="ride-dreeve-status" data-dreeve-status="{{.DreeveState.Status}}">{{.DreeveState.Status}}{{if .DreeveState.Message}}: {{.DreeveState.Message}}{{end}}</span>
+  {{end}}
+  {{end}}
   <button type="button" class="icon-button" data-action="rename-row" aria-label="Rename ride {{.Name}}">
     <svg class="icon" aria-hidden="true"><use href="#i-edit"/></svg>
   </button>
@@ -118,6 +139,54 @@
      data-action="strava-upload" title="Download FIT and open Strava upload">
     <span>Upload to Strava</span>
   </a>
+  {{if .DreeveConfigured}}
+  <button type="button" class="button"
+          hx-post="/rides/{{.ID}}/dreeve?context=card"
+          hx-target="closest article"
+          hx-swap="outerHTML">
+    <span>Upload to Dreeve</span>
+  </button>
+  {{if .DreeveState}}
+  <button type="button" class="button"
+          hx-get="/rides/{{.ID}}/dreeve/import?context=card"
+          hx-target="closest article"
+          hx-swap="outerHTML">
+    <span>Check Dreeve import</span>
+  </button>
+  <p class="hint">Dreeve: {{.DreeveState.Status}}{{if .DreeveState.Message}} — {{.DreeveState.Message}}{{end}}</p>
+  {{end}}
+  {{end}}
   <p class="hint">Upload to Strava downloads the FIT file and opens Strava's upload page; pick the file there.</p>
 </article>
+{{end}}
+
+{{define "ride_dreeve_detail"}}
+<div class="ride-detail-actions">
+  <a class="button is-primary" href="/rides/{{.Summary.ID}}/fit" download>
+    <svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span>Download FIT</span>
+  </a>
+  <a class="button" href="/rides/{{.Summary.ID}}/fit" download
+     data-action="strava-upload" title="Download FIT and open Strava upload">
+    <span>Upload to Strava</span>
+  </a>
+  {{if .Configured}}
+  <button type="button" class="button"
+          hx-post="/rides/{{.Summary.ID}}/dreeve?context=detail"
+          hx-target="closest .ride-detail-actions"
+          hx-swap="outerHTML">
+    <span>Upload to Dreeve</span>
+  </button>
+  {{if .State}}
+  <button type="button" class="button"
+          hx-get="/rides/{{.Summary.ID}}/dreeve/import?context=detail"
+          hx-target="closest .ride-detail-actions"
+          hx-swap="outerHTML">
+    <span>Check Dreeve import</span>
+  </button>
+  {{end}}
+  {{end}}
+  {{if .State}}
+  <p class="hint" data-dreeve-status="{{.State.Status}}">Dreeve: {{.State.Status}}{{if .State.Message}} — {{.State.Message}}{{end}}</p>
+  {{end}}
+</div>
 {{end}}

@@ -31,6 +31,7 @@ import (
 	"niemandsland/internal/chart"
 	"niemandsland/internal/climbs"
 	"niemandsland/internal/demo"
+	"niemandsland/internal/dreeve"
 	"niemandsland/internal/efforts"
 	"niemandsland/internal/favourites"
 	"niemandsland/internal/fsutil"
@@ -66,6 +67,13 @@ type Config struct {
 	// AllowPrivateBRouter permits a BRouter URL on loopback or a private
 	// network. Off by default.
 	AllowPrivateBRouter bool
+	// AllowPrivateDreeve permits a Dreeve URL on loopback or a private
+	// network. Off by default; independent from AllowPrivateBRouter.
+	AllowPrivateDreeve bool
+	// DreeveAPIKey is the bearer token for the Dreeve API. It comes from the
+	// environment only and is never stored in settings, logged, or returned
+	// by any endpoint.
+	DreeveAPIKey string
 	// Demo marks the page as a demo and loads the mock Bluetooth stack.
 	Demo bool
 	// BLE picks the Bluetooth mode: "browser" (Web Bluetooth, the default),
@@ -98,6 +106,7 @@ type Server struct {
 	suggestions *suggest.Store
 	brouter     *geo.BRouter
 	photon      *geo.Photon
+	dreeve      *dreeve.Client
 	bearing     func() float64
 	allowed     hostAllowlist
 	handler     http.Handler
@@ -129,6 +138,13 @@ type Server struct {
 	demoGeocode *rateLimiter
 	demoPlan    *rateLimiter
 	demoSuggest *rateLimiter
+
+	// dreeveMu serialises background Dreeve uploads so one slow instance
+	// cannot stack goroutines.
+	dreeveMu sync.Mutex
+	// dreeveSweepSem caps concurrent startup-sweep uploads so an instance
+	// with many pending rides cannot spawn unbounded goroutines.
+	dreeveSweepSem chan struct{}
 }
 
 // allowed reports whether a request may call BRouter or Photon. Outside demo
@@ -217,26 +233,28 @@ func New(cfg Config) (*Server, error) {
 		loginLimit = newRateLimiter(loginPerMinute, loginBurst)
 	}
 	s := &Server{
-		cfg:           cfg,
-		tpl:           tpl,
-		historyTpl:    historyTpl,
-		rideTpl:       rideTpl,
-		verifyTpl:     verifyTpl,
-		routes:        routeStore,
-		rides:         rideStore,
-		settings:      settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
-		favourites:    favourites.NewStore(filepath.Join(cfg.DataDir, "favourites.json")),
-		workouts:      workoutStore,
-		suggestions:   suggest.NewStore(20, 30*time.Minute),
-		brouter:       &geo.BRouter{Client: cfg.HTTPClient, AllowPrivate: cfg.AllowPrivateBRouter},
-		photon:        &geo.Photon{BaseURL: cfg.PhotonURL, Client: cfg.HTTPClient},
-		bearing:       bearing,
-		allowed:       allowed,
-		log:           logger,
-		serviceWorker: swBody,
-		loginLimit:    loginLimit,
-		bleMode:       "browser",
-		done:          make(chan struct{}),
+		cfg:            cfg,
+		tpl:            tpl,
+		historyTpl:     historyTpl,
+		rideTpl:        rideTpl,
+		verifyTpl:      verifyTpl,
+		routes:         routeStore,
+		rides:          rideStore,
+		settings:       settings.NewStore(filepath.Join(cfg.DataDir, "settings.json")),
+		favourites:     favourites.NewStore(filepath.Join(cfg.DataDir, "favourites.json")),
+		workouts:       workoutStore,
+		suggestions:    suggest.NewStore(20, 30*time.Minute),
+		brouter:        &geo.BRouter{Client: cfg.HTTPClient, AllowPrivate: cfg.AllowPrivateBRouter},
+		photon:         &geo.Photon{BaseURL: cfg.PhotonURL, Client: cfg.HTTPClient},
+		dreeve:         &dreeve.Client{APIKey: cfg.DreeveAPIKey, Client: cfg.HTTPClient},
+		bearing:        bearing,
+		allowed:        allowed,
+		log:            logger,
+		serviceWorker:  swBody,
+		loginLimit:     loginLimit,
+		bleMode:        "browser",
+		done:           make(chan struct{}),
+		dreeveSweepSem: make(chan struct{}, 4),
 	}
 	if cfg.Demo {
 		s.demoGeocode = newRateLimiter(demoGeocodePerMinute, demoGeocodeBurst)
@@ -311,6 +329,8 @@ func New(cfg Config) (*Server, error) {
 	mux.HandleFunc("GET /rides/{id}/fit", s.handleRideFIT)
 	mux.HandleFunc("PATCH /rides/{id}", s.handleRideRename)
 	mux.HandleFunc("DELETE /rides/{id}", s.handleRideDelete)
+	mux.HandleFunc("POST /rides/{id}/dreeve", s.handleRideDreeveUpload)
+	mux.HandleFunc("GET /rides/{id}/dreeve/import", s.handleRideDreeveImport)
 
 	mux.HandleFunc("GET /history", s.handleHistory)
 	mux.HandleFunc("GET /verify", s.handleVerify)
@@ -345,6 +365,10 @@ func New(cfg Config) (*Server, error) {
 	mux.Handle("GET /tiles/", tileHandler)
 
 	s.handler = securityHeaders(sameOriginOnly(allowed, s.authGate(mux)))
+
+	// Retry rides left pending a Dreeve upload by a previous process exit.
+	s.sweepDreevePending()
+
 	return s, nil
 }
 
@@ -386,16 +410,20 @@ type routeImportData struct {
 
 type rideRow struct {
 	ride.Summary
-	Units    string
-	Editing  bool
-	EditName string
-	Error    string
+	Units            string
+	Editing          bool
+	EditName         string
+	Error            string
+	DreeveState      *dreeveState
+	DreeveConfigured bool
 }
 
 // rideCardData carries the unit system into the saved-ride card.
 type rideCardData struct {
 	ride.Summary
-	Units string
+	Units            string
+	DreeveState      *dreeveState
+	DreeveConfigured bool
 }
 
 type routesListData struct {
@@ -411,11 +439,12 @@ type routesListData struct {
 }
 
 type ridesListData struct {
-	OOB     bool
-	Units   string
-	Rides   []rideRow
-	Error   string
-	Warning string
+	OOB              bool
+	Units            string
+	Rides            []rideRow
+	Error            string
+	Warning          string
+	DreeveConfigured bool
 }
 
 type settingsFormData struct {
@@ -429,6 +458,19 @@ type settingsFormData struct {
 	Corrupt   bool
 	Saved     bool
 	Boot      string
+	// DreeveKeySet tells the settings UI whether an API key is configured,
+	// without ever exposing the key itself.
+	DreeveKeySet bool
+}
+
+// newSettingsFormData builds a settingsFormData with the Dreeve key status
+// filled in from the server config.
+func (s *Server) newSettingsFormData(set settings.Settings) settingsFormData {
+	return settingsFormData{
+		Settings:     set,
+		Errors:       map[string]string{},
+		DreeveKeySet: s.cfg.DreeveAPIKey != "",
+	}
 }
 
 type historyPageData struct {
@@ -443,9 +485,11 @@ type historyPageData struct {
 }
 
 type ridePageData struct {
-	Summary  ride.Summary
-	Chart    chart.RideChart
-	HasTrace bool
+	Summary          ride.Summary
+	Chart            chart.RideChart
+	HasTrace         bool
+	DreeveState      *dreeveState
+	DreeveConfigured bool
 }
 
 type pageData struct {
@@ -770,7 +814,7 @@ func (s *Server) demoRoute() string {
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	set, setErr := s.loadSettings()
-	form := settingsFormData{Settings: set, Errors: map[string]string{}}
+	form := s.newSettingsFormData(set)
 	var warning string
 	if setErr != nil {
 		form.LoadError = "The saved settings could not be read. The values below are defaults."
@@ -895,10 +939,12 @@ func (d routesListData) bestFor(id string) efforts.Best {
 
 func (s *Server) ridesList(mode string, oob bool) ridesListData {
 	mode = unitsMode(mode)
+	set, _ := s.loadSettings()
+	dreeveOK := s.dreeveConfigured(set)
 	listing, err := s.rides.ListDetailed()
 	if err != nil {
 		s.log.Printf("list rides: %v", err)
-		return ridesListData{OOB: oob, Units: mode, Error: "Saved rides could not be listed."}
+		return ridesListData{OOB: oob, Units: mode, Error: "Saved rides could not be listed.", DreeveConfigured: dreeveOK}
 	}
 	items := make([]skippedItem, len(listing.Skipped))
 	for i, sk := range listing.Skipped {
@@ -906,9 +952,9 @@ func (s *Server) ridesList(mode string, oob bool) ridesListData {
 	}
 	rows := make([]rideRow, len(listing.Rides))
 	for i, sum := range listing.Rides {
-		rows[i] = rideRow{Summary: sum, Units: mode}
+		rows[i] = rideRow{Summary: sum, Units: mode, DreeveState: s.loadDreeveState(sum.ID), DreeveConfigured: dreeveOK}
 	}
-	return ridesListData{OOB: oob, Units: mode, Rides: rows, Warning: skippedWarning("ride summary", items)}
+	return ridesListData{OOB: oob, Units: mode, Rides: rows, Warning: skippedWarning("ride summary", items), DreeveConfigured: dreeveOK}
 }
 
 // themeCookie holds the colour scheme the rider picked in the header.
@@ -1655,6 +1701,11 @@ func (s *Server) handleRideCreate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Auto-upload to Dreeve in the background when the mode is "auto". The
+	// save has already succeeded; a Dreeve failure never affects it.
+	if set.DreeveUpload == settings.DreeveUploadAuto && s.dreeveConfigured(set) {
+		go s.uploadRideToDreeve(sum.ID)
+	}
 	writeRideSaved(w, http.StatusCreated, sum)
 }
 
@@ -1881,7 +1932,8 @@ func (s *Server) handleRideCard(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ride not found", http.StatusNotFound)
 		return
 	}
-	s.render(w, "ride_card", rideCardData{Summary: sum, Units: s.displayUnits()})
+	set, _ := s.loadSettings()
+	s.render(w, "ride_card", rideCardData{Summary: sum, Units: s.displayUnits(), DreeveState: s.loadDreeveState(sum.ID), DreeveConfigured: s.dreeveConfigured(set)})
 }
 
 // handleRidePage renders the saved-ride detail page with its recorded trace.
@@ -1904,7 +1956,7 @@ func (s *Server) handleRidePage(w http.ResponseWriter, r *http.Request) {
 	} else {
 		c.Empty = true
 	}
-	form := settingsFormData{Settings: set, Errors: map[string]string{}}
+	form := s.newSettingsFormData(set)
 	var warning string
 	if setErr != nil {
 		form.LoadError = "The saved settings could not be read. The values below are defaults."
@@ -1923,7 +1975,7 @@ func (s *Server) handleRidePage(w http.ResponseWriter, r *http.Request) {
 		SettingsForm:    form,
 		SettingsWarning: warning,
 		Auth:            s.cfg.AuthToken != "",
-		Ride:            &ridePageData{Summary: sum, Chart: c, HasTrace: !c.Empty},
+		Ride:            &ridePageData{Summary: sum, Chart: c, HasTrace: !c.Empty, DreeveState: s.loadDreeveState(sum.ID), DreeveConfigured: s.dreeveConfigured(set)},
 		RidePage:        true,
 	})
 }
@@ -1993,14 +2045,304 @@ func (s *Server) handleRideDelete(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "ride not found", http.StatusNotFound)
 		return
 	}
+	// Also remove the Dreeve upload state file, if any.
+	if path := s.dreeveStatePath(r.PathValue("id")); path != "" {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			s.log.Printf("delete ride dreeve state: %v", err)
+		}
+	}
 	s.render(w, "rides_list", s.ridesList(s.displayUnits(), false))
+}
+
+// --- dreeve ----------------------------------------------------------------
+
+// dreeveState is the per-ride Dreeve upload outcome, persisted beside the
+// ride files as <id>.dreeve.json.
+type dreeveState struct {
+	Status  string `json:"status"`  // queued, success, skipped, failed, pending
+	Message string `json:"message"` // Dreeve's message or error detail
+}
+
+// dreeveStatePath returns the path of a ride's Dreeve state file.
+// Returns an empty string for an invalid ride ID so callers cannot
+// construct paths outside the rides directory.
+func (s *Server) dreeveStatePath(id string) string {
+	if !ride.ValidID(id) {
+		return ""
+	}
+	return filepath.Join(s.cfg.DataDir, "rides", id+".dreeve.json")
+}
+
+// loadDreeveState reads the stored Dreeve state of a ride. A missing file
+// or an invalid ride ID means the ride was never uploaded.
+func (s *Server) loadDreeveState(id string) *dreeveState {
+	path := s.dreeveStatePath(id)
+	if path == "" {
+		return nil
+	}
+	//nolint:gosec // path is constructed from a validated ride ID by dreeveStatePath.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var st dreeveState
+	if err := json.Unmarshal(data, &st); err != nil {
+		return nil
+	}
+	return &st
+}
+
+// saveDreeveState persists the Dreeve state of a ride beside its files.
+// Invalid ride IDs are rejected silently; callers must validate first.
+func (s *Server) saveDreeveState(id string, st *dreeveState) {
+	path := s.dreeveStatePath(id)
+	if path == "" {
+		s.log.Printf("dreeve state: refusing to save for invalid ride ID %q", id)
+		return
+	}
+	data, err := json.Marshal(st)
+	if err != nil {
+		s.log.Printf("dreeve state: encode: %v", err)
+		return
+	}
+	if err := fsutil.WriteAtomic(path, data); err != nil {
+		s.log.Printf("dreeve state: write: %v", err)
+	}
+}
+
+// dreeveConfigured reports whether Dreeve uploads are usable: a URL is set,
+// the mode is not off, and an API key is configured.
+func (s *Server) dreeveConfigured(set settings.Settings) bool {
+	return set.DreeveURL != "" && set.DreeveUpload != settings.DreeveUploadOff && s.cfg.DreeveAPIKey != ""
+}
+
+// dreeveClient returns a client bound to the current settings URL.
+func (s *Server) dreeveClient(set settings.Settings) *dreeve.Client {
+	return s.dreeve.WithBaseURL(set.DreeveURL)
+}
+
+// handleRideDreeveUpload handles POST /rides/{id}/dreeve: an on-demand upload
+// of the stored FIT file to the configured Dreeve instance. The ?context=
+// query parameter (row, card, detail) selects which template to re-render so
+// the htmx swap target matches the calling context. Dreeve API errors are
+// saved as the ride's Dreeve state and shown in the re-rendered context;
+// the response is always 200 so htmx swaps it.
+func (s *Server) handleRideDreeveUpload(w http.ResponseWriter, r *http.Request) {
+	if !requireHTMX(w, r) {
+		return
+	}
+	id := r.PathValue("id")
+	if !ride.ValidID(id) {
+		http.Error(w, "ride not found", http.StatusNotFound)
+		return
+	}
+	ctx := r.URL.Query().Get("context")
+	set, _ := s.loadSettings()
+	if !s.dreeveConfigured(set) {
+		http.Error(w, "Dreeve is not configured", http.StatusBadRequest)
+		return
+	}
+	if err := settings.CheckDreeveDestination(set.DreeveURL, s.cfg.AllowPrivateDreeve); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	fitPath, err := s.rides.FITPath(id)
+	if err != nil {
+		http.Error(w, "ride not found", http.StatusNotFound)
+		return
+	}
+	//nolint:gosec // FITPath validates the ride ID before resolving path.
+	fit, err := os.ReadFile(fitPath)
+	if err != nil {
+		s.log.Printf("dreeve upload: read FIT: %v", err)
+		s.saveDreeveState(id, &dreeveState{Status: "failed", Message: "FIT file could not be read."})
+		s.renderDreeveContext(w, id, set, ctx, nil)
+		return
+	}
+
+	uploadCtx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	client := s.dreeveClient(set)
+	filename := id + ".fit"
+	if err := client.Upload(uploadCtx, filename, fit); err != nil {
+		s.log.Printf("dreeve upload %s: %v", id, err)
+		s.saveDreeveState(id, &dreeveState{Status: "failed", Message: err.Error()})
+	} else {
+		s.saveDreeveState(id, &dreeveState{Status: "queued", Message: "File queued for import."})
+	}
+	s.renderDreeveContext(w, id, set, ctx, nil)
+}
+
+// handleRideDreeveImport handles GET /rides/{id}/dreeve/import: queries the
+// Dreeve import status of a previously uploaded ride and re-renders the
+// calling context with the updated status. Errors are saved as the ride's
+// Dreeve state and shown in the re-rendered context.
+func (s *Server) handleRideDreeveImport(w http.ResponseWriter, r *http.Request) {
+	if !requireHTMX(w, r) {
+		return
+	}
+	id := r.PathValue("id")
+	if !ride.ValidID(id) {
+		http.Error(w, "ride not found", http.StatusNotFound)
+		return
+	}
+	sum, err := s.rides.GetSummary(id)
+	if err != nil {
+		http.Error(w, "ride not found", http.StatusNotFound)
+		return
+	}
+	ctx := r.URL.Query().Get("context")
+	set, _ := s.loadSettings()
+	if !s.dreeveConfigured(set) {
+		http.Error(w, "Dreeve is not configured", http.StatusBadRequest)
+		return
+	}
+	if err := settings.CheckDreeveDestination(set.DreeveURL, s.cfg.AllowPrivateDreeve); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	filename := id + ".fit"
+	importCtx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	client := s.dreeveClient(set)
+	st, err := client.ImportStatus(importCtx, filename)
+	if err != nil {
+		s.log.Printf("dreeve import status %s: %v", id, err)
+		s.saveDreeveState(id, &dreeveState{Status: "failed", Message: err.Error()})
+		s.renderDreeveContext(w, id, set, ctx, &sum)
+		return
+	}
+	state := &dreeveState{Status: st.Status, Message: st.ErrorMessage}
+	if st.Status == "success" && st.ActivityID != 0 {
+		state.Message = fmt.Sprintf("Imported as activity %d", st.ActivityID)
+	}
+	s.saveDreeveState(id, state)
+	s.renderDreeveContext(w, id, set, ctx, &sum)
+}
+
+// rideDreeveDetailData carries everything the detail-page Dreeve fragment
+// needs to render the full .ride-detail-actions div.
+type rideDreeveDetailData struct {
+	Summary    ride.Summary
+	State      *dreeveState
+	Configured bool
+}
+
+// renderDreeveContext re-renders the calling context (row, card, or detail)
+// with the ride's current Dreeve state. An unknown context falls back to the
+// ride row. Always answers 200 so htmx swaps the result. When sum is nil the
+// summary is loaded from disk; callers that already loaded it can pass it to
+// avoid a second read.
+func (s *Server) renderDreeveContext(w http.ResponseWriter, id string, set settings.Settings, ctx string, sum *ride.Summary) {
+	if sum == nil {
+		loaded, err := s.rides.GetSummary(id)
+		if err != nil {
+			http.Error(w, "ride not found", http.StatusNotFound)
+			return
+		}
+		sum = &loaded
+	}
+	mode := unitsMode(set.Units)
+	state := s.loadDreeveState(id)
+	configured := s.dreeveConfigured(set)
+
+	switch ctx {
+	case "card":
+		s.render(w, "ride_card", rideCardData{
+			Summary:          *sum,
+			Units:            mode,
+			DreeveState:      state,
+			DreeveConfigured: configured,
+		})
+	case "detail":
+		s.render(w, "ride_dreeve_detail", rideDreeveDetailData{
+			Summary:    *sum,
+			State:      state,
+			Configured: configured,
+		})
+	default:
+		s.render(w, "ride_row", rideRow{
+			Summary:          *sum,
+			Units:            mode,
+			DreeveState:      state,
+			DreeveConfigured: configured,
+		})
+	}
+}
+
+// uploadRideToDreeve uploads a ride's FIT file to Dreeve in the background.
+// It runs with its own context, serialised through dreeveMu so one slow
+// instance cannot stack goroutines. The outcome is persisted on the ride.
+func (s *Server) uploadRideToDreeve(id string) {
+	set, _ := s.loadSettings()
+	if !s.dreeveConfigured(set) {
+		return
+	}
+	if err := settings.CheckDreeveDestination(set.DreeveURL, s.cfg.AllowPrivateDreeve); err != nil {
+		s.log.Printf("dreeve auto-upload %s: %v", id, err)
+		return
+	}
+
+	s.dreeveMu.Lock()
+	defer s.dreeveMu.Unlock()
+
+	fitPath, err := s.rides.FITPath(id)
+	if err != nil {
+		s.log.Printf("dreeve auto-upload %s: %v", id, err)
+		return
+	}
+	//nolint:gosec // FITPath validates the ride ID before resolving path.
+	fit, err := os.ReadFile(fitPath)
+	if err != nil {
+		s.log.Printf("dreeve auto-upload %s: read FIT: %v", id, err)
+		return
+	}
+
+	// Mark as pending before the network call so a crash mid-upload is
+	// picked up by the startup sweep.
+	s.saveDreeveState(id, &dreeveState{Status: "pending"})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	client := s.dreeveClient(set)
+	filename := id + ".fit"
+	if err := client.Upload(ctx, filename, fit); err != nil {
+		s.log.Printf("dreeve auto-upload %s: %v", id, err)
+		s.saveDreeveState(id, &dreeveState{Status: "failed", Message: err.Error()})
+		return
+	}
+	s.saveDreeveState(id, &dreeveState{Status: "queued", Message: "File queued for import."})
+}
+
+// sweepDreevePending retries rides left in a pending Dreeve state at startup.
+func (s *Server) sweepDreevePending() {
+	set, _ := s.loadSettings()
+	if !s.dreeveConfigured(set) || set.DreeveUpload != settings.DreeveUploadAuto {
+		return
+	}
+	listing, err := s.rides.List()
+	if err != nil {
+		s.log.Printf("dreeve sweep: list rides: %v", err)
+		return
+	}
+	for _, sum := range listing {
+		st := s.loadDreeveState(sum.ID)
+		if st != nil && st.Status == "pending" {
+			s.log.Printf("dreeve sweep: retrying pending upload for ride %s", sum.ID)
+			s.dreeveSweepSem <- struct{}{}
+			go func(id string) {
+				defer func() { <-s.dreeveSweepSem }()
+				s.uploadRideToDreeve(id)
+			}(sum.ID)
+		}
+	}
 }
 
 // --- history ---------------------------------------------------------------
 
 func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 	set, setErr := s.loadSettings()
-	form := settingsFormData{Settings: set, Errors: map[string]string{}}
+	form := s.newSettingsFormData(set)
 	var warning string
 	if setErr != nil {
 		form.LoadError = "The saved settings could not be read. The values below are defaults."
@@ -2103,7 +2445,7 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 // log; the ride engine stays out.
 func (s *Server) handleVerify(w http.ResponseWriter, r *http.Request) {
 	set, setErr := s.loadSettings()
-	form := settingsFormData{Settings: set, Errors: map[string]string{}}
+	form := s.newSettingsFormData(set)
 	var warning string
 	if setErr != nil {
 		form.LoadError = "The saved settings could not be read. The values below are defaults."
@@ -2132,7 +2474,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	set, loadErr := s.loadSettings()
-	form := settingsFormData{Settings: set, Errors: map[string]string{}}
+	form := s.newSettingsFormData(set)
 	if loadErr != nil {
 		form.LoadError = "The saved settings could not be read. The values below are defaults."
 		form.Corrupt = errors.Is(loadErr, settings.ErrCorrupt)
@@ -2157,19 +2499,42 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 			problems[settings.FieldBRouterURL] = err.Error()
 		}
 	}
+	if _, bad := problems[settings.FieldDreeveURL]; !bad && set.DreeveURL != "" {
+		if err := settings.CheckDreeveDestination(set.DreeveURL, s.cfg.AllowPrivateDreeve); err != nil {
+			problems[settings.FieldDreeveURL] = err.Error()
+		}
+	}
+	// When Dreeve upload is enabled, the API key must be configured and the
+	// instance must answer canUpload:true on GET /api/v1/status.
+	if set.DreeveUpload != settings.DreeveUploadOff && set.DreeveURL != "" {
+		if s.cfg.DreeveAPIKey == "" {
+			problems[settings.FieldDreeveUpload] = "a Dreeve API key must be set via NL_DREEVE_API_KEY before enabling uploads."
+		} else if _, bad := problems[settings.FieldDreeveURL]; !bad {
+			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+			defer cancel()
+			client := s.dreeveClient(set)
+			st, err := client.Status(ctx)
+			if err != nil {
+				problems[settings.FieldDreeveURL] = "Could not reach dreeve: " + err.Error()
+			} else if !st.CanUpload {
+				problems[settings.FieldDreeveURL] = "This dreeve instance does not accept file uploads (canUpload is false)."
+			}
+		}
+	}
 	if _, loadErr := s.settings.Load(); errors.Is(loadErr, settings.ErrCorrupt) {
 		s.log.Printf("settings: %v", loadErr)
 		s.render(w, "settings_form", settingsFormData{
-			Settings:  set,
-			Errors:    problems,
-			Error:     settingsCorruptMessage,
-			LoadError: "The saved settings could not be read. The values below are defaults.",
-			Corrupt:   true,
+			Settings:     set,
+			Errors:       problems,
+			Error:        settingsCorruptMessage,
+			LoadError:    "The saved settings could not be read. The values below are defaults.",
+			Corrupt:      true,
+			DreeveKeySet: s.cfg.DreeveAPIKey != "",
 		})
 		return
 	}
 	if len(problems) > 0 {
-		s.render(w, "settings_form", settingsFormData{Settings: set, Errors: problems})
+		s.render(w, "settings_form", settingsFormData{Settings: set, Errors: problems, DreeveKeySet: s.cfg.DreeveAPIKey != ""})
 		return
 	}
 	if err := s.settings.Save(set); err != nil {
@@ -2178,15 +2543,16 @@ func (s *Server) handleSettingsSave(w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.log.Printf("save settings: %v", err)
 			s.render(w, "settings_form", settingsFormData{
-				Settings: set,
-				Errors:   map[string]string{},
-				Error:    "The settings could not be saved. Check that the data directory is writable.",
+				Settings:     set,
+				Errors:       map[string]string{},
+				Error:        "The settings could not be saved. Check that the data directory is writable.",
+				DreeveKeySet: s.cfg.DreeveAPIKey != "",
 			})
 			return
 		}
 	}
 	s.invalidateUnitsCache()
-	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: s.bootJSON(set)})
+	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: s.bootJSON(set), DreeveKeySet: s.cfg.DreeveAPIKey != ""})
 }
 
 // handleSettingsReset is the only way to replace an unreadable settings
@@ -2202,17 +2568,18 @@ func (s *Server) handleSettingsReset(w http.ResponseWriter, r *http.Request) {
 		} else {
 			s.log.Printf("reset settings: %v", err)
 			s.render(w, "settings_form", settingsFormData{
-				Settings:  set,
-				Errors:    map[string]string{},
-				LoadError: "The saved settings could not be read. The values below are defaults.",
-				Corrupt:   true,
-				Error:     "The settings could not be reset. Check that the data directory is writable.",
+				Settings:     set,
+				Errors:       map[string]string{},
+				LoadError:    "The saved settings could not be read. The values below are defaults.",
+				Corrupt:      true,
+				Error:        "The settings could not be reset. Check that the data directory is writable.",
+				DreeveKeySet: s.cfg.DreeveAPIKey != "",
 			})
 			return
 		}
 	}
 	s.invalidateUnitsCache()
-	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: s.bootJSON(set)})
+	s.render(w, "settings_form", settingsFormData{Settings: set, Errors: map[string]string{}, Saved: true, Boot: s.bootJSON(set), DreeveKeySet: s.cfg.DreeveAPIKey != ""})
 }
 
 const manifestPath = "static/manifest.webmanifest"

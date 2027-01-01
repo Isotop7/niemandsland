@@ -35,21 +35,35 @@ func (e *InvalidError) Unwrap() error { return ErrCorrupt }
 
 // Settings are the user preferences.
 type Settings struct {
-	RiderKG    float64 `json:"riderKg"`
-	BikeKG     float64 `json:"bikeKg"`
-	MaxGrade   float64 `json:"maxGrade"`  // percent, clamps the route grade
-	Crr        float64 `json:"crr"`       // coefficient of rolling resistance
-	EstPowerW  float64 `json:"estPowerW"` // watts, for route time estimates and reference-power rides
-	FTPW       float64 `json:"ftpW"`      // watts, 0 means unset; display-only power zones
-	BRouterURL string  `json:"brouterUrl"`
-	Units      string  `json:"units"`     // metric or imperial, display only
-	AutoPause  bool    `json:"autoPause"` // pause a ride when the rider stops pedalling
+	RiderKG      float64 `json:"riderKg"`
+	BikeKG       float64 `json:"bikeKg"`
+	MaxGrade     float64 `json:"maxGrade"`  // percent, clamps the route grade
+	Crr          float64 `json:"crr"`       // coefficient of rolling resistance
+	EstPowerW    float64 `json:"estPowerW"` // watts, for route time estimates and reference-power rides
+	FTPW         float64 `json:"ftpW"`      // watts, 0 means unset; display-only power zones
+	BRouterURL   string  `json:"brouterUrl"`
+	DreeveURL    string  `json:"dreeveUrl"`    // base URL of a self-hosted Dreeve instance
+	DreeveUpload string  `json:"dreeveUpload"` // off, onDemand or auto
+	Units        string  `json:"units"`        // metric or imperial, display only
+	AutoPause    bool    `json:"autoPause"`    // pause a ride when the rider stops pedalling
 	// PowerAvg3s shows the mean of the last three 1 s samples on the live
 	// Power readout; recorded samples and averages stay raw.
 	PowerAvg3s bool `json:"powerAvg3s"`
 	// SoundCues plays short beeps at step changes and the end of a free
 	// profile or workout; off by default, no AudioContext while off.
 	SoundCues bool `json:"soundCues"`
+}
+
+// Dreeve upload modes.
+const (
+	DreeveUploadOff      = "off"
+	DreeveUploadOnDemand = "onDemand"
+	DreeveUploadAuto     = "auto"
+)
+
+// ValidDreeveUpload reports whether mode is a known Dreeve upload mode.
+func ValidDreeveUpload(mode string) bool {
+	return mode == DreeveUploadOff || mode == DreeveUploadOnDemand || mode == DreeveUploadAuto
 }
 
 // Limits for user input.
@@ -73,29 +87,33 @@ const (
 
 // Field names used as keys in the problem map.
 const (
-	FieldRider      = "riderKg"
-	FieldBike       = "bikeKg"
-	FieldMaxGrade   = "maxGrade"
-	FieldCrr        = "crr"
-	FieldEstPower   = "estPowerW"
-	FieldFTP        = "ftpW"
-	FieldBRouterURL = "brouterUrl"
-	FieldUnits      = "units"
-	FieldAutoPause  = "autoPause"
-	FieldPowerAvg3s = "powerAvg3s"
-	FieldSoundCues  = "soundCues"
+	FieldRider        = "riderKg"
+	FieldBike         = "bikeKg"
+	FieldMaxGrade     = "maxGrade"
+	FieldCrr          = "crr"
+	FieldEstPower     = "estPowerW"
+	FieldFTP          = "ftpW"
+	FieldBRouterURL   = "brouterUrl"
+	FieldDreeveURL    = "dreeveUrl"
+	FieldDreeveUpload = "dreeveUpload"
+	FieldUnits        = "units"
+	FieldAutoPause    = "autoPause"
+	FieldPowerAvg3s   = "powerAvg3s"
+	FieldSoundCues    = "soundCues"
 )
 
 // Defaults returns the settings of a fresh installation.
 func Defaults() Settings {
 	return Settings{
-		RiderKG:    75,
-		BikeKG:     10,
-		MaxGrade:   10,
-		Crr:        0.004,
-		EstPowerW:  150,
-		BRouterURL: geo.DefaultBRouterURL,
-		Units:      units.Metric,
+		RiderKG:      75,
+		BikeKG:       10,
+		MaxGrade:     10,
+		Crr:          0.004,
+		EstPowerW:    150,
+		BRouterURL:   geo.DefaultBRouterURL,
+		DreeveURL:    "",
+		DreeveUpload: DreeveUploadOff,
+		Units:        units.Metric,
 	}
 }
 
@@ -130,6 +148,17 @@ func (s Settings) Check() map[string]string {
 	if err := checkBRouterURL(s.BRouterURL); err != nil {
 		errs[FieldBRouterURL] = err.Error()
 	}
+	if s.DreeveURL != "" {
+		if err := checkDreeveURL(s.DreeveURL); err != nil {
+			errs[FieldDreeveURL] = err.Error()
+		}
+	}
+	if !ValidDreeveUpload(s.DreeveUpload) {
+		errs[FieldDreeveUpload] = "dreeve upload mode must be off, onDemand or auto."
+	}
+	if s.DreeveUpload != DreeveUploadOff && s.DreeveURL == "" {
+		errs[FieldDreeveURL] = "dreeve URL is required when upload is not off."
+	}
 	if !units.Valid(s.Units) {
 		errs[FieldUnits] = "Units must be metric or imperial."
 	}
@@ -139,7 +168,7 @@ func (s Settings) Check() map[string]string {
 // Validate returns the first problem with the settings.
 func (s Settings) Validate() error {
 	errs := s.Check()
-	for _, field := range []string{FieldRider, FieldBike, FieldMaxGrade, FieldCrr, FieldEstPower, FieldFTP, FieldBRouterURL, FieldUnits} {
+	for _, field := range []string{FieldRider, FieldBike, FieldMaxGrade, FieldCrr, FieldEstPower, FieldFTP, FieldBRouterURL, FieldDreeveURL, FieldDreeveUpload, FieldUnits} {
 		if msg, ok := errs[field]; ok {
 			return errors.New(msg)
 		}
@@ -169,6 +198,28 @@ func checkBRouterURL(raw string) error {
 	return nil
 }
 
+func checkDreeveURL(raw string) error {
+	switch {
+	case raw == "":
+		return errors.New("dreeve URL is required")
+	case len(raw) > maxURLLen:
+		return errors.New("dreeve URL is too long")
+	case strings.ContainsAny(raw, " \t\r\n"):
+		return errors.New("dreeve URL must not contain spaces")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("dreeve URL is not valid")
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return errors.New("dreeve URL must start with http:// or https://")
+	}
+	if u.Host == "" {
+		return errors.New("dreeve URL needs a host")
+	}
+	return nil
+}
+
 // CheckDestination rejects a BRouter URL whose host is a loopback or private
 // literal unless allowPrivate is set. Hostnames that resolve inward are
 // rejected at dial time as well.
@@ -182,6 +233,24 @@ func CheckDestination(raw string, allowPrivate bool) error {
 	}
 	if geo.IsPrivateHost(u.Hostname()) {
 		return errors.New("BRouter URL must be public unless a private BRouter is enabled")
+	}
+	return nil
+}
+
+// CheckDreeveDestination rejects a Dreeve URL whose host is a loopback or
+// private literal unless allowPrivate is set. Independent from the BRouter
+// guard: a self-hosted Dreeve is usually on a private address, and the two
+// destinations are independent trust decisions.
+func CheckDreeveDestination(raw string, allowPrivate bool) error {
+	if allowPrivate {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("dreeve URL is not valid")
+	}
+	if geo.IsPrivateHost(u.Hostname()) {
+		return errors.New("dreeve URL must be public unless a private dreeve is enabled")
 	}
 	return nil
 }
@@ -230,17 +299,19 @@ func Decode(data []byte) (Settings, error) {
 	// legitimate zero: a saved 0 % grade cap or zero rolling resistance must
 	// survive a reload instead of snapping back to the default.
 	var stored struct {
-		RiderKG    *float64 `json:"riderKg"`
-		BikeKG     *float64 `json:"bikeKg"`
-		MaxGrade   *float64 `json:"maxGrade"`
-		Crr        *float64 `json:"crr"`
-		EstPowerW  *float64 `json:"estPowerW"`
-		FTPW       *float64 `json:"ftpW"`
-		BRouterURL *string  `json:"brouterUrl"`
-		Units      *string  `json:"units"`
-		AutoPause  *bool    `json:"autoPause"`
-		PowerAvg3s *bool    `json:"powerAvg3s"`
-		SoundCues  *bool    `json:"soundCues"`
+		RiderKG      *float64 `json:"riderKg"`
+		BikeKG       *float64 `json:"bikeKg"`
+		MaxGrade     *float64 `json:"maxGrade"`
+		Crr          *float64 `json:"crr"`
+		EstPowerW    *float64 `json:"estPowerW"`
+		FTPW         *float64 `json:"ftpW"`
+		BRouterURL   *string  `json:"brouterUrl"`
+		DreeveURL    *string  `json:"dreeveUrl"`
+		DreeveUpload *string  `json:"dreeveUpload"`
+		Units        *string  `json:"units"`
+		AutoPause    *bool    `json:"autoPause"`
+		PowerAvg3s   *bool    `json:"powerAvg3s"`
+		SoundCues    *bool    `json:"soundCues"`
 	}
 	if err := json.Unmarshal(data, &stored); err != nil {
 		return Defaults(), fmt.Errorf("%w: %w", ErrCorrupt, err)
@@ -266,6 +337,12 @@ func Decode(data []byte) (Settings, error) {
 	}
 	if stored.BRouterURL != nil && *stored.BRouterURL != "" {
 		s.BRouterURL = *stored.BRouterURL
+	}
+	if stored.DreeveURL != nil {
+		s.DreeveURL = *stored.DreeveURL
+	}
+	if stored.DreeveUpload != nil && *stored.DreeveUpload != "" {
+		s.DreeveUpload = *stored.DreeveUpload
 	}
 	if stored.Units != nil && *stored.Units != "" {
 		s.Units = *stored.Units
@@ -318,6 +395,10 @@ func ParseForm(get func(string) string) (Settings, map[string]string) {
 	s.EstPowerW = parseFloat(get(FieldEstPower), FieldEstPower, errs)
 	s.FTPW = parseOptionalFloat(get(FieldFTP), FieldFTP, errs)
 	s.BRouterURL = strings.TrimSpace(get(FieldBRouterURL))
+	s.DreeveURL = strings.TrimSpace(get(FieldDreeveURL))
+	if raw := strings.TrimSpace(get(FieldDreeveUpload)); raw != "" {
+		s.DreeveUpload = raw
+	}
 	if raw := strings.TrimSpace(get(FieldUnits)); raw != "" {
 		s.Units = raw
 	}
